@@ -8,11 +8,15 @@ public sealed class SceneLighting : MonoBehaviour
     private const double DaySeconds = 20 * 60;
     private const double CycleSeconds = 2 * DaySeconds;
     private const double TransitionSeconds = 2 * 60;
+    internal const double DefaultTimeOffsetSeconds = DaySeconds / 2;
+    private const float MaxSunBrightness = 2f;
 
     private Light sunLight;
     private float daytimeSunIntensity;
     private Color daytimeAmbient;
     private double sceneStartTime;
+    private PlayerInteraction hostPlayer;
+    private static Rect ControlsPanel => new Rect(Mathf.Max(12f, Screen.width - 182f), 12f, 170f, 76f);
 
     private void Awake()
     {
@@ -28,18 +32,99 @@ public sealed class SceneLighting : MonoBehaviour
         daytimeAmbient = RenderSettings.ambientSkyColor;
         sceneStartTime = Time.realtimeSinceStartupAsDouble;
         RenderSettings.ambientMode = AmbientMode.Flat;
-        ApplyDaylight(1f);
+        ApplyDaylight(1f, 1f);
     }
 
     private void Update()
     {
         NetworkManager manager = NetworkManager.Singleton;
-        double elapsed = manager != null && manager.IsListening && (manager.IsServer || manager.IsConnectedClient)
-            ? manager.ServerTime.Time
-            : Time.realtimeSinceStartupAsDouble - sceneStartTime;
+        bool networkActive = manager != null && manager.IsListening && (manager.IsServer || manager.IsConnectedClient);
+        if (networkActive)
+        {
+            if (hostPlayer == null || !hostPlayer.IsSpawned)
+                hostPlayer = FindHostPlayer(manager);
+        }
+        else
+        {
+            hostPlayer = null;
+        }
 
-        // Start at midday; network sessions share the host's clock, including late joiners.
-        ApplyDaylight(DaylightAtTime(elapsed + DaySeconds / 2));
+        double elapsed = networkActive ? manager.ServerTime.Time : Time.realtimeSinceStartupAsDouble - sceneStartTime;
+        double offset = hostPlayer != null ? hostPlayer.LightingTimeOffset : DefaultTimeOffsetSeconds;
+        float brightness = hostPlayer != null ? hostPlayer.SunBrightness : 1f;
+        double cycleTime = elapsed + offset;
+        transform.rotation = SunRotationAtTime(cycleTime);
+        ApplyDaylight(DaylightAtTime(cycleTime), brightness);
+    }
+
+    private static PlayerInteraction FindHostPlayer(NetworkManager manager)
+    {
+        foreach (NetworkObject player in manager.SpawnManager.SpawnedObjects.Values)
+        {
+            if (player.IsPlayerObject && player.OwnerClientId == NetworkManager.ServerClientId)
+                return player.GetComponent<PlayerInteraction>();
+        }
+        return null;
+    }
+
+    private void OnGUI()
+    {
+        NetworkManager manager = NetworkManager.Singleton;
+        if (manager == null || !manager.IsListening || !manager.IsConnectedClient) return;
+
+        GUI.Box(ControlsPanel, GUIContent.none);
+        GUI.BeginGroup(ControlsPanel);
+        if (hostPlayer == null)
+        {
+            GUI.Label(new Rect(6f, 4f, 158f, 20f), "Synchronizing time...");
+            GUI.EndGroup();
+            return;
+        }
+
+        float hours = HoursAtTime(manager.ServerTime.Time + hostPlayer.LightingTimeOffset);
+        int minutes = Mathf.FloorToInt(hours * 60f) % (24 * 60);
+        bool canControl = manager.IsHost;
+        GUI.Label(new Rect(6f, 2f, 158f, 20f),
+            $"Time: {minutes / 60:00}:{minutes % 60:00}" + (canControl ? "" : " (host only)"));
+        bool previousEnabled = GUI.enabled;
+        GUI.enabled = previousEnabled && canControl;
+        float selectedHours = GUI.HorizontalSlider(new Rect(8f, 22f, 154f, 16f), hours, 0f, 24f);
+        if (canControl && selectedHours != hours)
+            hostPlayer.SetLightingTimeOffset(CycleTimeAtHours(selectedHours) - manager.ServerTime.Time);
+
+        GUI.Label(new Rect(6f, 37f, 158f, 20f), $"Sun: {Mathf.RoundToInt(hostPlayer.SunBrightness * 100f)}%");
+        float selectedBrightness = GUI.HorizontalSlider(new Rect(8f, 57f, 154f, 16f),
+            hostPlayer.SunBrightness, 0f, MaxSunBrightness);
+        if (canControl && selectedBrightness != hostPlayer.SunBrightness)
+            hostPlayer.SetSunBrightness(selectedBrightness);
+        GUI.enabled = previousEnabled;
+        GUI.EndGroup();
+    }
+
+    public static bool IsPointerOverControls(Vector2 position)
+    {
+        NetworkManager manager = NetworkManager.Singleton;
+        return manager != null && manager.IsListening && manager.IsConnectedClient
+            && ControlsPanel.Contains(position);
+    }
+
+    private static double CycleTimeAtHours(float hours)
+    {
+        return Mathf.Repeat(hours - 6f, 24f) * CycleSeconds / 24d;
+    }
+
+    private static float HoursAtTime(double seconds)
+    {
+        double cycleTime = ((seconds % CycleSeconds) + CycleSeconds) % CycleSeconds;
+        return (float)((cycleTime * 24d / CycleSeconds + 6d) % 24d);
+    }
+
+    private static Quaternion SunRotationAtTime(double seconds)
+    {
+        double cycleTime = ((seconds % CycleSeconds) + CycleSeconds) % CycleSeconds;
+        float angle = (float)(cycleTime * 2d * System.Math.PI / CycleSeconds);
+        Vector3 sunDirection = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+        return Quaternion.LookRotation(-sunDirection, Vector3.forward);
     }
 
     private static float DaylightAtTime(double seconds)
@@ -54,9 +139,9 @@ public sealed class SceneLighting : MonoBehaviour
         return Mathf.SmoothStep(0f, 1f, (float)System.Math.Min(fade, 1d));
     }
 
-    private void ApplyDaylight(float daylight)
+    private void ApplyDaylight(float daylight, float brightness)
     {
-        sunLight.intensity = daytimeSunIntensity * daylight;
+        sunLight.intensity = daytimeSunIntensity * daylight * brightness;
         RenderSettings.ambientLight = Color.Lerp(Color.black, daytimeAmbient, daylight);
     }
 }

@@ -19,6 +19,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
     internal const float PistolRange = 10f;
     private const int PistolCircleSegments = 256;
     private const float PistolIndicatorGroundOffset = 0.15f;
+    // The host's player carries shared lighting settings to clients, including late joiners.
+    private readonly NetworkVariable<double> lightingTimeOffset = new NetworkVariable<double>(SceneLighting.DefaultTimeOffsetSeconds);
+    private readonly NetworkVariable<float> sunBrightness = new NetworkVariable<float>(1f);
     internal const float SlotSize = 86f;
     private const float SlotSpacing = 6f;
     private static Rect InventoryPanel => new Rect(12f, 90f,
@@ -62,8 +65,30 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private Rect radialBounds;
 
     public Transform SelectedTarget => selectionOutline != null ? selectionOutline.Target : null;
+    internal double LightingTimeOffset => lightingTimeOffset.Value;
+    internal float SunBrightness => sunBrightness.Value;
     public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
+
+    internal void SetLightingTimeOffset(double offset)
+    {
+        if (!IsSpawned || !IsServer || !IsOwner || OwnerClientId != NetworkManager.ServerClientId)
+        {
+            Debug.LogError("Only the session host can change the time of day.", this);
+            return;
+        }
+        lightingTimeOffset.Value = offset;
+    }
+
+    internal void SetSunBrightness(float brightness)
+    {
+        if (!IsSpawned || !IsServer || !IsOwner || OwnerClientId != NetworkManager.ServerClientId)
+        {
+            Debug.LogError("Only the session host can change sun brightness.", this);
+            return;
+        }
+        sunBrightness.Value = brightness;
+    }
 
     public void SetVehicleRiderHeight(float height)
     {
@@ -323,6 +348,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             Vector2 guiPosition = new Vector2(mousePosition.x, Screen.height - mousePosition.y);
             if ((vehicleInteraction == null || !vehicleInteraction.IsVehicleMenuOpen)
                 && !PlayerCombat.IsPointerOverActionBar(guiPosition)
+                && !SceneLighting.IsPointerOverControls(guiPosition)
                 && !(inventoryOpen && InventoryPanel.Contains(guiPosition))
                 && !(craftingOpen && CraftingPanel.Contains(guiPosition))
                 && !(inventory != null && inventory.IsSurveyingToolActive && SurveyPanel.Contains(guiPosition))
