@@ -5,6 +5,7 @@ using UnityEngine.Rendering;
 public sealed class UnevenGround : MonoBehaviour
 {
     [SerializeField, Range(16, 256)] private int gridResolution = 256;
+    [SerializeField, Range(1, 2)] private int sizeMultiplier = 1;
     [SerializeField] private float flatAreaRadius = 0.36f;
     [SerializeField] private float transitionWidth = 0.28f;
     [SerializeField] private float heightAmplitude = 0.65f;
@@ -34,7 +35,8 @@ public sealed class UnevenGround : MonoBehaviour
 
     private void GenerateGroundMesh()
     {
-        int resolution = Mathf.Clamp(gridResolution, 16, 256);
+        int multiplier = Mathf.Clamp(sizeMultiplier, 1, 2);
+        int resolution = Mathf.Clamp(gridResolution, 16, 256) * multiplier;
         int verticesPerSide = resolution + 1;
         int vertexCount = verticesPerSide * verticesPerSide;
         Vector3[] vertices = new Vector3[vertexCount];
@@ -46,8 +48,8 @@ public sealed class UnevenGround : MonoBehaviour
             for (int x = 0; x < verticesPerSide; x++)
             {
                 int index = z * verticesPerSide + x;
-                float localX = -5f + 10f * x / resolution;
-                float localZ = -5f + 10f * z / resolution;
+                float localX = -5f * multiplier + 10f * multiplier * x / resolution;
+                float localZ = -5f * multiplier + 10f * multiplier * z / resolution;
                 float radius = new Vector2(localX, localZ).magnitude;
                 float transition = Mathf.SmoothStep(
                     0f,
@@ -65,7 +67,7 @@ public sealed class UnevenGround : MonoBehaviour
                     localX,
                     (noise - 0.5f) * 2f * heightAmplitude * transition,
                     localZ);
-                uvs[index] = new Vector2((float)x / resolution, (float)z / resolution);
+                uvs[index] = new Vector2((localX + 5f) / 10f, (localZ + 5f) / 10f);
             }
         }
 
