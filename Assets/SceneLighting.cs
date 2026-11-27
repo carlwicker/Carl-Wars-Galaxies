@@ -32,7 +32,7 @@ public sealed class SceneLighting : MonoBehaviour
         daytimeAmbient = RenderSettings.ambientSkyColor;
         sceneStartTime = Time.realtimeSinceStartupAsDouble;
         RenderSettings.ambientMode = AmbientMode.Flat;
-        ApplyDaylight(1f, 1f);
+        ApplyDaylight(1f, 1f, 0.3f);
     }
 
     private void Update()
@@ -54,7 +54,7 @@ public sealed class SceneLighting : MonoBehaviour
         float brightness = hostPlayer != null ? hostPlayer.SunBrightness : 1f;
         double cycleTime = elapsed + offset;
         transform.rotation = SunRotationAtTime(cycleTime);
-        ApplyDaylight(DaylightAtTime(cycleTime), brightness);
+        ApplyDaylight(DaylightAtTime(cycleTime), brightness, SunIntensityAtTime(cycleTime));
     }
 
     private static PlayerInteraction FindHostPlayer(NetworkManager manager)
@@ -127,6 +127,17 @@ public sealed class SceneLighting : MonoBehaviour
         return Quaternion.LookRotation(-sunDirection, Vector3.forward);
     }
 
+    private static float SunIntensityAtTime(double seconds)
+    {
+        float daylight = DaylightAtTime(seconds);
+        if (daylight <= 0f) return 0f;
+
+        double cycleTime = ((seconds % CycleSeconds) + CycleSeconds) % CycleSeconds;
+        float angle = (float)(cycleTime * 2d * System.Math.PI / CycleSeconds);
+        float sunElevation = Mathf.Clamp01(Mathf.Sin(angle));
+        return daylight * Mathf.Lerp(0.1f, 0.3f, sunElevation);
+    }
+
     private static float DaylightAtTime(double seconds)
     {
         double timeOfCycle = ((seconds % CycleSeconds) + CycleSeconds) % CycleSeconds;
@@ -139,9 +150,9 @@ public sealed class SceneLighting : MonoBehaviour
         return Mathf.SmoothStep(0f, 1f, (float)System.Math.Min(fade, 1d));
     }
 
-    private void ApplyDaylight(float daylight, float brightness)
+    private void ApplyDaylight(float daylight, float brightness, float sunIntensity)
     {
-        sunLight.intensity = daytimeSunIntensity * daylight * brightness;
+        sunLight.intensity = daytimeSunIntensity * sunIntensity * brightness;
         RenderSettings.ambientLight = Color.Lerp(Color.black, daytimeAmbient, daylight);
     }
 }

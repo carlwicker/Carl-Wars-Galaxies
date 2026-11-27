@@ -60,6 +60,17 @@ public class SceneLightingTests
         Assert.That(directionToSun.z, Is.Zero.Within(0.0001f));
     }
 
+    [TestCase(0d, 0f)]
+    [TestCase(600d, 0.3f)]
+    [TestCase(1200d, 0f)]
+    public void SunIntensityPeaksAtThirtyPercentAndIsOffAtNight(double seconds, float expected)
+    {
+        Type type = Type.GetType("SceneLighting, Assembly-CSharp");
+        MethodInfo evaluate = type.GetMethod("SunIntensityAtTime", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.That(evaluate, Is.Not.Null);
+        Assert.That((float)evaluate.Invoke(null, new object[] { seconds }), Is.EqualTo(expected).Within(0.0001f));
+    }
+
     [Test]
     public void NightTurnsOffEnvironmentalLightWithoutChangingLocalLights()
     {
@@ -83,22 +94,22 @@ public class SceneLightingTests
             MethodInfo apply = type.GetMethod("ApplyDaylight", BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.That(apply, Is.Not.Null);
 
-            apply.Invoke(cycle, new object[] { 0f, 2f });
+            apply.Invoke(cycle, new object[] { 0f, 2f, 0f });
             Assert.That(sun.intensity, Is.Zero);
             Assert.That(RenderSettings.ambientLight, Is.EqualTo(Color.black));
             Assert.That(local.intensity, Is.EqualTo(3f));
             Assert.That(local.enabled, Is.True);
 
-            apply.Invoke(cycle, new object[] { 1f, 1f });
-            Assert.That(sun.intensity, Is.EqualTo(5f));
+            apply.Invoke(cycle, new object[] { 1f, 1f, 0.3f });
+            Assert.That(sun.intensity, Is.EqualTo(1.5f));
             Assert.That(RenderSettings.ambientLight, Is.EqualTo(originalSky));
 
-            apply.Invoke(cycle, new object[] { 0.5f, 2f });
-            Assert.That(sun.intensity, Is.EqualTo(5f));
+            apply.Invoke(cycle, new object[] { 0.5f, 2f, 0.2f });
+            Assert.That(sun.intensity, Is.EqualTo(2f));
             Assert.That(local.intensity, Is.EqualTo(3f));
             Assert.That(RenderSettings.ambientLight, Is.EqualTo(Color.Lerp(Color.black, originalSky, 0.5f)));
 
-            apply.Invoke(cycle, new object[] { 1f, 0f });
+            apply.Invoke(cycle, new object[] { 1f, 0f, 0.3f });
             Assert.That(sun.intensity, Is.Zero);
             Assert.That(RenderSettings.ambientLight, Is.EqualTo(originalSky));
             Assert.That(local.intensity, Is.EqualTo(3f));
