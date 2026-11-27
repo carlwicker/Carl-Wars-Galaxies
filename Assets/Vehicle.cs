@@ -34,6 +34,7 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<int> powerQuality = new NetworkVariable<int>();
     private readonly NetworkVariable<float> powerEnergyUsed = new NetworkVariable<float>();
     private readonly NetworkVariable<bool> poweredOn = new NetworkVariable<bool>();
+    private readonly NetworkVariable<bool> headlightsOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<ulong> riderId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkVariable<Vector3> parkedPosition = new NetworkVariable<Vector3>();
     private readonly NetworkVariable<float> parkedYaw = new NetworkVariable<float>();
@@ -47,6 +48,9 @@ public sealed class Vehicle : NetworkBehaviour
     private TextMeshPro nameplate;
     private UnifiedNameplate nameplateStyle;
     private Light hoverLight;
+    private GameObject headlights;
+    private readonly Light[] headlightBeams = new Light[2];
+    private Material headlightMaterial;
     private ParticleSystem hoverDust;
     private readonly RaycastHit[] dustGroundHits = new RaycastHit[32];
     private float dustEmissionRemainder;
@@ -182,6 +186,12 @@ public sealed class Vehicle : NetworkBehaviour
     {
         riderId.OnValueChanged += OnRiderChanged;
         RefreshRiderCollision();
+        if (IsClient)
+        {
+            CreateHeadlights();
+            headlightsOn.OnValueChanged += OnHeadlightsChanged;
+            ApplyHeadlightState();
+        }
         if (visuals != null && hoverLight == null)
         {
             GameObject lightObject = new GameObject("Hover Glow");
@@ -256,6 +266,12 @@ public sealed class Vehicle : NetworkBehaviour
         if (IsServer && ready.Value && energySavePending)
             TrySave(CreateSave());
         riderId.OnValueChanged -= OnRiderChanged;
+        headlightsOn.OnValueChanged -= OnHeadlightsChanged;
+        if (headlights != null) Destroy(headlights);
+        if (headlightMaterial != null) Destroy(headlightMaterial);
+        headlights = null;
+        Array.Clear(headlightBeams, 0, headlightBeams.Length);
+        headlightMaterial = null;
         ClearRiderCollisionIgnore();
         if (hoverLight != null) hoverLight.enabled = false;
         if (hoverDust != null) hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -377,6 +393,58 @@ public sealed class Vehicle : NetworkBehaviour
     private static bool IsValidEnergyUsed(float value)
     {
         return !float.IsNaN(value) && !float.IsInfinity(value) && value >= 0f && value <= MaximumEnergy;
+    }
+
+    private void CreateHeadlights()
+    {
+        if (visuals == null || material == null)
+        {
+            Debug.LogError("Cannot create vehicle headlights without vehicle geometry.", this);
+            return;
+        }
+
+        headlights = new GameObject("Headlights");
+        headlights.transform.SetParent(visuals, false);
+        headlights.transform.localPosition = new Vector3(0f, Mathf.Min(0.5f, dimensions.y * 0.5f),
+            dimensions.z * 0.5f + 0.13f);
+        headlightMaterial = new Material(material.shader) { color = new Color(0.7f, 0.75f, 0.8f) };
+        headlightMaterial.EnableKeyword("_EMISSION");
+
+        for (int side = -1; side <= 1; side += 2)
+        {
+            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cube.name = side < 0 ? "Left Headlight Cube" : "Right Headlight Cube";
+            cube.transform.SetParent(headlights.transform, false);
+            cube.transform.localPosition = Vector3.right * (side * dimensions.x * 0.3f);
+            cube.transform.localScale = Vector3.one * 0.25f;
+            Collider cubeCollider = cube.GetComponent<Collider>();
+            cubeCollider.enabled = false;
+            Destroy(cubeCollider);
+            Renderer cubeRenderer = cube.GetComponent<Renderer>();
+            cubeRenderer.sharedMaterial = headlightMaterial;
+            cubeRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            Light beam = cube.AddComponent<Light>();
+            beam.type = LightType.Spot;
+            beam.color = new Color(1f, 0.95f, 0.8f);
+            beam.range = 100f;
+            beam.spotAngle = 55f;
+            beam.intensity = 1000f;
+            beam.shadows = LightShadows.None;
+            beam.enabled = false;
+            headlightBeams[(side + 1) / 2] = beam;
+        }
+    }
+
+    private void OnHeadlightsChanged(bool previous, bool current) => ApplyHeadlightState();
+
+    private void ApplyHeadlightState()
+    {
+        if (headlightMaterial == null) return;
+        foreach (Light beam in headlightBeams)
+            if (beam != null) beam.enabled = headlightsOn.Value;
+        headlightMaterial.SetColor("_EmissionColor",
+            headlightsOn.Value ? new Color(3f, 2.85f, 2.4f) : Color.black);
     }
 
     private void CreateHoverDust()
@@ -558,6 +626,13 @@ public sealed class Vehicle : NetworkBehaviour
         if (!TrySave(state)) return false;
         poweredOn.Value = value;
         energySavePending = false;
+        return true;
+    }
+
+    public bool TryToggleHeadlights(ulong requesterId)
+    {
+        if (!IsServer || !IsReady || !IsOccupied || riderId.Value != requesterId) return false;
+        headlightsOn.Value = !headlightsOn.Value;
         return true;
     }
 

@@ -73,6 +73,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
             SetPowerServerRpc(riddenVehicle.NetworkObjectId, !riddenVehicle.IsOn);
         else if (keyboard.iKey.wasPressedThisFrame && TryGetRiddenVehicle(out Vehicle inventoryVehicle))
             ToggleRiddenInventory(inventoryVehicle);
+        else if (keyboard.lKey.wasPressedThisFrame && IsRidingVehicle)
+            ToggleHeadlightsServerRpc();
         if (keyboard.escapeKey.wasPressedThisFrame)
         {
             menuOpen = false;
@@ -113,9 +115,9 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (menuOpen && selectedVehicle != null) DrawMenu();
         if (inventoryOpen && selectedVehicle != null) DrawInventory();
         if (IsRidingVehicle && TryGetRiddenVehicle(out Vehicle riddenVehicle))
-            GUI.Label(new Rect(12f, Screen.height - 72f, 450f, 28f),
-                riddenVehicle.IsOn ? "Riding vehicle: WASD to drive, I for inventory, T for power, E to dismount"
-                    : "Vehicle is off: I for inventory, T for power, E to dismount");
+            GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
+                riddenVehicle.IsOn ? "Riding vehicle: WASD to drive, I for inventory, T for power, L for headlights, E to dismount"
+                    : "Vehicle is off: I for inventory, T for power, L for headlights, E to dismount");
         if (Time.unscaledTime < statusUntil)
             GUI.Label(new Rect(12f, Screen.height - 105f, 600f, 28f), status);
     }
@@ -266,6 +268,15 @@ public sealed class VehicleInteraction : NetworkBehaviour
             || (mountedVehicleId.Value != id && !vehicle.IsWithinRange(transform.position, InteractionRange))
             || !vehicle.TrySetPower(value, NetworkObjectId))
             ShowStatusClientRpc("Cannot change power. Check the cubes, remaining energy, distance, occupancy, and host log.", OwnerRpcParams());
+    }
+
+    [ServerRpc]
+    private void ToggleHeadlightsServerRpc(ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+        if (!TryGetVehicle(mountedVehicleId.Value, out Vehicle vehicle)
+            || !vehicle.TryToggleHeadlights(NetworkObjectId))
+            ShowStatusClientRpc("Cannot toggle headlights: the ridden vehicle is unavailable.", OwnerRpcParams());
     }
 
     [ServerRpc]

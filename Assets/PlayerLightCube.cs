@@ -11,6 +11,7 @@ public sealed class PlayerLightCube : NetworkBehaviour
     private readonly NetworkVariable<bool> lightOn = new NetworkVariable<bool>(false);
     private readonly NetworkVariable<int> brightness = new NetworkVariable<int>(5);
     private PlayerChat chat;
+    private VehicleInteraction vehicleInteraction;
     private GameObject cube;
     private Light pointLight;
     private Material cubeMaterial;
@@ -18,6 +19,7 @@ public sealed class PlayerLightCube : NetworkBehaviour
     private void Awake()
     {
         chat = GetComponent<PlayerChat>();
+        vehicleInteraction = GetComponent<VehicleInteraction>();
     }
 
     public override void OnNetworkSpawn()
@@ -76,7 +78,8 @@ public sealed class PlayerLightCube : NetworkBehaviour
         Keyboard keyboard = Keyboard.current;
         if (keyboard == null) return;
 
-        if (keyboard.lKey.wasPressedThisFrame) ToggleLightServerRpc();
+        if (keyboard.lKey.wasPressedThisFrame
+            && (vehicleInteraction == null || !vehicleInteraction.IsRidingVehicle)) ToggleLightServerRpc();
 
         if (!keyboard.leftCtrlKey.isPressed && !keyboard.rightCtrlKey.isPressed) return;
         if (keyboard.equalsKey.wasPressedThisFrame || keyboard.numpadPlusKey.wasPressedThisFrame)

@@ -24,6 +24,10 @@ but cannot power the vehicle; replace it with a charged cube. A full cube lasts
 about 33 minutes at idle; driving uses an additional 0.005% per meter.
 Press T or use its menu to switch power while riding. Dismount before accessing
 the vehicle inventory.
+Press L while riding to toggle the vehicle's forward headlights, even when the
+vehicle is off. Each cube projects a beam up to 100 meters and other players see the
+same state. Headlights remain in their current state when you dismount, but
+reset when the vehicle is loaded again. On foot, L controls the player light.
 While hovering, vehicles gently sway and cast a blue glow onto the ground.
 The glow and sway fade as the vehicle powers on or off.
 Powered vehicles also kick up fast-moving cube dust beneath and around them;

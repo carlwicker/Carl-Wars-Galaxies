@@ -128,7 +128,59 @@ public class VehicleCollisionTests
             "A powered vehicle should remain enterable.");
         Assert.That((bool)setPower.Invoke(sceneVehicle, new object[] { false, 1UL }), Is.False,
             "Another player cannot turn off an occupied vehicle.");
+        SetNetworkValue(sceneVehicle, "poweredOn", false);
+        MethodInfo toggleHeadlights = vehicleType.GetMethod("TryToggleHeadlights");
+        Light[] beams = sceneVehicle.transform.Find("Vehicle Geometry/Vehicle Visuals/Headlights")
+            .GetComponentsInChildren<Light>();
+        Assert.That(beams.Length, Is.EqualTo(2));
+        foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
+        Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 1UL }), Is.False);
+        foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
+        Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
+        foreach (Light beam in beams) Assert.That(beam.enabled, Is.True);
+        Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
+        foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
         SetNetworkValue(sceneVehicle, "riderId", ulong.MaxValue);
+        Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator HeadlightsAreMountedAtTheFrontForEveryVehicleSize()
+    {
+        foreach (Vector3Int size in new[] { new Vector3Int(1, 1, 4), new Vector3Int(1, 3, 5), new Vector3Int(5, 15, 5) })
+        {
+            GameObject testVehicle = new GameObject("Headlight Test Vehicle");
+            Component component = testVehicle.AddComponent(vehicleType);
+            Assert.That((bool)vehicleType.GetMethod("ConfigureFromAsset").Invoke(component,
+                new object[] { "test", "Test", size, 0, Color.white, 3f, 2f }), Is.True);
+            vehicleType.GetMethod("CreateHeadlights", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(component, null);
+            vehicleType.GetMethod("ApplyHeadlightState", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(component, null);
+            Transform headlights = testVehicle.transform.Find("Vehicle Geometry/Vehicle Visuals/Headlights");
+            Assert.That(headlights, Is.Not.Null);
+            Assert.That(headlights.localPosition.z, Is.GreaterThan(size.z * 0.5f));
+            Assert.That(headlights.childCount, Is.EqualTo(2));
+            testVehicle.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            Assert.That(headlights.GetComponent<Light>(), Is.Null);
+            foreach (Transform cube in headlights)
+            {
+                Light beam = cube.GetComponent<Light>();
+                Assert.That(beam, Is.Not.Null);
+                Assert.That(beam.type, Is.EqualTo(LightType.Spot));
+                Assert.That(beam.range, Is.EqualTo(100f));
+                Assert.That(beam.enabled, Is.False);
+                Assert.That(Vector3.Dot(cube.forward, testVehicle.transform.forward), Is.GreaterThan(0.999f));
+            }
+            yield return null;
+            foreach (Transform cube in headlights)
+                Assert.That(cube.GetComponent<Collider>(), Is.Null);
+            Material headlightMaterial = (Material)vehicleType
+                .GetField("headlightMaterial", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(component);
+            UnityEngine.Object.Destroy(headlightMaterial);
+            UnityEngine.Object.Destroy(testVehicle);
+        }
+        yield return null;
     }
 
     [Test]
