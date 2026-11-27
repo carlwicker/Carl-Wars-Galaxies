@@ -30,7 +30,7 @@ public class EngineCraftingTests
     public class CraftingSceneTests
     {
         [UnityTest]
-        public IEnumerator SampleSceneProvidesTerminalAndTestResources()
+        public IEnumerator SampleSceneProvidesTerminalWithoutWorldPickups()
         {
             yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
             yield return null;
@@ -46,35 +46,7 @@ public class EngineCraftingTests
             Assert.That(Resources.Load("PowerSchematic", schematicType), Is.Not.Null);
             Assert.That(Resources.Load("SurveyingToolSchematic", schematicType), Is.Not.Null);
 
-            int metal = 0;
-            int petrochemicals = 0;
-            int energy = 0;
-            int radioactive = 0;
-            int engineCubes = 0;
-            foreach (UnityEngine.Object pickup in UnityEngine.Object.FindObjectsByType(pickupType, FindObjectsInactive.Exclude))
-            {
-                string itemId = (string)pickupType.GetProperty("ItemId").GetValue(pickup);
-                int quality = (int)pickupType.GetProperty("Quality").GetValue(pickup);
-                int conductivity = (int)pickupType.GetProperty("Conductivity").GetValue(pickup);
-                if (itemId == "engine_cube") engineCubes++;
-                if (itemId == "metal") { metal++; Assert.That(quality, Is.InRange(100, 1000)); }
-                if (itemId == "petrochemicals") { petrochemicals++; Assert.That(quality, Is.InRange(100, 1000)); }
-                if (itemId == "energy") { energy++; Assert.That(quality, Is.InRange(100, 1000)); }
-                if (itemId == "radioactive")
-                {
-                    radioactive++;
-                    Assert.That(quality, Is.InRange(100, 1000));
-                    foreach (string stat in new[] { "PotentialEnergy", "ColdResistance", "DecayResistance", "EntangleResistance" })
-                        Assert.That((int)pickupType.GetProperty(stat).GetValue(pickup), Is.InRange(100, 1000));
-                }
-                if (itemId == "metal" || itemId == "petrochemicals" || itemId == "energy")
-                    Assert.That(conductivity, Is.InRange(100, 1000));
-            }
-            Assert.That(metal, Is.EqualTo(6));
-            Assert.That(petrochemicals, Is.EqualTo(6));
-            Assert.That(energy, Is.EqualTo(6));
-            Assert.That(radioactive, Is.EqualTo(6));
-            Assert.That(engineCubes, Is.Zero);
+            Assert.That(UnityEngine.Object.FindObjectsByType(pickupType, FindObjectsInactive.Exclude), Is.Empty);
             yield return SceneManager.UnloadSceneAsync("SampleScene");
         }
     }
@@ -156,7 +128,7 @@ public class EngineCraftingTests
         object[] generationArgs = { 1234, new Vector2(-20f, -15f), new Vector2(20f, 30f), 3 };
         generate.Invoke(null, generationArgs);
         IList hotspots = (IList)gridType.GetProperty("Hotspots").GetValue(null);
-        Assert.That(hotspots.Count, Is.EqualTo(12));
+        Assert.That(hotspots.Count, Is.EqualTo(9));
         object nearest = hotspots[0];
         Type hotspotType = nearest.GetType();
         Vector3 position = (Vector3)hotspotType.GetProperty("Position").GetValue(nearest);
@@ -170,6 +142,7 @@ public class EngineCraftingTests
         bool foundRadioactive = false;
         foreach (object hotspot in hotspots)
         {
+            Assert.That(hotspotType.GetProperty("ResourceId").GetValue(hotspot), Is.Not.EqualTo("energy"));
             if ((string)hotspotType.GetProperty("ResourceId").GetValue(hotspot) != "radioactive") continue;
             foundRadioactive = true;
             foreach (string stat in new[] { "PotentialEnergy", "ColdResistance", "DecayResistance", "EntangleResistance" })

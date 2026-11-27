@@ -51,7 +51,6 @@ public static class ResourceConcentrationGrid
     {
         new ResourceDefinition("metal", "Metal"),
         new ResourceDefinition("petrochemicals", "Petrochemicals"),
-        new ResourceDefinition("energy", "Energy"),
         new ResourceDefinition("radioactive", "Radioactive")
     };
 
@@ -152,13 +151,7 @@ public sealed class WorldItemSpawner : MonoBehaviour
         for (int hotspotIndex = 0; hotspotIndex < ResourceConcentrationGrid.Hotspots.Count; hotspotIndex++)
         {
             ResourceConcentrationGrid.Hotspot hotspot = ResourceConcentrationGrid.Hotspots[hotspotIndex];
-            Vector2[] nodeOffsets = hotspot.ResourceId == "energy"
-                ? new[]
-                {
-                    new Vector2(-1.5f, 0f), new Vector2(1.5f, 0f),
-                    new Vector2(0f, -1.5f), new Vector2(0f, 1.5f)
-                }
-                : new[] { new Vector2(-0.55f, 0f), new Vector2(0.55f, 0f) };
+            Vector2[] nodeOffsets = { new Vector2(-0.55f, 0f), new Vector2(0.55f, 0f) };
 
             for (int nodeIndex = 0; nodeIndex < nodeOffsets.Length; nodeIndex++)
             {
@@ -166,9 +159,7 @@ public sealed class WorldItemSpawner : MonoBehaviour
                 Vector3 origin = hotspot.Position + offset + Vector3.up * 100f;
                 if (!TryFindGround(origin, out Vector3 ground, $"{hotspot.DisplayName} resource")) continue;
 
-                string itemName = hotspot.ResourceId == "energy"
-                    ? "Energy Cube"
-                    : $"{hotspot.DisplayName} resource";
+                string itemName = $"{hotspot.DisplayName} resource";
                 GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 cube.name = itemName;
                 cube.transform.position = ground + Vector3.up * 0.38f;
@@ -176,8 +167,7 @@ public sealed class WorldItemSpawner : MonoBehaviour
                 cube.GetComponent<Renderer>().material.color = GetResourceColor(hotspot.ResourceId);
                 int count = hotspot.ResourceId == "metal" || hotspot.ResourceId == "radioactive" ? 5 : 3;
                 string resourceCode = hotspot.ResourceId == "metal" ? "m"
-                    : hotspot.ResourceId == "petrochemicals" ? "p"
-                    : hotspot.ResourceId == "energy" ? "e" : "a";
+                    : hotspot.ResourceId == "petrochemicals" ? "p" : "a";
                 string pickupId = $"r{dateId}{resourceCode}{hotspotIndex:00}{nodeIndex}";
                 cube.AddComponent<WorldPickup>().Initialize(pickupId, hotspot.ResourceId,
                     itemName, count, hotspot.OverallQuality, 0, 0, hotspot.Conductivity,
@@ -209,7 +199,6 @@ public sealed class WorldItemSpawner : MonoBehaviour
         {
             case "metal": return Color.gray;
             case "petrochemicals": return new Color(0.55f, 0.3f, 0.1f);
-            case "energy": return new Color(0.95f, 0.82f, 0.18f);
             case "radioactive": return new Color(0.35f, 0.9f, 0.25f);
             default: return Color.white;
         }

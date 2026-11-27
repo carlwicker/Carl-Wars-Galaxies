@@ -807,7 +807,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private static bool IsResourceItem(string itemId)
     {
         return itemId == "metal" || itemId == "petrochemicals"
-            || itemId == "energy" || itemId == "radioactive";
+            || itemId == "radioactive";
     }
 
     private bool IsWorldMenuTargetValid()
