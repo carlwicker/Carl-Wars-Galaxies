@@ -92,10 +92,20 @@ public sealed class PlayerHAM : NetworkBehaviour
         Camera hudCamera = Camera.main;
         if (hudCamera == null) return;
 
-        Vector3 screenPosition = hudCamera.WorldToScreenPoint(transform.position + Vector3.up * 2.7f);
+        Vector3 screenPosition = GetBarAnchorScreenPosition(hudCamera);
         if (screenPosition.z <= 0f) return;
 
         DrawHamBars(screenPosition, health.Value, action.Value, mind.Value);
+    }
+
+    internal Vector3 GetBarAnchorScreenPosition(Camera hudCamera)
+    {
+        return hudCamera.WorldToScreenPoint(transform.position + Vector3.up * 2.7f);
+    }
+
+    internal static float GetBarTopScreenY(Vector3 screenPosition)
+    {
+        return screenPosition.y + BarGroupHeight;
     }
 
     internal static void DrawHamBars(Vector3 screenPosition, float healthValue, float actionValue, float mindValue)

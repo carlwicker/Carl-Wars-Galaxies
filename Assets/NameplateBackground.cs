@@ -43,6 +43,18 @@ public sealed class NameplateBackground : MonoBehaviour
         backgroundRenderer.enabled = !string.IsNullOrEmpty(text.text);
     }
 
+    internal bool TryGetBottomWorldPosition(out Vector3 position)
+    {
+        if (backgroundTransform == null)
+        {
+            position = default;
+            return false;
+        }
+
+        position = backgroundTransform.TransformPoint(new Vector3(0f, -0.5f, 0f));
+        return true;
+    }
+
     private bool EnsureBackground()
     {
         if (backgroundTransform != null) return true;

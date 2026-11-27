@@ -25,6 +25,49 @@ public class CombatTests
     }
 
     [UnityTest]
+    public IEnumerator ChatBubbleStaysAboveHamBarsAtDifferentZooms()
+    {
+        Type hamType = Type.GetType("PlayerHAM, Assembly-CSharp");
+        Type chatType = Type.GetType("PlayerChat, Assembly-CSharp");
+        Assert.That(hamType, Is.Not.Null);
+        Assert.That(chatType, Is.Not.Null);
+
+        player = new GameObject("Chat Test Player");
+        player.AddComponent(hamType);
+        Component chat = player.AddComponent(chatType);
+        obstacle = new GameObject("Chat Test Camera");
+        Camera camera = obstacle.AddComponent<Camera>();
+        camera.orthographic = true;
+        camera.transform.rotation = Quaternion.Euler(45f, 20f, 0f);
+        camera.transform.position = -camera.transform.forward * 20f;
+
+        Transform bubble = player.transform.Find("Chat Bubble");
+        Assert.That(bubble, Is.Not.Null);
+        bubble.gameObject.SetActive(true);
+        Component text = (Component)chatType.GetField("bubbleText", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(chat);
+        text.GetType().GetProperty("text").SetValue(text,
+            "A long chat message that wraps onto multiple lines above the player's HAM bars.");
+        Component nameplate = (Component)chatType.GetField("bubbleNameplate",
+            BindingFlags.Instance | BindingFlags.NonPublic).GetValue(chat);
+        nameplate.GetType().GetMethod("Refresh").Invoke(nameplate, null);
+        Transform background = bubble.Find("Nameplate Background");
+        Assert.That(background, Is.Not.Null);
+
+        MethodInfo positionBubble = chatType.GetMethod("PositionBubble", BindingFlags.Instance | BindingFlags.NonPublic);
+        foreach (float zoom in new[] { 4f, 20f, 60f })
+        {
+            camera.orthographicSize = zoom;
+            positionBubble.Invoke(chat, new object[] { camera });
+            float bottom = camera.WorldToScreenPoint(background.TransformPoint(new Vector3(0f, -0.5f, 0f))).y;
+            float barTop = camera.WorldToScreenPoint(player.transform.position + Vector3.up * 2.7f).y + 46f;
+            Assert.That(bottom, Is.GreaterThanOrEqualTo(barTop + 5.9f), $"Zoom: {zoom}");
+        }
+
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator HostValidatesCombatCostsRangeCooldownAndDummyRespawn()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);

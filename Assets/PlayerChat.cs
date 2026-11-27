@@ -5,8 +5,11 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+[DefaultExecutionOrder(100)]
 public class PlayerChat : NetworkBehaviour
 {
+    private const float BubbleBarSpacing = 6f;
+
     [SerializeField] private float bubbleDuration = 8f;
     [SerializeField] private float bubbleHeight = 3.35f;
     [SerializeField] private Transform visualRoot;
@@ -15,6 +18,9 @@ public class PlayerChat : NetworkBehaviour
 
     private TMP_Text bubbleText;
     private UnifiedNameplate bubbleNameplate;
+    private NameplateBackground bubbleBackground;
+    private PlayerHAM ham;
+    private Vector3 bubbleBaseLocalPosition;
     private string chatInput = string.Empty;
     private int chatActivationFrame = -1;
     private bool focusInputOnNextGuiPass;
@@ -22,7 +28,40 @@ public class PlayerChat : NetworkBehaviour
 
     private void Awake()
     {
+        ham = GetComponent<PlayerHAM>();
         EnsureBubble();
+    }
+
+    private void LateUpdate()
+    {
+        if (bubbleText == null || !bubbleText.gameObject.activeInHierarchy || ham == null || !ham.IsSpawned)
+            return;
+
+        Camera camera = Camera.main;
+        if (camera != null)
+            PositionBubble(camera);
+    }
+
+    private void PositionBubble(Camera camera)
+    {
+        Transform bubbleTransform = bubbleText.transform;
+        bubbleTransform.localPosition = bubbleBaseLocalPosition;
+        bubbleTransform.rotation = camera.transform.rotation;
+
+        Vector3 barAnchor = ham.GetBarAnchorScreenPosition(camera);
+        if (barAnchor.z <= 0f || !bubbleBackground.TryGetBottomWorldPosition(out Vector3 bottomWorld))
+            return;
+
+        Vector3 bottomScreen = camera.WorldToScreenPoint(bottomWorld);
+        if (bottomScreen.z <= 0f) return;
+
+        float offset = PlayerHAM.GetBarTopScreenY(barAnchor) + BubbleBarSpacing - bottomScreen.y;
+        if (offset > 0f)
+        {
+            Vector3 positionScreen = camera.WorldToScreenPoint(bubbleTransform.position);
+            positionScreen.y += offset;
+            bubbleTransform.position = camera.ScreenToWorldPoint(positionScreen);
+        }
     }
 
     public override void OnNetworkDespawn()
@@ -195,6 +234,8 @@ public class PlayerChat : NetworkBehaviour
         {
             bubbleNameplate = bubbleText.gameObject.AddComponent<UnifiedNameplate>();
         }
+        bubbleBackground = bubbleText.GetComponent<NameplateBackground>();
+        bubbleBaseLocalPosition = bubbleText.transform.localPosition;
     }
 
     private static string TruncateMessage(string value)
