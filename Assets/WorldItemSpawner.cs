@@ -164,7 +164,14 @@ public sealed class WorldItemSpawner : MonoBehaviour
                 cube.name = itemName;
                 cube.transform.position = ground + Vector3.up * 0.38f;
                 cube.transform.localScale = Vector3.one * 0.76f;
-                cube.GetComponent<Renderer>().material.color = GetResourceColor(hotspot.ResourceId);
+                Renderer cubeRenderer = cube.GetComponent<Renderer>();
+                cubeRenderer.material.color = GetResourceColor(hotspot.ResourceId);
+                if (hotspot.ResourceId == "radioactive")
+                {
+                    AddRadioactiveGlow(cubeRenderer);
+                    AddRadioactiveParticles(cube.transform);
+                }
+
                 int count = hotspot.ResourceId == "metal" || hotspot.ResourceId == "radioactive" ? 5 : 3;
                 string resourceCode = hotspot.ResourceId == "metal" ? "m"
                     : hotspot.ResourceId == "petrochemicals" ? "p" : "a";
@@ -175,6 +182,50 @@ public sealed class WorldItemSpawner : MonoBehaviour
                     hotspot.DecayResistance, hotspot.EntangleResistance);
             }
         }
+    }
+
+    private static void AddRadioactiveGlow(Renderer cubeRenderer)
+    {
+        Color glowColor = new Color(0.15f, 3.5f, 0.05f, 1f);
+        Material material = cubeRenderer.material;
+        if (material.HasProperty("_EmissionColor"))
+        {
+            material.EnableKeyword("_EMISSION");
+            material.SetColor("_EmissionColor", glowColor);
+        }
+
+        Light glow = cubeRenderer.gameObject.AddComponent<Light>();
+        glow.type = LightType.Point;
+        glow.color = new Color(0.2f, 1f, 0.1f);
+        glow.intensity = 4f;
+        glow.range = 2f;
+    }
+
+    private static void AddRadioactiveParticles(Transform cubeTransform)
+    {
+        GameObject particlesObject = new GameObject("Radioactive Particles");
+        particlesObject.transform.SetParent(cubeTransform, false);
+
+        ParticleSystem particles = particlesObject.AddComponent<ParticleSystem>();
+        ParticleSystem.MainModule main = particles.main;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(1.5f, 2.5f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(0.2f, 0.6f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.07f, 0.14f);
+        main.startColor = new Color(0.2f, 4f, 0.05f, 1f);
+        main.maxParticles = 48;
+
+        ParticleSystem.EmissionModule emission = particles.emission;
+        emission.rateOverTime = 8f;
+
+        ParticleSystem.ShapeModule shape = particles.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 2f;
+
+        ParticleSystemRenderer particleRenderer = particles.GetComponent<ParticleSystemRenderer>();
+        particleRenderer.renderMode = ParticleSystemRenderMode.Billboard;
+        particleRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        particleRenderer.receiveShadows = false;
     }
 
     private bool TryFindGround(Vector3 origin, out Vector3 ground, string itemName)
