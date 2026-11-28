@@ -21,6 +21,7 @@ public sealed class Vehicle : NetworkBehaviour
     [Tooltip("Width (X) x Height (Y) x Length (Z), in cube units.")]
     [SerializeField] private Vector3Int dimensions = new Vector3Int(1, 1, 4);
     [SerializeField, Min(0)] private int cargoSlotCount = 4;
+    [SerializeField, Range(1, 8)] private int powerSlotCount = 1;
     [SerializeField] private Color color = new Color(0.08f, 0.28f, 0.38f);
     [SerializeField, Min(0.1f)] private float hoverRiseSpeed = 3f;
     [SerializeField, Min(0.1f)] private float hoverDropSpeed = 2f;
@@ -33,12 +34,14 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<bool> powerInstalled = new NetworkVariable<bool>();
     private readonly NetworkVariable<int> powerQuality = new NetworkVariable<int>();
     private readonly NetworkVariable<float> powerEnergyUsed = new NetworkVariable<float>();
+    private readonly NetworkVariable<int> networkPowerSlotCount = new NetworkVariable<int>();
     private readonly NetworkVariable<bool> poweredOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> headlightsOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<ulong> riderId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkVariable<Vector3> parkedPosition = new NetworkVariable<Vector3>();
     private readonly NetworkVariable<float> parkedYaw = new NetworkVariable<float>();
     private readonly NetworkList<InventorySlot> cargo = new NetworkList<InventorySlot>();
+    private readonly NetworkList<InventorySlot> extraPowerSlots = new NetworkList<InventorySlot>();
     private Transform geometry;
     private Transform visuals;
     private BoxCollider bodyCollider;
@@ -69,16 +72,58 @@ public sealed class Vehicle : NetworkBehaviour
     public bool IsReady => ready.Value;
     public bool HasEngine => engineInstalled.Value;
     public float EngineSpeedMultiplier => engineSpeed.Value > 0 ? engineSpeed.Value / 100f : 1f;
-    public bool HasPower => powerInstalled.Value;
+    public bool HasPower
+    {
+        get
+        {
+            if (powerInstalled.Value) return true;
+            foreach (InventorySlot slot in extraPowerSlots)
+                if (slot.Count > 0) return true;
+            return false;
+        }
+    }
     public int PowerQuality => powerQuality.Value;
     public float Mass => (float)dimensions.x * dimensions.y * dimensions.z;
-    public float EnergyRemaining => HasPower ? Mathf.Max(0f, MaximumEnergy - powerEnergyUsed.Value) : 0f;
+    public float EnergyRemaining
+    {
+        get
+        {
+            float energy = powerInstalled.Value ? MaximumEnergy - powerEnergyUsed.Value : 0f;
+            foreach (InventorySlot slot in extraPowerSlots)
+                if (slot.Count > 0) energy += MaximumEnergy - slot.EnergyUsed;
+            return Mathf.Max(0f, energy / PowerSlotCount);
+        }
+    }
     public bool IsOn => poweredOn.Value;
     public bool HeadlightsOn => headlightsOn.Value;
     public bool IsOccupied => riderId.Value != NoRider;
     public float RiderHeight => dimensions.y + currentHoverHeight;
     public int CargoSlotCount => cargoSlotCount;
+    public int PowerSlotCount => IsSpawned && networkPowerSlotCount.Value > 0
+        ? networkPowerSlotCount.Value : powerSlotCount;
     public NetworkList<InventorySlot> Cargo => cargo;
+
+    public InventorySlot GetPowerSlot(int index)
+    {
+        if (index < 0 || index >= PowerSlotCount)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        if (index == 0)
+            return powerInstalled.Value
+                ? new InventorySlot("power_cube", "Power Cube", 1, powerQuality.Value, energyUsed: powerEnergyUsed.Value)
+                : default;
+        return index - 1 < extraPowerSlots.Count ? extraPowerSlots[index - 1] : default;
+    }
+
+    public bool ConfigurePowerSlots(int count)
+    {
+        if (IsSpawned || count < 1 || count > 8)
+        {
+            Debug.LogError("Power slot count must be between 1 and 8 and configured before spawning.", this);
+            return false;
+        }
+        powerSlotCount = count;
+        return true;
+    }
 
     private void Awake()
     {
@@ -213,7 +258,8 @@ public sealed class Vehicle : NetworkBehaviour
 
         if (!IsServer) return;
         if (geometry == null || bodyCollider == null || string.IsNullOrWhiteSpace(vehicleId)
-            || dimensions.x <= 0 || dimensions.y <= 0 || dimensions.z <= 0 || cargoSlotCount < 0)
+            || dimensions.x <= 0 || dimensions.y <= 0 || dimensions.z <= 0 || cargoSlotCount < 0
+            || powerSlotCount < 1 || powerSlotCount > 8)
         {
             Debug.LogError("Vehicle needs a unique ID and positive dimensions.", this);
             return;
@@ -221,6 +267,8 @@ public sealed class Vehicle : NetworkBehaviour
 
         try
         {
+            networkPowerSlotCount.Value = powerSlotCount;
+            InitializeExtraPowerSlots();
             HostInventoryStore.SavedVehicle saved = HostInventoryStore.LoadVehicle(vehicleId);
             if (saved == null)
             {
@@ -233,11 +281,15 @@ public sealed class Vehicle : NetworkBehaviour
             }
             else
             {
-                if (saved.isOn && (!saved.engineInstalled || !saved.powerInstalled))
-                    throw new InvalidDataException("A powered vehicle is missing a required cube.");
                 if (!IsValidEnergyUsed(saved.powerEnergyUsed)
-                    || (saved.isOn && saved.powerEnergyUsed >= MaximumEnergy))
+                    || (saved.extraPowerSlots != null && saved.extraPowerSlots.Count > powerSlotCount - 1))
                     throw new InvalidDataException("Vehicle power cube energy is invalid.");
+                if (saved.extraPowerSlots != null)
+                    foreach (HostInventoryStore.SavedPowerSlot slot in saved.extraPowerSlots)
+                        if (!IsValidEnergyUsed(slot.energyUsed))
+                            throw new InvalidDataException("Vehicle power cube energy is invalid.");
+                if (saved.isOn && (!saved.engineInstalled || !HasUsablePower(saved)))
+                    throw new InvalidDataException("A powered vehicle is missing a charged power cube or engine.");
                 if (saved.cargo == null || saved.cargo.Count > cargoSlotCount)
                     throw new InvalidDataException("Vehicle cargo is invalid.");
                 foreach (HostInventoryStore.SavedItem item in saved.cargo)
@@ -367,11 +419,25 @@ public sealed class Vehicle : NetworkBehaviour
     {
         if (!poweredOn.Value) return;
         float massMultiplier = Mass / ReferenceMass;
-        powerEnergyUsed.Value = Mathf.Min(MaximumEnergy,
-            powerEnergyUsed.Value
-                + (IdleEnergyPerSecond * elapsed + EnergyPerMeter * distanceTravelled) * massMultiplier);
+        float remaining = (IdleEnergyPerSecond * elapsed + EnergyPerMeter * distanceTravelled) * massMultiplier;
+        if (powerInstalled.Value)
+        {
+            float used = Mathf.Min(remaining, MaximumEnergy - powerEnergyUsed.Value);
+            powerEnergyUsed.Value += used;
+            remaining -= used;
+        }
+        for (int i = 0; i < extraPowerSlots.Count && remaining > 0f; i++)
+        {
+            InventorySlot slot = extraPowerSlots[i];
+            if (slot.Count == 0) continue;
+            float used = Mathf.Min(remaining, MaximumEnergy - slot.EnergyUsed);
+            if (used <= 0f) continue;
+            slot.EnergyUsed += used;
+            remaining -= used;
+            extraPowerSlots[i] = slot;
+        }
         energySavePending = true;
-        if (powerEnergyUsed.Value >= MaximumEnergy)
+        if (EnergyRemaining <= 0f)
         {
             poweredOn.Value = false;
             nextEnergySave = 0f;
@@ -577,8 +643,16 @@ public sealed class Vehicle : NetworkBehaviour
             powerInstalled = powerInstalled.Value,
             powerQuality = powerQuality.Value,
             powerEnergyUsed = powerEnergyUsed.Value,
-            isOn = poweredOn.Value
+            isOn = poweredOn.Value,
+            extraPowerSlots = new List<HostInventoryStore.SavedPowerSlot>()
         };
+        foreach (InventorySlot slot in extraPowerSlots)
+            state.extraPowerSlots.Add(new HostInventoryStore.SavedPowerSlot
+            {
+                installed = slot.Count > 0,
+                quality = slot.Quality,
+                energyUsed = slot.EnergyUsed
+            });
         foreach (InventorySlot slot in cargo)
         {
             state.cargo.Add(new HostInventoryStore.SavedItem
@@ -609,6 +683,15 @@ public sealed class Vehicle : NetworkBehaviour
         powerInstalled.Value = state.powerInstalled;
         powerQuality.Value = state.powerQuality;
         powerEnergyUsed.Value = state.powerEnergyUsed;
+        InitializeExtraPowerSlots();
+        for (int i = 0; i < extraPowerSlots.Count; i++)
+        {
+            HostInventoryStore.SavedPowerSlot slot = state.extraPowerSlots != null && i < state.extraPowerSlots.Count
+                ? state.extraPowerSlots[i] : default;
+            extraPowerSlots[i] = slot.installed
+                ? new InventorySlot("power_cube", "Power Cube", 1, slot.quality, energyUsed: slot.energyUsed)
+                : default;
+        }
         poweredOn.Value = state.isOn;
         cargo.Clear();
         foreach (HostInventoryStore.SavedItem item in state.cargo)
@@ -616,6 +699,33 @@ public sealed class Vehicle : NetworkBehaviour
                 item.speed, item.experimentPoints, item.conductivity, item.energyUsed,
                 item.potentialEnergy, item.coldResistance, item.decayResistance, item.entangleResistance));
         energySavePending = false;
+    }
+
+    private void InitializeExtraPowerSlots()
+    {
+        while (extraPowerSlots.Count < powerSlotCount - 1) extraPowerSlots.Add(default);
+        while (extraPowerSlots.Count > powerSlotCount - 1) extraPowerSlots.RemoveAt(extraPowerSlots.Count - 1);
+    }
+
+    private static bool HasUsablePower(HostInventoryStore.SavedVehicle state)
+    {
+        if (state.powerInstalled && state.powerEnergyUsed < MaximumEnergy) return true;
+        if (state.extraPowerSlots != null)
+            foreach (HostInventoryStore.SavedPowerSlot slot in state.extraPowerSlots)
+                if (slot.installed && slot.energyUsed < MaximumEnergy) return true;
+        return false;
+    }
+
+    internal static void RemovePowerCube(HostInventoryStore.SavedVehicle state, int index)
+    {
+        if (index == 0)
+        {
+            state.powerInstalled = false;
+            state.powerQuality = 0;
+            state.powerEnergyUsed = 0f;
+        }
+        else state.extraPowerSlots[index - 1] = default;
+        if (!HasUsablePower(state)) state.isOn = false;
     }
 
     public bool TrySetPower(bool value, ulong requesterId)
@@ -871,6 +981,7 @@ public sealed class Vehicle : NetworkBehaviour
     public override void OnDestroy()
     {
         cargo.Dispose();
+        extraPowerSlots.Dispose();
         if (material != null) Destroy(material);
         base.OnDestroy();
     }

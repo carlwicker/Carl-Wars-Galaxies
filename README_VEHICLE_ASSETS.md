@@ -120,7 +120,7 @@ Ready to use out-of-the-box:
 | `hover_car` | Hover Car | 1×3×5 | 14 | Utility |
 | `scout_speeder` | Scout Speeder | 1×2×3 | 6 | Exploration |
 | `cargo_hauler` | Cargo Hauler | 2×2×6 | 24 | Transport |
-| `big_droid` | Heavy Droid | 5×15×5 | 32 | Combat/Platform |
+| `big_droid` | HT-77 | 5×5×5 | 32 | Combat/Platform |
 
 ---
 

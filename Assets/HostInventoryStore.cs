@@ -44,6 +44,14 @@ public static class HostInventoryStore
     }
 
     [Serializable]
+    public struct SavedPowerSlot
+    {
+        public bool installed;
+        public int quality;
+        public float energyUsed;
+    }
+
+    [Serializable]
     public sealed class SavedVehicle
     {
         public string vehicleId;
@@ -58,6 +66,7 @@ public static class HostInventoryStore
         public bool powerInstalled;
         public int powerQuality;
         public float powerEnergyUsed;
+        public List<SavedPowerSlot> extraPowerSlots;
         public bool isOn;
         public List<SavedItem> cargo = new List<SavedItem>();
     }

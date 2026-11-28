@@ -56,11 +56,11 @@
     },
     {
       "id": "big_droid",
-      "name": "Heavy Droid",
+      "name": "HT-77",
       "description": "Autonomous or piloted heavy platform; supports combat, mobile crafting, or heavy cargo",
       "dimensions": {
         "width": 5,
-        "height": 15,
+        "height": 5,
         "length": 5
       },
       "cargoSlots": 32,
@@ -76,7 +76,7 @@
       },
       "dedicatedSlots": {
         "engine": 1,
-        "power": 1
+        "power": 8
       },
       "tags": ["heavy", "droid", "platform"],
       "cost": 450000

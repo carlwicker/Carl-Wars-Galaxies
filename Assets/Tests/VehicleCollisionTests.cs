@@ -265,7 +265,7 @@ public class VehicleCollisionTests
     [UnityTest]
     public IEnumerator HeadlightsAreMountedAtTheFrontForEveryVehicleSize()
     {
-        foreach (Vector3Int size in new[] { new Vector3Int(1, 1, 4), new Vector3Int(1, 3, 5), new Vector3Int(5, 15, 5) })
+        foreach (Vector3Int size in new[] { new Vector3Int(1, 1, 4), new Vector3Int(1, 3, 5), new Vector3Int(5, 5, 5), new Vector3Int(5, 15, 5) })
         {
             GameObject testVehicle = new GameObject("Headlight Test Vehicle");
             Component component = testVehicle.AddComponent(vehicleType);
@@ -366,6 +366,74 @@ public class VehicleCollisionTests
         object legacy = JsonUtility.FromJson("{\"powerInstalled\":true}", save.GetType());
         vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { legacy });
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(100f));
+    }
+
+    [Test]
+    public void MultiplePowerCubesDrainInSlotOrderAndSurviveSaveRoundTrip()
+    {
+        Assert.That((bool)vehicleType.GetMethod("ConfigurePowerSlots").Invoke(vehicle, new object[] { 8 }), Is.True);
+        Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        object state = JsonUtility.FromJson(
+            "{\"powerInstalled\":true,\"powerQuality\":200,\"powerEnergyUsed\":99.8,\"isOn\":true,"
+            + "\"extraPowerSlots\":[{\"installed\":true,\"quality\":700,\"energyUsed\":99},"
+            + "{},{},{},{},{},{\"installed\":true,\"quality\":800,\"energyUsed\":100}]}",
+            saveType);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { state });
+        MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
+        consume.Invoke(vehicle, new object[] { 10f, 0f });
+
+        object first = getSlot.Invoke(vehicle, new object[] { 0 });
+        object second = getSlot.Invoke(vehicle, new object[] { 1 });
+        Assert.That((float)first.GetType().GetField("EnergyUsed").GetValue(first), Is.EqualTo(100f).Within(0.001f));
+        Assert.That((float)second.GetType().GetField("EnergyUsed").GetValue(second), Is.EqualTo(99.3f).Within(0.001f));
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.True);
+
+        object saved = vehicleType.GetMethod("CreateSave").Invoke(vehicle, null);
+        object restored = JsonUtility.FromJson(JsonUtility.ToJson(saved), saveType);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { restored });
+        object last = getSlot.Invoke(vehicle, new object[] { 7 });
+        Assert.That((int)last.GetType().GetField("Quality").GetValue(last), Is.EqualTo(800));
+        Assert.That((float)last.GetType().GetField("EnergyUsed").GetValue(last), Is.EqualTo(100f));
+        consume.Invoke(vehicle, new object[] { 20f, 0f });
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
+        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.Zero);
+
+        object legacy = JsonUtility.FromJson("{\"powerInstalled\":true,\"powerQuality\":300,\"powerEnergyUsed\":20}", saveType);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { legacy });
+        first = getSlot.Invoke(vehicle, new object[] { 0 });
+        last = getSlot.Invoke(vehicle, new object[] { 7 });
+        Assert.That((int)first.GetType().GetField("Quality").GetValue(first), Is.EqualTo(300));
+        Assert.That((float)first.GetType().GetField("EnergyUsed").GetValue(first), Is.EqualTo(20f));
+        Assert.That((int)last.GetType().GetField("Count").GetValue(last), Is.Zero);
+    }
+
+    [Test]
+    public void Ht77AssetConfiguresEightPowerSlotsWithoutChangingOtherVehicles()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo apply = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        apply.Invoke(null, new object[] { vehicle, "big_droid" });
+        Assert.That((int)vehicleType.GetProperty("PowerSlotCount").GetValue(vehicle), Is.EqualTo(8));
+        apply.Invoke(null, new object[] { vehicle, "m86" });
+        Assert.That((int)vehicleType.GetProperty("PowerSlotCount").GetValue(vehicle), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void RemovingPowerCubeShutsDownOnlyWhenNoChargedCubeRemains()
+    {
+        Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        object state = JsonUtility.FromJson(
+            "{\"powerInstalled\":true,\"powerEnergyUsed\":10,\"isOn\":true,"
+            + "\"extraPowerSlots\":[{\"installed\":true,\"energyUsed\":50},"
+            + "{\"installed\":true,\"energyUsed\":100}]}",
+            saveType);
+        MethodInfo remove = vehicleType.GetMethod("RemovePowerCube", BindingFlags.Static | BindingFlags.NonPublic);
+        FieldInfo isOn = saveType.GetField("isOn");
+        remove.Invoke(null, new object[] { state, 0 });
+        Assert.That((bool)isOn.GetValue(state), Is.True);
+        remove.Invoke(null, new object[] { state, 1 });
+        Assert.That((bool)isOn.GetValue(state), Is.False);
     }
 
     [Test]

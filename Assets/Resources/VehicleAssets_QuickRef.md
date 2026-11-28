@@ -34,9 +34,10 @@
 
 ---
 
-### 🤖 Heavy Droid
+### 🤖 HT-77
 - **ID:** `big_droid`
-- **Size:** 5×15×5 cubes
+- **Size:** 5×5×5 cubes
+- **Power Slots:** 8
 - **Cargo Slots:** 32
 - **Role:** Heavy platform, mobile crafting station, combat support
 - **Cost:** 450,000 cr
@@ -44,10 +45,11 @@
 - **Capacity Rating:** ⭐⭐⭐⭐⭐
 
 ```
-█████  ← 5 wide, 15 tall, 5 long
+█████  ← 5 wide, 5 tall, 5 long
 █████
 █████
-(tower)
+█████
+█████
 ```
 
 ---
@@ -88,7 +90,11 @@
 
 All vehicles require:
 - **1× Engine Cube** – Provides acceleration/speed stats
-- **1× Power Cube** – Provides energy and drain efficiency
+- **At least 1× charged Power Cube** – Provides energy
+
+The HT-77 has eight dedicated power slots; other vehicles have one. Its cubes drain in
+slot order, and it stays powered when a cube is removed if another charged cube remains.
+The vehicle energy bar shows the percentage of total slot capacity, including empty slots.
 
 **A vehicle cannot power ON without both cubes installed.**
 
@@ -98,7 +104,7 @@ All vehicles require:
 |---------|-------|-----|
 | Hover Bike | (0.08, 0.28, 0.38) | #142C61 |
 | Hover Car | (0.12, 0.35, 0.42) | #1F596B |
-| Heavy Droid | (0.25, 0.25, 0.28) | #404047 |
+| HT-77 | (0.25, 0.25, 0.28) | #404047 |
 | Scout Speeder | (0.1, 0.5, 0.3) | #198047 |
 | Cargo Hauler | (0.4, 0.3, 0.1) | #664C1A |
 
@@ -142,7 +148,7 @@ Copy and modify this template to add a new vehicle:
 
 - **Small & Light** (1×1×3 or smaller): Higher hover speeds, low cargo
 - **Medium** (1×3×5 or similar): Balance of speed and capacity
-- **Large & Heavy** (5×15×5 or bigger): Low speed, massive cargo
+- **Large & Heavy** (5×5×5 or bigger): Low speed, massive cargo
 - **Hover Speed**: 2.0–5.0 is typical; below 1.5 feels sluggish
 - **Cargo Slots**: Generally ~4 per 10 cubes of volume
 

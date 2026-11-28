@@ -211,18 +211,27 @@ public sealed class VehicleInteraction : NetworkBehaviour
         }
         GUI.EndScrollView();
 
-        GUI.Label(new Rect(panel.x + 420f, panel.y + 58f, 350f, 24f), "Dedicated slots");
-        DrawVehicleSlot(new Rect(panel.x + 420f, panel.y + 84f, 150f, 86f), 0,
+        Rect cargoViewport = new Rect(panel.x + 420f, panel.y + 58f, 350f, height - 108f);
+        int dedicatedRows = (selectedVehicle.PowerSlotCount + 2) / 2;
+        float cargoHeaderY = 26f + dedicatedRows * 92f;
+        int cargoRows = (selectedVehicle.CargoSlotCount + 2) / 3;
+        Rect cargoContent = new Rect(0f, 0f, 318f, cargoHeaderY + 25f + cargoRows * 92f);
+        cargoScrollPosition = GUI.BeginScrollView(cargoViewport, cargoScrollPosition, cargoContent);
+        GUI.Label(new Rect(0f, 0f, 318f, 24f), "Dedicated slots");
+        DrawVehicleSlot(new Rect(0f, 26f, 150f, 86f), 0,
             selectedVehicle.HasEngine ? $"Engine Cube\n{selectedVehicle.EngineSpeedMultiplier * 100f:0}% speed" : "Engine (empty)",
             selectedVehicle.HasEngine ? "engine_cube" : null);
-        DrawVehicleSlot(new Rect(panel.x + 580f, panel.y + 84f, 150f, 86f), 1,
-            selectedVehicle.HasPower ? $"Power Cube\nQ{selectedVehicle.PowerQuality}\n{selectedVehicle.EnergyRemaining:0}% energy" : "Power (empty)",
-            selectedVehicle.HasPower ? "power_cube" : null);
-        GUI.Label(new Rect(panel.x + 420f, panel.y + 178f, 350f, 24f), "Cargo");
-        Rect cargoViewport = new Rect(panel.x + 420f, panel.y + 203f, 350f, Mathf.Max(100f, height - 260f));
-        int cargoRows = (selectedVehicle.CargoSlotCount + 2) / 3;
-        Rect cargoContent = new Rect(0f, 0f, 318f, Mathf.Max(0f, cargoRows * 92f - 6f));
-        cargoScrollPosition = GUI.BeginScrollView(cargoViewport, cargoScrollPosition, cargoContent);
+        for (int i = 0; i < selectedVehicle.PowerSlotCount; i++)
+        {
+            InventorySlot power = selectedVehicle.GetPowerSlot(i);
+            int position = i + 1;
+            string label = power.Count > 0
+                ? $"Power Cube {i + 1}\nQ{power.Quality}\n{Mathf.Max(0f, Vehicle.MaximumEnergy - power.EnergyUsed):0}% energy"
+                : $"Power {i + 1} (empty)";
+            DrawVehicleSlot(new Rect((position % 2) * 160f, 26f + (position / 2) * 92f, 150f, 86f),
+                i + 1, label, power.Count > 0 ? "power_cube" : null);
+        }
+        GUI.Label(new Rect(0f, cargoHeaderY, 318f, 24f), "Cargo");
         for (int i = 0; i < selectedVehicle.CargoSlotCount; i++)
         {
             InventorySlot item = i < selectedVehicle.Cargo.Count ? selectedVehicle.Cargo[i] : default;
@@ -230,8 +239,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
             string cargoLabel = i < selectedVehicle.Cargo.Count ? $"{item.ItemName} x{item.Count}" : "Empty";
             if (i < selectedVehicle.Cargo.Count && item.ItemId.ToString() == "power_cube")
                 cargoLabel += $"\n{Mathf.Max(0f, Vehicle.MaximumEnergy - item.EnergyUsed):0}% energy";
-            DrawVehicleSlot(new Rect((i % 3) * 106f, (i / 3) * 92f, 100f, 86f),
-                i + 2, cargoLabel,
+            DrawVehicleSlot(new Rect((i % 3) * 106f, cargoHeaderY + 25f + (i / 3) * 92f, 100f, 86f),
+                i + 1 + selectedVehicle.PowerSlotCount, cargoLabel,
                 i < selectedVehicle.Cargo.Count ? item.ItemId.ToString() : null, canInteract);
         }
         GUI.EndScrollView();

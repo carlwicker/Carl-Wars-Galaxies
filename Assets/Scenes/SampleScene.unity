@@ -964,7 +964,7 @@ GameObject:
   - component: {fileID: 2100000023}
   - component: {fileID: 2100000024}
   m_Layer: 0
-  m_Name: Large Droid
+  m_Name: HT-77
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1026,9 +1026,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Vehicle
   ShowTopMostFoldoutHeaderGroup: 1
   vehicleId: droid-1
-  vehicleName: Large Droid
-  dimensions: {x: 5, y: 15, z: 5}
+  vehicleName: HT-77
+  dimensions: {x: 5, y: 5, z: 5}
   cargoSlotCount: 4
+  powerSlotCount: 8
   color: {r: 0.32, g: 0.36, b: 0.39, a: 1}
 --- !u!1 &2100000031
 GameObject:

@@ -141,6 +141,9 @@ public class VehicleAssetLoader : MonoBehaviour
             return;
         }
 
+        int powerSlots = asset.dedicatedSlots != null ? asset.dedicatedSlots.power : 1;
+        if (!vehicle.ConfigurePowerSlots(powerSlots)) return;
+
         if (!vehicle.ConfigureFromAsset(
                 asset.id,
                 asset.name,
