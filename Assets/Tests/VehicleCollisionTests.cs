@@ -310,6 +310,132 @@ public class VehicleCollisionTests
         yield return null;
     }
 
+    [UnityTest]
+    public IEnumerator WarningLightsFlashOnTheHT77AndStayOffOnAnUnconnectedHM77()
+    {
+        GameObject ht77 = new GameObject("HT-77 Warning Light Test");
+        GameObject hm77 = new GameObject("HM-77 Warning Light Test");
+        Material tractorMaterial = null;
+        Material bargeMaterial = null;
+        try
+        {
+            Component tractor = ht77.AddComponent(vehicleType);
+            Component barge = hm77.AddComponent(vehicleType);
+            MethodInfo configure = vehicleType.GetMethod("ConfigureFromAsset");
+            Assert.That((bool)configure.Invoke(tractor, new object[]
+            {
+                "big_droid", "HT-77", new Vector3Int(5, 5, 5), 32, Color.gray, 1.5f, 1.5f
+            }), Is.True);
+            Assert.That((bool)configure.Invoke(barge, new object[]
+            {
+                "hm77", "HM-77", new Vector3Int(5, 5, 15), 32, Color.black, 1.5f, 1.5f
+            }), Is.True);
+
+            MethodInfo create = vehicleType.GetMethod("CreateWarningLights", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo update = vehicleType.GetMethod("UpdateWarningLights", BindingFlags.Instance | BindingFlags.NonPublic);
+            create.Invoke(tractor, null);
+            create.Invoke(barge, null);
+
+            foreach (Component testVehicle in new[] { tractor, barge })
+            {
+                Vector3Int size = testVehicle == tractor
+                    ? new Vector3Int(5, 5, 5) : new Vector3Int(5, 5, 15);
+                Transform lamps = testVehicle.transform.Find(
+                    "Vehicle Geometry/Vehicle Visuals/Warning Lights");
+                int lampCount = 0;
+                bool hasRearLamp = false;
+                bool hasTopLamp = false;
+                bool hasSideLamp = false;
+                foreach (Transform child in lamps)
+                {
+                    if (!child.name.StartsWith("Warning Light", StringComparison.Ordinal)) continue;
+                    lampCount++;
+                    hasRearLamp |= child.localPosition.z < -size.z * 0.5f;
+                    hasTopLamp |= child.localPosition.y > size.y;
+                    hasSideLamp |= Mathf.Abs(child.localPosition.x) > size.x * 0.5f;
+                    Assert.That(child.GetComponent<Collider>().enabled, Is.False);
+                    Light glow = child.GetComponent<Light>();
+                    Assert.That(glow, Is.Not.Null);
+                    Assert.That(glow.range, Is.EqualTo(2f));
+                    Assert.That(glow.color.r, Is.GreaterThan(glow.color.g));
+                    Assert.That(glow.enabled, Is.False);
+                }
+                Assert.That(lampCount, Is.EqualTo(10));
+                Assert.That(hasRearLamp && hasTopLamp && hasSideLamp, Is.True);
+            }
+
+            SetNetworkValue(barge, "warningLightsOn", true);
+            update.Invoke(barge, null);
+            bargeMaterial = (Material)vehicleType.GetField("warningLightMaterial",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(barge);
+            Assert.That(bargeMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black),
+                "The HM-77 must not illuminate warning lamps without a connected HT-77.");
+
+            SetNetworkValue(tractor, "warningLightsOn", true);
+            tractorMaterial = (Material)vehicleType.GetField("warningLightMaterial",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tractor);
+            bool flashingPhaseSeen = false;
+            Color flashColor = Color.black;
+            for (int i = 0; i < 100; i++)
+            {
+                update.Invoke(tractor, null);
+                flashColor = tractorMaterial.GetColor("_EmissionColor");
+                if (flashColor != Color.black)
+                {
+                    flashingPhaseSeen = true;
+                    break;
+                }
+                yield return null;
+            }
+            Assert.That(flashingPhaseSeen, Is.True, "Enabled HT-77 warning lamps should flash on.");
+            Assert.That(flashColor.r, Is.GreaterThan(1f));
+            Assert.That(flashColor.r, Is.GreaterThan(flashColor.g));
+            Assert.That(flashColor.g, Is.GreaterThan(flashColor.b));
+            Transform tractorLamps = tractor.transform.Find(
+                "Vehicle Geometry/Vehicle Visuals/Warning Lights");
+            foreach (Light glow in tractorLamps.GetComponentsInChildren<Light>())
+                Assert.That(glow.enabled, Is.True);
+            bool flashingOffPhaseSeen = false;
+            for (int i = 0; i < 100; i++)
+            {
+                update.Invoke(tractor, null);
+                if (tractorMaterial.GetColor("_EmissionColor") == Color.black)
+                {
+                    flashingOffPhaseSeen = true;
+                    break;
+                }
+                yield return null;
+            }
+            Assert.That(flashingOffPhaseSeen, Is.True, "Enabled HT-77 warning lamps should flash off between pulses.");
+            foreach (Light glow in tractorLamps.GetComponentsInChildren<Light>())
+                Assert.That(glow.enabled, Is.False);
+            SetNetworkValue(tractor, "warningLightsOn", false);
+            update.Invoke(tractor, null);
+            Assert.That(tractorMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
+        }
+        finally
+        {
+            if (tractorMaterial != null) UnityEngine.Object.Destroy(tractorMaterial);
+            if (bargeMaterial != null) UnityEngine.Object.Destroy(bargeMaterial);
+            UnityEngine.Object.Destroy(ht77);
+            UnityEngine.Object.Destroy(hm77);
+        }
+        yield return null;
+    }
+
+    [Test]
+    public void WarningLightsDoubleFlashThenPauseForOneSecond()
+    {
+        MethodInfo isPulseActive = vehicleType.GetMethod("IsWarningLightPulseActive",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That((bool)isPulseActive.Invoke(null, new object[] { 0.05f }), Is.True);
+        Assert.That((bool)isPulseActive.Invoke(null, new object[] { 0.2f }), Is.False);
+        Assert.That((bool)isPulseActive.Invoke(null, new object[] { 0.35f }), Is.True);
+        Assert.That((bool)isPulseActive.Invoke(null, new object[] { 0.6f }), Is.False);
+        Assert.That((bool)isPulseActive.Invoke(null, new object[] { 1.44f }), Is.False);
+        Assert.That((bool)isPulseActive.Invoke(null, new object[] { 1.46f }), Is.True);
+    }
+
     [Test]
     public void RiderHeightTracksActualHoverHeight()
     {

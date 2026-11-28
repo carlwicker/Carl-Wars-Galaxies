@@ -130,8 +130,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
     {
         Rect panel = new Rect(
             Mathf.Clamp(menuPosition.x, 0f, Mathf.Max(0f, Screen.width - 200f)),
-            Mathf.Clamp(menuPosition.y, 0f, Mathf.Max(0f, Screen.height - 225f)),
-            200f, 225f);
+            Mathf.Clamp(menuPosition.y, 0f, Mathf.Max(0f, Screen.height - 260f)),
+            200f, 260f);
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label(selectedVehicle.VehicleName);
         if (!selectedVehicle.IsFreightBarge && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
@@ -144,6 +144,12 @@ public sealed class VehicleInteraction : NetworkBehaviour
             && GUILayout.Button(selectedVehicle.HeadlightsOn ? "Turn lights off" : "Turn lights on"))
         {
             ToggleSelectedHeadlights();
+        }
+        if (selectedVehicle.CanToggleWarningLights
+            && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
+            && GUILayout.Button(selectedVehicle.WarningLightsOn ? "Turn warning lights off" : "Turn warning lights on"))
+        {
+            ToggleSelectedWarningLights();
         }
         if (selectedVehicle.HasTowedBarge
             && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
@@ -176,6 +182,12 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private void ToggleSelectedHeadlights()
     {
         ToggleHeadlightsServerRpc(selectedVehicle.NetworkObjectId);
+        menuOpen = false;
+    }
+
+    private void ToggleSelectedWarningLights()
+    {
+        ToggleWarningLightsServerRpc(selectedVehicle.NetworkObjectId);
         menuOpen = false;
     }
 
@@ -323,6 +335,16 @@ public sealed class VehicleInteraction : NetworkBehaviour
                 : !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))
             || !vehicle.TryToggleHeadlights(NetworkObjectId))
             ShowStatusClientRpc("Cannot toggle headlights: the vehicle is unavailable, occupied, or out of range.", OwnerRpcParams());
+    }
+
+    [ServerRpc]
+    private void ToggleWarningLightsServerRpc(ulong id, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+        if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.isActiveAndEnabled
+            || (mountedVehicleId.Value != id && !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))
+            || !vehicle.TryToggleWarningLights(NetworkObjectId))
+            ShowStatusClientRpc("Cannot toggle warning lights: only the HT-77 can control them, and it must be available and nearby.", OwnerRpcParams());
     }
 
     [ServerRpc]

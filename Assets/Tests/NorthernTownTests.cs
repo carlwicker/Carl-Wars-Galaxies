@@ -8,6 +8,102 @@ using UnityEngine.TestTools;
 public class NorthernTownTests
 {
     [UnityTest]
+    public IEnumerator SampleSceneStreetLightsAreTenMetersAboveGroundAndPointDown()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        yield return null;
+        try
+        {
+            GameObject streetLights = null;
+            GameObject ground = null;
+            GameObject largeBuilding = null;
+            GameObject town = null;
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                if (root.name == "Street Lights") streetLights = root;
+                if (root.name == "Ground Plane") ground = root;
+                if (root.name == "Large Building Cube") largeBuilding = root;
+                if (root.name == "Northern Town") town = root;
+            }
+
+            Assert.That(streetLights, Is.Not.Null);
+            Assert.That(ground, Is.Not.Null);
+            Assert.That(largeBuilding, Is.Not.Null);
+            Assert.That(town, Is.Not.Null);
+            Collider groundCollider = ground.GetComponent<Collider>();
+            AssertBuildingStreetLights(streetLights.transform, largeBuilding.name,
+                largeBuilding.GetComponent<BoxCollider>());
+            foreach (Transform building in town.transform)
+                AssertBuildingStreetLights(streetLights.transform, building.name,
+                    building.Find("Building").GetComponent<BoxCollider>());
+            Light[] lamps = streetLights.GetComponentsInChildren<Light>();
+            Assert.That(lamps.Length, Is.EqualTo(4 + 4 * (town.transform.childCount + 1)));
+            foreach (Light light in lamps)
+            {
+                Transform lamp = light.transform;
+                Assert.That(groundCollider.Raycast(new Ray(lamp.position, Vector3.down), out RaycastHit hit, 15f), Is.True);
+                Assert.That(lamp.position.y - hit.point.y, Is.EqualTo(10f).Within(0.01f));
+                Assert.That(light.type, Is.EqualTo(LightType.Spot));
+                Assert.That(light.enabled, Is.True);
+                Assert.That(light.range, Is.GreaterThan(10f));
+                Assert.That(Vector3.Dot(lamp.forward, Vector3.down), Is.GreaterThan(0.999f));
+                Assert.That(lamp.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
+                    Is.GreaterThan(1f));
+            }
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    private static void AssertBuildingStreetLights(Transform lights, string name, BoxCollider building)
+    {
+        Transform group = lights.Find(name + " Street Lights");
+        Assert.That(group, Is.Not.Null, $"No street lights for {name}.");
+        Assert.That(group.childCount, Is.EqualTo(4));
+        Bounds bounds = building.bounds;
+        bool left = false, right = false, front = false, back = false;
+        foreach (Transform lamp in group)
+        {
+            left |= lamp.position.x < bounds.min.x;
+            right |= lamp.position.x > bounds.max.x;
+            front |= lamp.position.z > bounds.max.z;
+            back |= lamp.position.z < bounds.min.z;
+        }
+        Assert.That(left && right && front && back, Is.True, $"{name} needs lights on all four sides.");
+    }
+
+    [UnityTest]
+    public IEnumerator SampleSceneHasLargeSolidBuildingCube()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        try
+        {
+            GameObject building = null;
+            foreach (GameObject root in scene.GetRootGameObjects())
+                if (root.name == "Large Building Cube") building = root;
+
+            Assert.That(building, Is.Not.Null);
+            Assert.That(building.GetComponent<MeshFilter>().sharedMesh, Is.Not.Null);
+            Assert.That(building.GetComponent<MeshRenderer>().enabled, Is.True);
+            BoxCollider collider = building.GetComponent<BoxCollider>();
+            Assert.That(collider, Is.Not.Null);
+            Assert.That(collider.enabled && !collider.isTrigger, Is.True);
+            Assert.That(collider.bounds.size.x, Is.GreaterThanOrEqualTo(20f));
+            Assert.That(collider.bounds.size.y, Is.GreaterThanOrEqualTo(20f));
+            Assert.That(collider.bounds.size.z, Is.GreaterThanOrEqualTo(20f));
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator SampleSceneHasExpandedGroundAndNamedTown()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);

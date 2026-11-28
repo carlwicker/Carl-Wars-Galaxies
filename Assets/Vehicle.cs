@@ -16,6 +16,10 @@ public sealed class Vehicle : NetworkBehaviour
     private const float EnergyPerMeter = 0.005f;
     private const float EnergySaveInterval = 5f;
     private const float HitchExtension = 1f;
+    private const float WarningFlashDuration = 0.15f;
+    private const float WarningFlashGap = 0.15f;
+    private const float WarningFlashPause = 1f;
+    private const float WarningFlashCycle = WarningFlashDuration * 2f + WarningFlashGap + WarningFlashPause;
 
     [SerializeField] private string vehicleId;
     [SerializeField] private string vehicleName = "Vehicle";
@@ -40,6 +44,7 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<int> networkPowerSlotCount = new NetworkVariable<int>();
     private readonly NetworkVariable<bool> poweredOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> headlightsOn = new NetworkVariable<bool>();
+    private readonly NetworkVariable<bool> warningLightsOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<ulong> riderId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkVariable<Vector3> parkedPosition = new NetworkVariable<Vector3>();
     private readonly NetworkVariable<float> parkedYaw = new NetworkVariable<float>();
@@ -59,6 +64,10 @@ public sealed class Vehicle : NetworkBehaviour
     private GameObject headlights;
     private readonly Light[] headlightBeams = new Light[2];
     private Material headlightMaterial;
+    private GameObject warningLights;
+    private Material warningLightMaterial;
+    private Light[] warningLampLights = Array.Empty<Light>();
+    private bool warningLightsLit;
     private ParticleSystem hoverDust;
     private readonly RaycastHit[] dustGroundHits = new RaycastHit[32];
     private float dustEmissionRemainder;
@@ -107,6 +116,8 @@ public sealed class Vehicle : NetworkBehaviour
     }
     public bool IsOn => poweredOn.Value;
     public bool HeadlightsOn => headlightsOn.Value;
+    public bool CanToggleWarningLights => canTowBarge;
+    public bool WarningLightsOn => warningLightsOn.Value;
     public bool IsOccupied => riderId.Value != NoRider;
     public bool CanTransferItems(ulong requesterId) => !IsOccupied || riderId.Value == requesterId;
     public bool IsFreightBarge => isFreightBarge;
@@ -273,6 +284,12 @@ public sealed class Vehicle : NetworkBehaviour
             headlightsOn.OnValueChanged += OnHeadlightsChanged;
             ApplyHeadlightState();
         }
+        if (IsClient && (canTowBarge || isFreightBarge))
+        {
+            CreateWarningLights();
+            warningLightsOn.OnValueChanged += OnWarningLightsChanged;
+            UpdateWarningLights();
+        }
         if (visuals != null && hoverLights == null)
             CreateHoverLights();
 
@@ -357,6 +374,7 @@ public sealed class Vehicle : NetworkBehaviour
         riderId.OnValueChanged -= OnRiderChanged;
         poweredOn.OnValueChanged -= OnPoweredChanged;
         headlightsOn.OnValueChanged -= OnHeadlightsChanged;
+        warningLightsOn.OnValueChanged -= OnWarningLightsChanged;
         if (engineAudio != null)
         {
             engineAudio.Stop();
@@ -373,6 +391,12 @@ public sealed class Vehicle : NetworkBehaviour
         headlights = null;
         Array.Clear(headlightBeams, 0, headlightBeams.Length);
         headlightMaterial = null;
+        if (warningLights != null) Destroy(warningLights);
+        warningLights = null;
+        if (warningLightMaterial != null) Destroy(warningLightMaterial);
+        warningLightMaterial = null;
+        warningLampLights = Array.Empty<Light>();
+        warningLightsLit = false;
         ClearRiderCollisionIgnore();
         if (hoverLights != null)
             foreach (Light light in hoverLights)
@@ -476,6 +500,7 @@ public sealed class Vehicle : NetworkBehaviour
         geometry.localPosition = Vector3.up * currentHoverHeight;
         UpdateHoverEffects(hovering);
         UpdateEngineAudio();
+        UpdateWarningLights();
     }
 
     private void OnPoweredChanged(bool previousValue, bool newValue)
@@ -663,6 +688,91 @@ public sealed class Vehicle : NetworkBehaviour
             if (beam != null) beam.enabled = headlightsOn.Value;
         headlightMaterial.SetColor("_EmissionColor",
             headlightsOn.Value ? new Color(3f, 2.85f, 2.4f) : Color.black);
+    }
+
+    private void CreateWarningLights()
+    {
+        if (visuals == null || material == null)
+        {
+            Debug.LogError("Cannot create vehicle warning lights without vehicle geometry.", this);
+            return;
+        }
+
+        warningLightMaterial = new Material(material.shader) { color = new Color(1f, 0.24f, 0.01f) };
+        warningLightMaterial.EnableKeyword("_EMISSION");
+        warningLightMaterial.SetColor("_EmissionColor", Color.black);
+        warningLights = new GameObject("Warning Lights");
+        warningLights.transform.SetParent(visuals, false);
+
+        float side = dimensions.x * 0.5f + 0.04f;
+        float end = dimensions.z * 0.5f + 0.04f;
+        float bodyHeight = dimensions.y * 0.58f;
+        Vector3[] positions =
+        {
+            new Vector3(-dimensions.x * 0.32f, bodyHeight, -end),
+            new Vector3(dimensions.x * 0.32f, bodyHeight, -end),
+            new Vector3(-dimensions.x * 0.38f, dimensions.y + 0.04f, -dimensions.z * 0.38f),
+            new Vector3(dimensions.x * 0.38f, dimensions.y + 0.04f, -dimensions.z * 0.38f),
+            new Vector3(-dimensions.x * 0.38f, dimensions.y + 0.04f, dimensions.z * 0.38f),
+            new Vector3(dimensions.x * 0.38f, dimensions.y + 0.04f, dimensions.z * 0.38f),
+            new Vector3(-side, bodyHeight, -dimensions.z * 0.32f),
+            new Vector3(-side, bodyHeight, dimensions.z * 0.32f),
+            new Vector3(side, bodyHeight, -dimensions.z * 0.32f),
+            new Vector3(side, bodyHeight, dimensions.z * 0.32f)
+        };
+        warningLampLights = new Light[positions.Length];
+
+        for (int i = 0; i < positions.Length; i++)
+        {
+            GameObject lamp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            lamp.name = $"Warning Light {i + 1}";
+            lamp.transform.SetParent(warningLights.transform, false);
+            lamp.transform.localPosition = positions[i];
+            lamp.transform.localScale = Vector3.one * 0.32f;
+            Collider lampCollider = lamp.GetComponent<Collider>();
+            lampCollider.enabled = false;
+            Destroy(lampCollider);
+            Renderer lampRenderer = lamp.GetComponent<Renderer>();
+            lampRenderer.sharedMaterial = warningLightMaterial;
+            lampRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            Light glow = lamp.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = new Color(1f, 0.22f, 0.015f);
+            glow.range = 2f;
+            glow.intensity = 3f;
+            glow.shadows = LightShadows.None;
+            glow.enabled = false;
+            warningLampLights[i] = glow;
+        }
+    }
+
+    private void OnWarningLightsChanged(bool previous, bool current) => UpdateWarningLights();
+
+    private void UpdateWarningLights()
+    {
+        if (warningLightMaterial == null) return;
+
+        bool enabled = canTowBarge && warningLightsOn.Value;
+        if (isFreightBarge && TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
+            enabled = tractor.canTowBarge && tractor.warningLightsOn.Value;
+
+        bool lit = enabled && IsWarningLightPulseActive(Time.time);
+        if (lit == warningLightsLit) return;
+
+        warningLightsLit = lit;
+        warningLightMaterial.SetColor("_EmissionColor",
+            lit ? new Color(12f, 3.2f, 0.08f) : Color.black);
+        foreach (Light glow in warningLampLights)
+            if (glow != null) glow.enabled = lit;
+    }
+
+    private static bool IsWarningLightPulseActive(float time)
+    {
+        float cycleTime = Mathf.Repeat(time, WarningFlashCycle);
+        return cycleTime < WarningFlashDuration
+            || (cycleTime >= WarningFlashDuration + WarningFlashGap
+                && cycleTime < WarningFlashDuration * 2f + WarningFlashGap);
     }
 
     private void CreateHoverLights()
@@ -921,6 +1031,13 @@ public sealed class Vehicle : NetworkBehaviour
     {
         if (isFreightBarge || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
         headlightsOn.Value = !headlightsOn.Value;
+        return true;
+    }
+
+    public bool TryToggleWarningLights(ulong requesterId)
+    {
+        if (!canTowBarge || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
+        warningLightsOn.Value = !warningLightsOn.Value;
         return true;
     }
 

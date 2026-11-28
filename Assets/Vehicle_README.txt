@@ -33,6 +33,11 @@ while riding to toggle the forward headlights, even when the vehicle is off.
 Each cube projects a beam up to 100 meters and other players see the same state.
 Headlights remain in their current state when you dismount, but
 reset when the vehicle is loaded again. On foot, L controls the player light.
+Use the HT-77 vehicle menu to toggle its flashing amber warning lights. Lamps
+are mounted at the rear, top, and sides of both the HT-77 and HM-77. The HM-77
+warning lights flash only while it is connected to an HT-77 with warning lights
+enabled. They flash twice in quick succession, then pause for one second. Each
+lit warning lamp casts an orange glow with a two-meter range.
 While hovering, vehicles gently sway and cast a blue glow onto the ground.
 The glow and sway fade as the vehicle powers on or off.
 Powered vehicles also kick up fast-moving cube dust beneath and around them;
@@ -47,6 +52,10 @@ The barge follows and pivots behind the HT-77, hovering while it is powered on.
 Select the HT-77 and choose Disconnect barge to release it; move away before
 reconnecting. Select the barge to access its cargo. The host saves its cargo
 and position; hitch links are rebuilt from proximity after a restart.
+
+Glowing street-light cubes appear in Play mode around the starting area, the
+large building and each Northern Town building. They hover 10 meters above the
+ground and shine downward.
 
 The host saves vehicle position, direction, power state, dedicated slots and
 cargo in its existing host-inventory.json. Cube energy follows the cube through
