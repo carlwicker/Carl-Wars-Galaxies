@@ -5,6 +5,8 @@ public sealed class StreetLights : MonoBehaviour
     [SerializeField] private Collider ground;
     [SerializeField] private BoxCollider largeBuilding;
     [SerializeField] private Transform northernTown;
+    [SerializeField] private Transform garageBuildings;
+    [SerializeField] private GarageTerminal garage;
 
     private static readonly Vector2[] Positions =
     {
@@ -45,6 +47,7 @@ public sealed class StreetLights : MonoBehaviour
     {
         if (buildingLightsPlaced || lampMaterial == null) return;
         buildingLightsPlaced = true;
+        Physics.SyncTransforms();
         CreateBuildingLights(largeBuilding, largeBuilding.name);
         if (northernTown.childCount == 0)
         {
@@ -52,7 +55,25 @@ public sealed class StreetLights : MonoBehaviour
             return;
         }
 
-        foreach (Transform building in northernTown)
+        CreateBuildingGroupLights(northernTown);
+
+        if (garageBuildings == null || garage == null)
+        {
+            Debug.LogError("Cannot place garage street lights: garage or buildings are not assigned.", this);
+            return;
+        }
+        if (garageBuildings.childCount == 0)
+            Debug.LogError("Cannot place garage street lights: garage has no buildings.", this);
+        CreateBuildingGroupLights(garageBuildings);
+        GameObject terminalLights = new GameObject("Garage Terminal Street Lights");
+        terminalLights.transform.SetParent(transform, false);
+        CreateStreetLight(garage.TerminalPosition - garage.transform.right * 3f, terminalLights.transform);
+        CreateStreetLight(garage.TerminalPosition + garage.transform.right * 3f, terminalLights.transform);
+    }
+
+    private void CreateBuildingGroupLights(Transform buildings)
+    {
+        foreach (Transform building in buildings)
         {
             Transform body = building.Find("Building");
             BoxCollider collider = body != null ? body.GetComponent<BoxCollider>() : null;

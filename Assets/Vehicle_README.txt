@@ -9,6 +9,18 @@ For prototype testing, the vending machine beside the crafting terminal
 dispenses unlimited free, fully charged power cubes. Select the machine,
 click it again within the action circle, and choose Free Power Cube. Each
 action adds one cube to your inventory; an available slot or stack is required.
+Choose Rechargeable at the same machine for a rechargeable power cube.
+
+The glowing blue 50 x 20 garage tile, with rising blue particles, is southeast
+of the starting area. Select and click the adjacent Vehicle Garage terminal to
+spawn a shared vehicle; clear the
+center of the tile first. New vehicles start empty and are saved by the host
+alongside the original scene vehicles. Install an engine and power cube as
+usual. Installed rechargeable cubes charge from empty to full in two minutes
+while the entire vehicle footprint is over the tile at ground/hover height.
+They charge even while the vehicle is on; the garage supplies their operating
+power while they charge. Regular power cubes do not recharge. Charge state and
+cube type persist through transfers and host saves.
 
 Left-click a cube to select it, then left-click it again within the capsule's
 action circle and choose Pick up. Select and click a vehicle the same way, then
@@ -54,8 +66,8 @@ reconnecting. Select the barge to access its cargo. The host saves its cargo
 and position; hitch links are rebuilt from proximity after a restart.
 
 Glowing street-light cubes appear in Play mode around the starting area, the
-large building and each Northern Town building. They hover 10 meters above the
-ground and shine downward.
+large building, each Northern Town building, the garage buildings and the
+garage terminal. They hover 10 meters above the ground and shine downward.
 
 The host saves vehicle position, direction, power state, dedicated slots and
 cargo in its existing host-inventory.json. Cube energy follows the cube through

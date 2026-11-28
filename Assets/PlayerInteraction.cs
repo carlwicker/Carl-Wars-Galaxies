@@ -46,6 +46,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private bool pistolRangePositionSet;
     private bool inventoryOpen;
     private bool craftingOpen;
+    private bool garageOpen;
+    private GarageTerminal selectedGarage;
     private CraftingTerminal selectedTerminal;
     private CraftingSchematic selectedSchematic;
     private int selectedMetal = -1;
@@ -69,7 +71,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     public Transform SelectedTarget => selectionOutline != null ? selectionOutline.Target : null;
     internal double LightingTimeOffset => lightingTimeOffset.Value;
     internal float SunBrightness => sunBrightness.Value;
-    public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || radialMenuOpen
+    public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || garageOpen || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
 
     internal void SetLightingTimeOffset(double offset)
@@ -281,6 +283,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
             || !IsWithinItemInteractionRange(transform.position, selectedTerminal.transform.position)
             || !selectedTerminal.IsWithinRange(transform.position)))
             craftingOpen = false;
+        if (garageOpen && (selectedGarage == null || !selectedGarage.CanInteract(transform.position)))
+            garageOpen = false;
 
         if (radialMenuOpen && menuContext != MenuContext.UseItem && !IsWorldMenuTargetValid())
             CloseRadialMenu();
@@ -306,7 +310,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             if (keyboard.escapeKey.wasPressedThisFrame)
             {
-                if (craftingOpen)
+                if (garageOpen)
+                {
+                    garageOpen = false;
+                }
+                else if (craftingOpen)
                 {
                     craftingOpen = false;
                 }
@@ -353,6 +361,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 && !SceneLighting.IsPointerOverControls(guiPosition)
                 && !(inventoryOpen && InventoryPanel.Contains(guiPosition))
                 && !(craftingOpen && CraftingPanel.Contains(guiPosition))
+                && !(garageOpen && GaragePanel.Contains(guiPosition))
                 && !(inventory != null && inventory.IsSurveyingToolActive && SurveyPanel.Contains(guiPosition))
                 && !(radialMenuOpen && radialBounds.Contains(guiPosition)))
             {
@@ -417,6 +426,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             GlowCube glowCube = closestCollider.GetComponentInParent<GlowCube>();
             CraftingTerminal terminal = closestCollider.GetComponentInParent<CraftingTerminal>();
             PowerCubeVendor vendor = closestCollider.GetComponentInParent<PowerCubeVendor>();
+            GarageTerminal garage = closestCollider.GetComponentInParent<GarageTerminal>();
             CombatDummy dummy = closestCollider.GetComponentInParent<CombatDummy>();
             if (vehicle != null)
             {
@@ -437,6 +447,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
             else if (vendor != null && vendor.CanInteract(transform.position))
             {
                 target = vendor.transform;
+            }
+            else if (garage != null && garage.CanInteract(transform.position))
+            {
+                target = garage.transform;
             }
             else if (dummy != null && dummy.IsSpawned && !dummy.IsDefeated)
             {
@@ -481,6 +495,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         }
 
         if (craftingOpen) DrawCrafting();
+        if (garageOpen) DrawGarage();
 
         if (inventory != null && inventory.IsSurveyingToolActive)
             DrawSurveyPanel();
@@ -491,6 +506,18 @@ public sealed class PlayerInteraction : NetworkBehaviour
     }
 
     private static Rect CraftingPanel => new Rect((Screen.width - 500f) * 0.5f, 90f, 500f, 500f);
+    private static Rect GaragePanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 260f);
+
+    private void DrawGarage()
+    {
+        GUILayout.BeginArea(GaragePanel, GUI.skin.box);
+        GUILayout.Label("Spawn a vehicle");
+        for (int i = 0; i < GarageTerminal.VehicleNames.Length; i++)
+            if (GUILayout.Button(GarageTerminal.VehicleNames[i]) && inventory != null)
+                inventory.RequestGarageVehicle(i);
+        if (GUILayout.Button("Close")) garageOpen = false;
+        GUILayout.EndArea();
+    }
     private static Rect SurveyPanel => new Rect(12f, Mathf.Max(12f, Screen.height - 132f),
         Mathf.Min(520f, Mathf.Max(0f, Screen.width - 24f)), 44f);
 
@@ -607,7 +634,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
                             + $"\nDR {slot.DecayResistance}\nER {slot.EntangleResistance}"
                         : IsResourceItem(itemId) ? $"\nOQ {slot.Quality}\nCD {slot.Conductivity}"
                             : slot.Quality > 0 ? $"\nQ{slot.Quality}" : "")
-                    + (itemId == "power_cube" ? $"\n{Mathf.Max(0f, Vehicle.MaximumEnergy - slot.EnergyUsed):0}% energy" : "")
+                    + (itemId == "power_cube" || itemId == "rechargeable_power_cube"
+                        ? $"\n{Mathf.Max(0f, Vehicle.MaximumEnergy - slot.EnergyUsed):0}% energy" : "")
                     + (itemId == "engine_cube" || itemId == "engine_prototype" ? $"\n{slot.Speed}%" : "");
                 
                 if (!radialMenuOpen && !isDraggingItem && viewport.Contains(guiMousePosition)
@@ -693,7 +721,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         int combineActionIndex = canCombine ? 2 + (canSplit ? 1 : 0) : -1;
         int actionCount = menuContext == MenuContext.UseItem
             ? 3 + (canSplit ? 1 : 0) + (canCombine ? 1 : 0)
-            : 2;
+            : menuContext == MenuContext.PowerCubeVendor ? 3 : 2;
         for (int i = 0; i < actionCount; i++)
         {
             float angle = (-90f + i * 360f / actionCount) * Mathf.Deg2Rad;
@@ -710,6 +738,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 if (i == 0)
                 {
                     ExecutePrimaryAction();
+                }
+                else if (menuContext == MenuContext.PowerCubeVendor && i == 1
+                    && IsWorldMenuTargetValid() && inventory != null)
+                {
+                    inventory.RequestPowerCube(true);
                 }
                 else if (menuContext == MenuContext.UseItem && i == 1)
                 {
@@ -730,6 +763,14 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void TryOpenInteractionMenu(Transform target, Vector2 guiPosition)
     {
+        GarageTerminal garage = target.GetComponent<GarageTerminal>();
+        if (garage != null && garage.CanInteract(transform.position))
+        {
+            CloseRadialMenu();
+            selectedGarage = garage;
+            garageOpen = true;
+            return;
+        }
         CraftingTerminal terminal = target.GetComponent<CraftingTerminal>();
         if (terminal != null && terminal.isActiveAndEnabled
             && IsWithinItemInteractionRange(transform.position, target.position)
@@ -867,7 +908,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         }
 
         if (menuContext == MenuContext.PowerCubeVendor)
-            return index == 0 ? "Free Power Cube" : "Cancel";
+            return index == 0 ? "Free Power Cube" : index == 1 ? "Rechargeable" : "Cancel";
 
         if (index == 0)
         {

@@ -227,7 +227,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
             if (i >= inventory.Slots.Count) { GUI.Box(rect, "", PlayerInteraction.InventorySlotStyle); continue; }
             InventorySlot item = inventory.GetSlot(i);
             string label = $"{item.ItemName}\nx{item.Count}"
-                + (item.ItemId.ToString() == "power_cube"
+                + ((item.ItemId.ToString() == "power_cube" || item.ItemId.ToString() == "rechargeable_power_cube")
                     ? $"\n{Mathf.Max(0f, Vehicle.MaximumEnergy - item.EnergyUsed):0}% energy" : "");
             if (GUI.Button(rect, label, PlayerInteraction.InventorySlotStyle)) selectedPlayerSlot = i == selectedPlayerSlot ? -1 : i;
             if (i == selectedPlayerSlot) PlayerInteraction.DrawSelectedSlotBorder(rect);
@@ -251,10 +251,10 @@ public sealed class VehicleInteraction : NetworkBehaviour
                 InventorySlot power = selectedVehicle.GetPowerSlot(i);
                 int position = i + 1;
                 string label = power.Count > 0
-                    ? $"Power Cube {i + 1}\nQ{power.Quality}\n{Mathf.Max(0f, Vehicle.MaximumEnergy - power.EnergyUsed):0}% energy"
+                    ? $"{power.ItemName} {i + 1}\nQ{power.Quality}\n{Mathf.Max(0f, Vehicle.MaximumEnergy - power.EnergyUsed):0}% energy"
                     : $"Power {i + 1} (empty)";
                 DrawVehicleSlot(new Rect((position % 2) * 160f, 26f + (position / 2) * 92f, 150f, 86f),
-                    i + 1, label, power.Count > 0 ? "power_cube" : null);
+                    i + 1, label, power.Count > 0 ? power.ItemId.ToString() : null);
             }
         }
         GUI.Label(new Rect(0f, cargoHeaderY, 318f, 24f), "Cargo");
@@ -263,7 +263,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
             InventorySlot item = i < selectedVehicle.Cargo.Count ? selectedVehicle.Cargo[i] : default;
             bool canInteract = i <= selectedVehicle.Cargo.Count;
             string cargoLabel = i < selectedVehicle.Cargo.Count ? $"{item.ItemName} x{item.Count}" : "Empty";
-            if (i < selectedVehicle.Cargo.Count && item.ItemId.ToString() == "power_cube")
+            if (i < selectedVehicle.Cargo.Count && (item.ItemId.ToString() == "power_cube"
+                || item.ItemId.ToString() == "rechargeable_power_cube"))
                 cargoLabel += $"\n{Mathf.Max(0f, Vehicle.MaximumEnergy - item.EnergyUsed):0}% energy";
             DrawVehicleSlot(new Rect((i % 3) * 106f, cargoHeaderY + 25f + (i / 3) * 92f, 100f, 86f),
                 i + 1 + selectedVehicle.PowerSlotCount, cargoLabel,

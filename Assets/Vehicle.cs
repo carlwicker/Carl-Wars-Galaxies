@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using TMPro;
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -39,6 +40,9 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<int> engineSpeed = new NetworkVariable<int>();
     private readonly NetworkVariable<int> engineExperimentPoints = new NetworkVariable<int>();
     private readonly NetworkVariable<bool> powerInstalled = new NetworkVariable<bool>();
+    private readonly NetworkVariable<bool> powerRechargeable = new NetworkVariable<bool>();
+    private readonly NetworkVariable<FixedString64Bytes> spawnedVehicleId = new NetworkVariable<FixedString64Bytes>();
+    private readonly NetworkVariable<FixedString32Bytes> spawnedAssetId = new NetworkVariable<FixedString32Bytes>();
     private readonly NetworkVariable<int> powerQuality = new NetworkVariable<int>();
     private readonly NetworkVariable<float> powerEnergyUsed = new NetworkVariable<float>();
     private readonly NetworkVariable<int> networkPowerSlotCount = new NetworkVariable<int>();
@@ -135,7 +139,9 @@ public sealed class Vehicle : NetworkBehaviour
             throw new ArgumentOutOfRangeException(nameof(index));
         if (index == 0)
             return powerInstalled.Value
-                ? new InventorySlot("power_cube", "Power Cube", 1, powerQuality.Value, energyUsed: powerEnergyUsed.Value)
+                ? new InventorySlot(powerRechargeable.Value ? "rechargeable_power_cube" : "power_cube",
+                    powerRechargeable.Value ? "Rechargeable Power Cube" : "Power Cube",
+                    1, powerQuality.Value, energyUsed: powerEnergyUsed.Value)
                 : default;
         return index - 1 < extraPowerSlots.Count ? extraPowerSlots[index - 1] : default;
     }
@@ -273,6 +279,28 @@ public sealed class Vehicle : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        if (!spawnedAssetId.Value.IsEmpty)
+        {
+            string assetId = spawnedAssetId.Value.ToString();
+            if (!VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
+                || asset.dimensions == null || asset.color == null || asset.physics == null)
+            {
+                Debug.LogError($"Could not configure spawned vehicle asset '{assetId}'.", this);
+                return;
+            }
+            powerSlotCount = asset.dedicatedSlots != null ? asset.dedicatedSlots.power : 1;
+            vehicleId = spawnedVehicleId.Value.ToString();
+            vehicleName = asset.name;
+            dimensions = asset.dimensions.ToVector3Int();
+            cargoSlotCount = asset.cargoSlots;
+            color = asset.color.ToColor();
+            hoverRiseSpeed = asset.physics.hoverRiseSpeed;
+            hoverDropSpeed = asset.physics.hoverDropSpeed;
+            canTowBarge = assetId == "big_droid";
+            isFreightBarge = assetId == "hm77";
+            material.color = color;
+            RebuildGeometry();
+        }
         riderId.OnValueChanged += OnRiderChanged;
         poweredOn.OnValueChanged += OnPoweredChanged;
         RefreshRiderCollision();
@@ -468,10 +496,21 @@ public sealed class Vehicle : NetworkBehaviour
         if (IsServer)
         {
             if (canTowBarge && !HasTowedBarge) TryAttachNearbyBarge();
+            bool charging = false;
+            if ((powerInstalled.Value && powerRechargeable.Value) || HasExtraRechargeablePower())
+            {
+                foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
+                {
+                    if (!garage.ContainsVehicle(transform, dimensions)) continue;
+                    charging = true;
+                    break;
+                }
+            }
             if (poweredOn.Value)
             {
-                ConsumeEnergy(Time.deltaTime, distanceTravelled);
+                ConsumeEnergy(Time.deltaTime, distanceTravelled, charging);
             }
+            if (charging) RechargePower(Time.deltaTime);
             if (energySavePending && Time.time >= nextEnergySave)
             {
                 nextEnergySave = Time.time + EnergySaveInterval;
@@ -591,21 +630,29 @@ public sealed class Vehicle : NetworkBehaviour
         UpdateHoverDust(hovering);
     }
 
-    private void ConsumeEnergy(float elapsed, float distanceTravelled)
+    private bool HasExtraRechargeablePower()
+    {
+        foreach (InventorySlot slot in extraPowerSlots)
+            if (slot.Count > 0 && slot.ItemId.ToString() == "rechargeable_power_cube") return true;
+        return false;
+    }
+
+    private void ConsumeEnergy(float elapsed, float distanceTravelled, bool charging)
     {
         if (!poweredOn.Value) return;
         float massMultiplier = Mass / ReferenceMass;
         float remaining = (IdleEnergyPerSecond * elapsed + EnergyPerMeter * distanceTravelled) * massMultiplier;
-        if (powerInstalled.Value)
+        if (powerInstalled.Value && !(charging && powerRechargeable.Value))
         {
             float used = Mathf.Min(remaining, MaximumEnergy - powerEnergyUsed.Value);
             powerEnergyUsed.Value += used;
             remaining -= used;
         }
+
         for (int i = 0; i < extraPowerSlots.Count && remaining > 0f; i++)
         {
             InventorySlot slot = extraPowerSlots[i];
-            if (slot.Count == 0) continue;
+            if (slot.Count == 0 || (charging && slot.ItemId.ToString() == "rechargeable_power_cube")) continue;
             float used = Mathf.Min(remaining, MaximumEnergy - slot.EnergyUsed);
             if (used <= 0f) continue;
             slot.EnergyUsed += used;
@@ -618,6 +665,34 @@ public sealed class Vehicle : NetworkBehaviour
             poweredOn.Value = false;
             nextEnergySave = 0f;
         }
+    }
+
+    private void RechargePower(float elapsed)
+    {
+        float amount = MaximumEnergy * elapsed / 120f;
+        bool changed = false;
+        if (powerInstalled.Value && powerRechargeable.Value && powerEnergyUsed.Value > 0f)
+        {
+            powerEnergyUsed.Value = Mathf.Max(0f, powerEnergyUsed.Value - amount);
+            changed = true;
+        }
+        for (int i = 0; i < extraPowerSlots.Count; i++)
+        {
+            InventorySlot slot = extraPowerSlots[i];
+            if (slot.Count == 0 || slot.ItemId.ToString() != "rechargeable_power_cube" || slot.EnergyUsed <= 0f)
+                continue;
+            slot.EnergyUsed = Mathf.Max(0f, slot.EnergyUsed - amount);
+            extraPowerSlots[i] = slot;
+            changed = true;
+        }
+        if (changed) energySavePending = true;
+    }
+
+    public void ConfigureSpawn(string id, string assetId)
+    {
+        if (IsSpawned) throw new InvalidOperationException("Configure the vehicle before spawning.");
+        spawnedVehicleId.Reset(new FixedString64Bytes(id));
+        spawnedAssetId.Reset(new FixedString32Bytes(assetId));
     }
 
     private void OnGUI()
@@ -919,6 +994,7 @@ public sealed class Vehicle : NetworkBehaviour
         HostInventoryStore.SavedVehicle state = new HostInventoryStore.SavedVehicle
         {
             vehicleId = vehicleId,
+            assetId = spawnedAssetId.Value.ToString(),
             x = parkedPosition.Value.x,
             y = parkedPosition.Value.y,
             z = parkedPosition.Value.z,
@@ -928,6 +1004,7 @@ public sealed class Vehicle : NetworkBehaviour
             engineSpeed = engineSpeed.Value,
             engineExperimentPoints = engineExperimentPoints.Value,
             powerInstalled = powerInstalled.Value,
+            powerRechargeable = powerRechargeable.Value,
             powerQuality = powerQuality.Value,
             powerEnergyUsed = powerEnergyUsed.Value,
             isOn = poweredOn.Value,
@@ -937,6 +1014,7 @@ public sealed class Vehicle : NetworkBehaviour
             state.extraPowerSlots.Add(new HostInventoryStore.SavedPowerSlot
             {
                 installed = slot.Count > 0,
+                rechargeable = slot.ItemId.ToString() == "rechargeable_power_cube",
                 quality = slot.Quality,
                 energyUsed = slot.EnergyUsed
             });
@@ -968,6 +1046,7 @@ public sealed class Vehicle : NetworkBehaviour
         engineSpeed.Value = state.engineSpeed;
         engineExperimentPoints.Value = state.engineExperimentPoints;
         powerInstalled.Value = state.powerInstalled;
+        powerRechargeable.Value = state.powerRechargeable;
         powerQuality.Value = state.powerQuality;
         powerEnergyUsed.Value = state.powerEnergyUsed;
         InitializeExtraPowerSlots();
@@ -976,7 +1055,8 @@ public sealed class Vehicle : NetworkBehaviour
             HostInventoryStore.SavedPowerSlot slot = state.extraPowerSlots != null && i < state.extraPowerSlots.Count
                 ? state.extraPowerSlots[i] : default;
             extraPowerSlots[i] = slot.installed
-                ? new InventorySlot("power_cube", "Power Cube", 1, slot.quality, energyUsed: slot.energyUsed)
+                ? new InventorySlot(slot.rechargeable ? "rechargeable_power_cube" : "power_cube",
+                    slot.rechargeable ? "Rechargeable Power Cube" : "Power Cube", 1, slot.quality, energyUsed: slot.energyUsed)
                 : default;
         }
         poweredOn.Value = state.isOn;
@@ -1008,6 +1088,7 @@ public sealed class Vehicle : NetworkBehaviour
         if (index == 0)
         {
             state.powerInstalled = false;
+            state.powerRechargeable = false;
             state.powerQuality = 0;
             state.powerEnergyUsed = 0f;
         }

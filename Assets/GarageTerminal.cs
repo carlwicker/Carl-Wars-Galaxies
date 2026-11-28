@@ -1,0 +1,260 @@
+using System;
+using System.IO;
+using TMPro;
+using Unity.Netcode;
+using UnityEngine;
+
+[RequireComponent(typeof(NetworkObject))]
+public sealed class GarageTerminal : NetworkBehaviour
+{
+    public static readonly string[] VehicleAssets =
+        { "m68", "hover_airspeeder", "big_droid", "hm77", "m86", "scout_speeder", "cargo_hauler" };
+    public static readonly string[] VehicleNames =
+        { "M-68", "Airspeeder", "HT-77", "HM-77", "M86", "Scout Speeder", "Cargo Hauler" };
+    private const float Width = 50f;
+    private const float Length = 20f;
+    [SerializeField] private GameObject vehiclePrefab;
+    [SerializeField] private Transform garageBuildings;
+    private Collider ground;
+    private Mesh tileMesh;
+    private Material tileMaterial;
+
+    public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, -12f);
+    public bool CanInteract(Vector3 position) =>
+        isActiveAndEnabled && PlayerInteraction.IsWithinItemInteractionRange(position, TerminalPosition);
+
+    private void Start()
+    {
+        UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
+        ground = terrain != null ? terrain.GetComponent<Collider>() : null;
+        if (ground == null)
+        {
+            Debug.LogError("Garage cannot find terrain.", this);
+            return;
+        }
+
+        if (garageBuildings == null)
+            Debug.LogError("Garage buildings parent is not assigned.", this);
+        else
+        {
+            NorthernTown.CreateBuilding(garageBuildings, ground, "Garage Warehouse",
+                new Vector3(-45f, 0f, -5f), new Vector3(20f, 22f, 20f), new Color(0.42f, 0.46f, 0.5f));
+            NorthernTown.CreateBuilding(garageBuildings, ground, "Garage Workshop",
+                new Vector3(0f, 0f, 30f), new Vector3(20f, 24f, 20f), new Color(0.5f, 0.46f, 0.38f));
+            NorthernTown.CreateBuilding(garageBuildings, ground, "Garage Depot",
+                new Vector3(45f, 0f, 0f), new Vector3(20f, 20f, 20f), new Color(0.4f, 0.44f, 0.47f));
+        }
+
+        GameObject tile = new GameObject("Blue garage tile");
+        tile.layer = 2;
+        tile.transform.SetParent(transform, false);
+        MeshFilter filter = tile.AddComponent<MeshFilter>();
+        MeshRenderer renderer = tile.AddComponent<MeshRenderer>();
+        const int columns = 100;
+        const int rows = 40;
+        Vector3[] vertices = new Vector3[(columns + 1) * (rows + 1)];
+        int[] triangles = new int[columns * rows * 6];
+        for (int z = 0; z <= rows; z++)
+        for (int x = 0; x <= columns; x++)
+        {
+            Vector3 point = transform.TransformPoint(-Width / 2f + Width * x / columns, 0f,
+                -Length / 2f + Length * z / rows);
+            if (!TryGroundHeight(point, out float height))
+            {
+                Debug.LogError("Garage tile extends beyond the terrain.", this);
+                Destroy(tile);
+                return;
+            }
+            point.y = height + 0.08f;
+            vertices[z * (columns + 1) + x] = transform.InverseTransformPoint(point);
+        }
+        int index = 0;
+        for (int z = 0; z < rows; z++)
+        for (int x = 0; x < columns; x++)
+        {
+            int a = z * (columns + 1) + x;
+            int b = a + columns + 1;
+            triangles[index++] = a; triangles[index++] = b; triangles[index++] = a + 1;
+            triangles[index++] = a + 1; triangles[index++] = b; triangles[index++] = b + 1;
+        }
+        tileMesh = new Mesh { name = "Garage tile" };
+        tileMesh.vertices = vertices;
+        tileMesh.triangles = triangles;
+        tileMesh.RecalculateNormals();
+        filter.sharedMesh = tileMesh;
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (shader == null) shader = Shader.Find("Standard");
+        if (shader == null)
+        {
+            Debug.LogError("Garage tile shader is unavailable.", this);
+            return;
+        }
+        tileMaterial = new Material(shader) { color = new Color(0.02f, 0.25f, 0.8f) };
+        tileMaterial.EnableKeyword("_EMISSION");
+        tileMaterial.SetColor("_EmissionColor", new Color(0.08f, 0.35f, 12f));
+        renderer.sharedMaterial = tileMaterial;
+        ParticleSystem particles = WorldItemSpawner.CreateGlowParticles(
+            tile.transform, "Garage glow particles", new Color(0.05f, 0.25f, 12f, 1f));
+        ParticleSystem.MainModule particleMain = particles.main;
+        particleMain.maxParticles = 300;
+        ParticleSystem.EmissionModule particleEmission = particles.emission;
+        particleEmission.rateOverTime = 120f;
+        ParticleSystem.ShapeModule particleShape = particles.shape;
+        particleShape.shapeType = ParticleSystemShapeType.MeshRenderer;
+        particleShape.meshRenderer = renderer;
+        for (int i = -1; i <= 1; i++)
+        {
+            GameObject glowObject = new GameObject("Garage blue glow");
+            glowObject.transform.SetParent(transform, false);
+            glowObject.transform.localPosition = new Vector3(i * 16f, 2f, 0f);
+            Light glow = glowObject.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = new Color(0.05f, 0.35f, 1f);
+            glow.intensity = 14f;
+            glow.range = 18f;
+            glow.shadows = LightShadows.None;
+        }
+
+        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        body.name = "Vehicle spawn terminal";
+        body.transform.SetParent(transform, false);
+        Vector3 terminalPosition = TerminalPosition;
+        if (TryGroundHeight(terminalPosition, out float terminalHeight))
+            terminalPosition.y = terminalHeight;
+        body.transform.position = terminalPosition + Vector3.up;
+        body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
+        body.GetComponent<Renderer>().material.color = new Color(0.1f, 0.3f, 0.5f);
+        GameObject label = new GameObject("Garage terminal nameplate");
+        label.transform.SetParent(body.transform, false);
+        label.transform.localPosition = new Vector3(0f, 0.8f, 0f);
+        label.transform.localScale = new Vector3(0.07f, 0.04f, 0.1f);
+        TextMeshPro text = label.AddComponent<TextMeshPro>();
+        text.font = TMP_Settings.defaultFontAsset;
+        text.fontSize = 32;
+        text.alignment = TextAlignmentOptions.Center;
+        text.rectTransform.sizeDelta = new Vector2(20, 3);
+        text.text = "Vehicle Garage";
+        label.AddComponent<UnifiedNameplate>();
+        label.AddComponent<LookAtCamera>();
+    }
+
+    public override void OnNetworkSpawn()
+    {
+        if (!IsServer) return;
+        try
+        {
+            foreach (HostInventoryStore.SavedVehicle state in HostInventoryStore.LoadSpawnedVehicles())
+                Spawn(state.vehicleId, state.assetId, new Vector3(state.x, state.y, state.z));
+        }
+        catch (IOException e) { Debug.LogError($"Could not load garage vehicles: {e.Message}", this); }
+        catch (UnauthorizedAccessException e) { Debug.LogError($"Could not load garage vehicles: {e.Message}", this); }
+        catch (InvalidDataException e) { Debug.LogError($"Could not load garage vehicles: {e.Message}", this); }
+        catch (ArgumentException e) { Debug.LogError($"Could not load garage vehicles: {e.Message}", this); }
+    }
+
+    public bool TrySpawn(int index, out string message)
+    {
+        message = "Could not spawn vehicle. Check the host log.";
+        if (!IsServer || index < 0 || index >= VehicleAssets.Length)
+        {
+            Debug.LogError("Invalid garage spawn request.", this);
+            return false;
+        }
+        if (vehiclePrefab == null)
+        {
+            Debug.LogError("Garage vehicle prefab is not assigned.", this);
+            return false;
+        }
+        string assetId = VehicleAssets[index];
+        if (!VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
+            || asset.dimensions == null)
+        {
+            Debug.LogError($"Garage vehicle asset '{assetId}' is unavailable or invalid.", this);
+            return false;
+        }
+        Vector3 position = transform.position;
+        if (!TryGroundHeight(position, out float height))
+        {
+            Debug.LogError("Garage cannot find ground at its spawn position.", this);
+            return false;
+        }
+        position.y = height;
+        Vector3 size = asset.dimensions.ToVector3Int();
+        Collider[] obstacles = Physics.OverlapBox(position + Vector3.up * (size.y * 0.5f),
+            size * 0.5f, transform.rotation, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        foreach (Collider obstacle in obstacles)
+            if (obstacle != ground)
+            {
+                message = "Garage spawn area is occupied.";
+                return false;
+            }
+        Vehicle vehicle = Spawn("garage-" + Guid.NewGuid().ToString("N"), assetId, position);
+        if (vehicle == null) return false;
+        try
+        {
+            HostInventoryStore.SaveVehicle(vehicle.CreateSave());
+        }
+        catch (IOException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
+        catch (UnauthorizedAccessException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
+        catch (InvalidDataException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
+        catch (ArgumentException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
+        message = $"{asset.name} spawned.";
+        return true;
+    }
+
+    private Vehicle Spawn(string id, string assetId, Vector3 position)
+    {
+        if (vehiclePrefab == null || !VehicleAssetLoader.TryGetVehicleAsset(assetId, out _))
+        {
+            Debug.LogError($"Garage cannot spawn vehicle '{assetId}': prefab or asset missing.", this);
+            return null;
+        }
+        GameObject instance = Instantiate(vehiclePrefab, position, Quaternion.identity);
+        Vehicle vehicle = instance.GetComponent<Vehicle>();
+        if (vehicle == null)
+        {
+            Debug.LogError("Garage vehicle prefab has no Vehicle component.", this);
+            Destroy(instance);
+            return null;
+        }
+        vehicle.ConfigureSpawn(id, assetId);
+        vehicle.NetworkObject.Spawn();
+        if (vehicle.IsReady) return vehicle;
+        Debug.LogError($"Garage vehicle '{id}' failed to initialize.", this);
+        vehicle.NetworkObject.Despawn();
+        return null;
+    }
+
+    public bool ContainsVehicle(Transform vehicle, Vector3Int dimensions)
+    {
+        if (ground == null) return false;
+        for (int x = -1; x <= 1; x += 2)
+        for (int z = -1; z <= 1; z += 2)
+        {
+            Vector3 corner = vehicle.TransformPoint(x * dimensions.x * 0.5f, 0f, z * dimensions.z * 0.5f);
+            Vector3 local = transform.InverseTransformPoint(corner);
+            if (Mathf.Abs(local.x) > Width * 0.5f || Mathf.Abs(local.z) > Length * 0.5f)
+                return false;
+        }
+        return TryGroundHeight(vehicle.position, out float height)
+            && Mathf.Abs(vehicle.position.y - height) <= 2f;
+    }
+
+    private bool TryGroundHeight(Vector3 position, out float height)
+    {
+        if (ground != null && ground.Raycast(new Ray(position + Vector3.up * 100f, Vector3.down), out RaycastHit hit, 200f))
+        {
+            height = hit.point.y;
+            return true;
+        }
+        height = 0f;
+        return false;
+    }
+
+    public override void OnDestroy()
+    {
+        if (tileMesh != null) Destroy(tileMesh);
+        if (tileMaterial != null) Destroy(tileMaterial);
+        base.OnDestroy();
+    }
+}

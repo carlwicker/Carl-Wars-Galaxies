@@ -213,8 +213,17 @@ public sealed class WorldItemSpawner : MonoBehaviour
 
     private static void AddRadioactiveParticles(Transform cubeTransform)
     {
-        GameObject particlesObject = new GameObject("Radioactive Particles");
-        particlesObject.transform.SetParent(cubeTransform, false);
+        ParticleSystem particles = CreateGlowParticles(
+            cubeTransform, "Radioactive Particles", new Color(0.25f, 12f, 0.05f, 1f));
+        ParticleSystem.ShapeModule shape = particles.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 2f;
+    }
+
+    internal static ParticleSystem CreateGlowParticles(Transform parent, string name, Color color)
+    {
+        GameObject particlesObject = new GameObject(name);
+        particlesObject.transform.SetParent(parent, false);
 
         ParticleSystem particles = particlesObject.AddComponent<ParticleSystem>();
         ParticleSystem.MainModule main = particles.main;
@@ -222,20 +231,17 @@ public sealed class WorldItemSpawner : MonoBehaviour
         main.startLifetime = new ParticleSystem.MinMaxCurve(1.5f, 2.5f);
         main.startSpeed = new ParticleSystem.MinMaxCurve(0.2f, 0.6f);
         main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.24f);
-        main.startColor = new Color(0.25f, 12f, 0.05f, 1f);
+        main.startColor = color;
         main.maxParticles = 96;
 
         ParticleSystem.EmissionModule emission = particles.emission;
         emission.rateOverTime = 24f;
 
-        ParticleSystem.ShapeModule shape = particles.shape;
-        shape.shapeType = ParticleSystemShapeType.Sphere;
-        shape.radius = 2f;
-
         ParticleSystemRenderer particleRenderer = particles.GetComponent<ParticleSystemRenderer>();
         particleRenderer.renderMode = ParticleSystemRenderMode.Billboard;
         particleRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         particleRenderer.receiveShadows = false;
+        return particles;
     }
 
     private bool TryFindGround(Vector3 origin, out Vector3 ground, string itemName)

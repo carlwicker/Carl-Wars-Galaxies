@@ -451,13 +451,13 @@ public class VehicleCollisionTests
     {
         MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
         SetNetworkValue(vehicle, "powerInstalled", true);
-        consume.Invoke(vehicle, new object[] { 10f, 100f });
+        consume.Invoke(vehicle, new object[] { 10f, 100f, false });
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(100f));
 
         SetNetworkValue(vehicle, "poweredOn", true);
-        consume.Invoke(vehicle, new object[] { 10f, 0f });
+        consume.Invoke(vehicle, new object[] { 10f, 0f, false });
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.5f).Within(0.001f));
-        consume.Invoke(vehicle, new object[] { 10f, 100f });
+        consume.Invoke(vehicle, new object[] { 10f, 100f, false });
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(98.5f).Within(0.001f));
     }
 
@@ -473,7 +473,7 @@ public class VehicleCollisionTests
         SetNetworkValue(vehicle, "powerInstalled", true);
         SetNetworkValue(vehicle, "poweredOn", true);
         vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic)
-            .Invoke(vehicle, new object[] { 10f, 100f });
+            .Invoke(vehicle, new object[] { 10f, 100f, false });
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle),
             Is.EqualTo(96.25f).Within(0.001f));
     }
@@ -485,7 +485,7 @@ public class VehicleCollisionTests
         SetNetworkValue(vehicle, "powerEnergyUsed", 99.9f);
         SetNetworkValue(vehicle, "poweredOn", true);
         vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic)
-            .Invoke(vehicle, new object[] { 10f, 0f });
+            .Invoke(vehicle, new object[] { 10f, 0f, false });
         Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
         Assert.That((bool)vehicleType.GetProperty("HasPower").GetValue(vehicle), Is.True);
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.Zero);
@@ -516,7 +516,7 @@ public class VehicleCollisionTests
         vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { state });
         MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
         MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
-        consume.Invoke(vehicle, new object[] { 10f, 0f });
+        consume.Invoke(vehicle, new object[] { 10f, 0f, false });
 
         object first = getSlot.Invoke(vehicle, new object[] { 0 });
         object second = getSlot.Invoke(vehicle, new object[] { 1 });
@@ -530,7 +530,7 @@ public class VehicleCollisionTests
         object last = getSlot.Invoke(vehicle, new object[] { 7 });
         Assert.That((int)last.GetType().GetField("Quality").GetValue(last), Is.EqualTo(800));
         Assert.That((float)last.GetType().GetField("EnergyUsed").GetValue(last), Is.EqualTo(100f));
-        consume.Invoke(vehicle, new object[] { 20f, 0f });
+        consume.Invoke(vehicle, new object[] { 20f, 0f, false });
         Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.Zero);
 
@@ -541,6 +541,98 @@ public class VehicleCollisionTests
         Assert.That((int)first.GetType().GetField("Quality").GetValue(first), Is.EqualTo(300));
         Assert.That((float)first.GetType().GetField("EnergyUsed").GetValue(first), Is.EqualTo(20f));
         Assert.That((int)last.GetType().GetField("Count").GetValue(last), Is.Zero);
+    }
+
+    [Test]
+    public void GarageChargesOnlyRechargeableCubesAndPreservesTheirTypes()
+    {
+        Assert.That((bool)vehicleType.GetMethod("ConfigurePowerSlots").Invoke(vehicle, new object[] { 3 }), Is.True);
+        Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        object state = JsonUtility.FromJson(
+            "{\"powerInstalled\":true,\"powerRechargeable\":true,\"powerEnergyUsed\":100,\"isOn\":true,"
+            + "\"extraPowerSlots\":[{\"installed\":true,\"energyUsed\":40},"
+            + "{\"installed\":true,\"rechargeable\":true,\"energyUsed\":80}]}", saveType);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { state });
+        vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(vehicle, new object[] { 10f, 0f, true });
+        vehicleType.GetMethod("RechargePower", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(vehicle, new object[] { 60f });
+
+        MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
+        object first = getSlot.Invoke(vehicle, new object[] { 0 });
+        object regular = getSlot.Invoke(vehicle, new object[] { 1 });
+        object last = getSlot.Invoke(vehicle, new object[] { 2 });
+        Assert.That((float)first.GetType().GetField("EnergyUsed").GetValue(first), Is.EqualTo(50f).Within(0.001f));
+        Assert.That((float)regular.GetType().GetField("EnergyUsed").GetValue(regular), Is.EqualTo(40.5f).Within(0.001f));
+        Assert.That((float)last.GetType().GetField("EnergyUsed").GetValue(last), Is.EqualTo(30f).Within(0.001f));
+        object saved = vehicleType.GetMethod("CreateSave").Invoke(vehicle, null);
+        object restored = JsonUtility.FromJson(JsonUtility.ToJson(saved), saveType);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { restored });
+        first = getSlot.Invoke(vehicle, new object[] { 0 });
+        last = getSlot.Invoke(vehicle, new object[] { 2 });
+        Assert.That(first.GetType().GetField("ItemId").GetValue(first).ToString(), Is.EqualTo("rechargeable_power_cube"));
+        Assert.That(last.GetType().GetField("ItemId").GetValue(last).ToString(), Is.EqualTo("rechargeable_power_cube"));
+    }
+
+    [Test]
+    public void GarageRequiresTheEntireRotatedFootprintAndGroundLevel()
+    {
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        GameObject garage = new GameObject("Test garage");
+        GameObject ground = new GameObject("Test ground");
+        try
+        {
+            garage.transform.position = origin;
+            ground.transform.position = origin + Vector3.down;
+            BoxCollider groundCollider = ground.AddComponent<BoxCollider>();
+            groundCollider.size = new Vector3(100f, 2f, 100f);
+            Component terminal = garage.AddComponent(garageType);
+            garageType.GetField("ground", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(terminal, groundCollider);
+            Physics.SyncTransforms();
+            MethodInfo contains = garageType.GetMethod("ContainsVehicle");
+            vehicleObject.transform.position = origin + new Vector3(23f, 0f, 0f);
+            Assert.That((bool)contains.Invoke(terminal, new object[] { vehicleObject.transform, new Vector3Int(1, 1, 4) }), Is.True);
+            vehicleObject.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            vehicleObject.transform.position += Vector3.right * 0.1f;
+            Assert.That((bool)contains.Invoke(terminal, new object[] { vehicleObject.transform, new Vector3Int(1, 1, 4) }), Is.False);
+            vehicleObject.transform.position = origin + Vector3.up * 3f;
+            Assert.That((bool)contains.Invoke(terminal, new object[] { vehicleObject.transform, new Vector3Int(1, 1, 4) }), Is.False);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(garage);
+            UnityEngine.Object.DestroyImmediate(ground);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator SampleSceneContainsVisibleGarageAndVehiclePrefab()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return null;
+        testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        Component terminal = UnityEngine.Object.FindAnyObjectByType(garageType) as Component;
+        Assert.That(terminal, Is.Not.Null);
+        Assert.That(garageType.GetField("vehiclePrefab", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(terminal), Is.Not.Null);
+        Transform tile = terminal.transform.Find("Blue garage tile");
+        Assert.That(tile, Is.Not.Null);
+        Mesh mesh = tile.GetComponent<MeshFilter>().sharedMesh;
+        Assert.That(mesh.bounds.size.x, Is.EqualTo(50f).Within(0.01f));
+        Assert.That(mesh.bounds.size.z, Is.EqualTo(20f).Within(0.01f));
+        MeshRenderer tileRenderer = tile.GetComponent<MeshRenderer>();
+        Assert.That(tileRenderer.sharedMaterial.IsKeywordEnabled("_EMISSION"), Is.True);
+        Color glowColor = tileRenderer.sharedMaterial.GetColor("_EmissionColor");
+        Assert.That(glowColor.b, Is.GreaterThan(1f));
+        Assert.That(glowColor.b, Is.GreaterThan(glowColor.r).And.GreaterThan(glowColor.g));
+        ParticleSystem glow = tile.GetComponentInChildren<ParticleSystem>();
+        Assert.That(glow, Is.Not.Null);
+        Assert.That(glow.shape.shapeType, Is.EqualTo(ParticleSystemShapeType.MeshRenderer));
+        Assert.That(glow.shape.meshRenderer, Is.EqualTo(tileRenderer));
+        Color particleColor = glow.main.startColor.color;
+        Assert.That(particleColor.b, Is.GreaterThan(1f));
+        Assert.That(particleColor.b, Is.GreaterThan(particleColor.r).And.GreaterThan(particleColor.g));
     }
 
     [Test]

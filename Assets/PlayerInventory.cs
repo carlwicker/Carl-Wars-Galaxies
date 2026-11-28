@@ -153,7 +153,7 @@ public sealed class PlayerInventory : NetworkBehaviour
         }
     }
 
-    public void RequestPowerCube()
+    public void RequestPowerCube(bool rechargeable = false)
     {
         if (!IsOwner || !IsSpawned) return;
         if (!IsReady)
@@ -161,7 +161,26 @@ public sealed class PlayerInventory : NetworkBehaviour
             SetLocalStatus("Inventory is not ready.");
             return;
         }
-        RequestPowerCubeServerRpc();
+        RequestPowerCubeServerRpc(rechargeable);
+    }
+
+    public void RequestGarageVehicle(int index)
+    {
+        if (IsOwner && IsSpawned && IsReady) RequestGarageVehicleServerRpc(index);
+    }
+
+    [ServerRpc]
+    private void RequestGarageVehicleServerRpc(int index, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
+        {
+            if (!garage.IsSpawned || !garage.CanInteract(transform.position)) continue;
+            garage.TrySpawn(index, out string message);
+            ShowOwnerStatus(message);
+            return;
+        }
+        ShowOwnerStatus("Move closer to the garage terminal.");
     }
 
     public void RequestUse(int slotIndex)
@@ -337,7 +356,7 @@ public sealed class PlayerInventory : NetworkBehaviour
     }
 
     [ServerRpc]
-    private void RequestPowerCubeServerRpc(ServerRpcParams rpcParams = default)
+    private void RequestPowerCubeServerRpc(bool rechargeable, ServerRpcParams rpcParams = default)
     {
         if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
 
@@ -358,7 +377,9 @@ public sealed class PlayerInventory : NetworkBehaviour
         }
 
         List<HostInventoryStore.SavedItem> items = CreateSavedItems();
-        if (!TryAddItem(items, "power_cube", "Power Cube", 1))
+        string itemId = rechargeable ? "rechargeable_power_cube" : "power_cube";
+        string itemName = rechargeable ? "Rechargeable Power Cube" : "Power Cube";
+        if (!TryAddItem(items, itemId, itemName, 1))
         {
             ShowOwnerStatus("Your inventory is full.");
             return;
@@ -366,7 +387,7 @@ public sealed class PlayerInventory : NetworkBehaviour
 
         if (!TrySave(items)) return;
         ApplySavedItems(items);
-        ShowOwnerStatus("Received a free Power Cube.");
+        ShowOwnerStatus($"Received a free {itemName}.");
     }
 
     public bool TransferVehicleItem(Vehicle vehicle, int playerSlot, int vehicleSlot, bool toVehicle, string expectedItemId)
@@ -394,11 +415,12 @@ public sealed class PlayerInventory : NetworkBehaviour
             }
             else if (vehicleSlot <= vehicle.PowerSlotCount)
             {
-                if (source.itemId != "power_cube") return false;
+                if (source.itemId != "power_cube" && source.itemId != "rechargeable_power_cube") return false;
                 if (vehicleSlot == 1)
                 {
                     if (state.powerInstalled) return false;
                     state.powerInstalled = true;
+                    state.powerRechargeable = source.itemId == "rechargeable_power_cube";
                     state.powerQuality = source.quality;
                     state.powerEnergyUsed = source.energyUsed;
                 }
@@ -408,7 +430,8 @@ public sealed class PlayerInventory : NetworkBehaviour
                     if (state.extraPowerSlots[index].installed) return false;
                     state.extraPowerSlots[index] = new HostInventoryStore.SavedPowerSlot
                     {
-                        installed = true, quality = source.quality, energyUsed = source.energyUsed
+                        installed = true, rechargeable = source.itemId == "rechargeable_power_cube",
+                        quality = source.quality, energyUsed = source.energyUsed
                     };
                 }
             }
@@ -470,12 +493,13 @@ public sealed class PlayerInventory : NetworkBehaviour
                 HostInventoryStore.SavedPowerSlot slot = vehicleSlot == 1
                     ? new HostInventoryStore.SavedPowerSlot
                     {
-                        installed = state.powerInstalled, quality = state.powerQuality, energyUsed = state.powerEnergyUsed
+                        installed = state.powerInstalled, rechargeable = state.powerRechargeable,
+                        quality = state.powerQuality, energyUsed = state.powerEnergyUsed
                     }
                     : state.extraPowerSlots[vehicleSlot - 2];
                 if (!slot.installed) return false;
-                itemId = "power_cube";
-                itemName = "Power Cube";
+                itemId = slot.rechargeable ? "rechargeable_power_cube" : "power_cube";
+                itemName = slot.rechargeable ? "Rechargeable Power Cube" : "Power Cube";
                 quality = slot.quality;
                 energyUsed = slot.energyUsed;
             }

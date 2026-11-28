@@ -40,46 +40,50 @@ public sealed class NorthernTown : MonoBehaviour
         }
 
         foreach (Building building in Buildings)
+            CreateBuilding(transform, groundCollider, building.Name, building.Position, building.Size, building.Color);
+    }
+
+    internal static void CreateBuilding(Transform parent, Collider groundCollider, string name,
+        Vector3 localPosition, Vector3 size, Color color)
+    {
+        Vector3 position = parent.TransformPoint(localPosition);
+        if (!groundCollider.Raycast(new Ray(position + Vector3.up * 100f, Vector3.down), out RaycastHit hit, 200f))
         {
-            Vector3 position = transform.TransformPoint(building.Position);
-            if (!groundCollider.Raycast(new Ray(position + Vector3.up * 100f, Vector3.down), out RaycastHit hit, 200f))
-            {
-                Debug.LogError($"Could not place {building.Name} on the ground.", this);
-                continue;
-            }
-
-            GameObject root = new GameObject(building.Name);
-            root.transform.SetParent(transform, true);
-            root.transform.position = hit.point;
-
-            // Extend the foundation below the terrain's full height variation.
-            float foundation = 2f;
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            body.name = "Building";
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = Vector3.up * ((building.Size.y - foundation) * 0.5f);
-            body.transform.localScale = new Vector3(building.Size.x, building.Size.y + foundation, building.Size.z);
-            body.GetComponent<Renderer>().material.color = building.Color;
-
-            GameObject roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            roof.name = "Roof block";
-            roof.transform.SetParent(root.transform, false);
-            roof.transform.localPosition = Vector3.up * (building.Size.y + 1f);
-            roof.transform.localScale = new Vector3(building.Size.x * 0.6f, 2f, building.Size.z * 0.6f);
-            roof.GetComponent<Renderer>().material.color = building.Color * 0.8f;
-
-            GameObject label = new GameObject("Building nameplate");
-            label.transform.SetParent(root.transform, false);
-            label.transform.localPosition = Vector3.up * (building.Size.y + 4f);
-            label.transform.localScale = Vector3.one * 0.12f;
-            TextMeshPro text = label.AddComponent<TextMeshPro>();
-            text.font = TMP_Settings.defaultFontAsset;
-            text.fontSize = 32f;
-            text.alignment = TextAlignmentOptions.Center;
-            text.rectTransform.sizeDelta = new Vector2(100f, 4f);
-            text.text = building.Name;
-            label.AddComponent<UnifiedNameplate>();
-            label.AddComponent<LookAtCamera>();
+            Debug.LogError($"Could not place {name} on the ground.", parent);
+            return;
         }
+
+        GameObject root = new GameObject(name);
+        root.transform.SetParent(parent, true);
+        root.transform.position = hit.point;
+
+        // Extend the foundation below the terrain's full height variation.
+        float foundation = 2f;
+        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        body.name = "Building";
+        body.transform.SetParent(root.transform, false);
+        body.transform.localPosition = Vector3.up * ((size.y - foundation) * 0.5f);
+        body.transform.localScale = new Vector3(size.x, size.y + foundation, size.z);
+        body.GetComponent<Renderer>().material.color = color;
+
+        GameObject roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        roof.name = "Roof block";
+        roof.transform.SetParent(root.transform, false);
+        roof.transform.localPosition = Vector3.up * (size.y + 1f);
+        roof.transform.localScale = new Vector3(size.x * 0.6f, 2f, size.z * 0.6f);
+        roof.GetComponent<Renderer>().material.color = color * 0.8f;
+
+        GameObject label = new GameObject("Building nameplate");
+        label.transform.SetParent(root.transform, false);
+        label.transform.localPosition = Vector3.up * (size.y + 4f);
+        label.transform.localScale = Vector3.one * 0.12f;
+        TextMeshPro text = label.AddComponent<TextMeshPro>();
+        text.font = TMP_Settings.defaultFontAsset;
+        text.fontSize = 32f;
+        text.alignment = TextAlignmentOptions.Center;
+        text.rectTransform.sizeDelta = new Vector2(100f, 4f);
+        text.text = name;
+        label.AddComponent<UnifiedNameplate>();
+        label.AddComponent<LookAtCamera>();
     }
 }

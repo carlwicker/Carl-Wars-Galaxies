@@ -47,6 +47,7 @@ public static class HostInventoryStore
     public struct SavedPowerSlot
     {
         public bool installed;
+        public bool rechargeable;
         public int quality;
         public float energyUsed;
     }
@@ -55,6 +56,7 @@ public static class HostInventoryStore
     public sealed class SavedVehicle
     {
         public string vehicleId;
+        public string assetId;
         public float x;
         public float y;
         public float z;
@@ -64,6 +66,7 @@ public static class HostInventoryStore
         public int engineSpeed;
         public int engineExperimentPoints;
         public bool powerInstalled;
+        public bool powerRechargeable;
         public int powerQuality;
         public float powerEnergyUsed;
         public List<SavedPowerSlot> extraPowerSlots;
@@ -137,6 +140,17 @@ public static class HostInventoryStore
             if (vehicle.vehicleId == vehicleId) return vehicle;
         }
         return null;
+    }
+
+    public static List<SavedVehicle> LoadSpawnedVehicles()
+    {
+        List<SavedVehicle> result = new List<SavedVehicle>();
+        foreach (SavedVehicle vehicle in ReadSaveData().vehicles)
+        {
+            if (vehicle == null) throw new InvalidDataException("The host save contains an invalid vehicle.");
+            if (!string.IsNullOrEmpty(vehicle.assetId)) result.Add(vehicle);
+        }
+        return result;
     }
 
     public static void SaveVehicle(SavedVehicle vehicle)

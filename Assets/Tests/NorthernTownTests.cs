@@ -20,26 +20,45 @@ public class NorthernTownTests
             GameObject ground = null;
             GameObject largeBuilding = null;
             GameObject town = null;
+            GameObject garageBuildings = null;
+            GameObject garage = null;
             foreach (GameObject root in scene.GetRootGameObjects())
             {
                 if (root.name == "Street Lights") streetLights = root;
                 if (root.name == "Ground Plane") ground = root;
                 if (root.name == "Large Building Cube") largeBuilding = root;
                 if (root.name == "Northern Town") town = root;
+                if (root.name == "Garage Buildings") garageBuildings = root;
+                if (root.name == "Vehicle Garage") garage = root;
             }
 
             Assert.That(streetLights, Is.Not.Null);
             Assert.That(ground, Is.Not.Null);
             Assert.That(largeBuilding, Is.Not.Null);
             Assert.That(town, Is.Not.Null);
+            Assert.That(garageBuildings, Is.Not.Null);
+            Assert.That(garage, Is.Not.Null);
             Collider groundCollider = ground.GetComponent<Collider>();
             AssertBuildingStreetLights(streetLights.transform, largeBuilding.name,
                 largeBuilding.GetComponent<BoxCollider>());
             foreach (Transform building in town.transform)
                 AssertBuildingStreetLights(streetLights.transform, building.name,
                     building.Find("Building").GetComponent<BoxCollider>());
+            foreach (Transform building in garageBuildings.transform)
+                AssertBuildingStreetLights(streetLights.transform, building.name,
+                    building.Find("Building").GetComponent<BoxCollider>());
+            Transform terminalLights = streetLights.transform.Find("Garage Terminal Street Lights");
+            Assert.That(terminalLights, Is.Not.Null);
+            Assert.That(terminalLights.childCount, Is.EqualTo(2));
+            Vector3 terminalPosition = garage.transform.TransformPoint(0f, 0f, -12f);
+            foreach (Transform lamp in terminalLights)
+            {
+                Vector3 offset = lamp.position - terminalPosition;
+                offset.y = 0f;
+                Assert.That(offset.magnitude, Is.LessThanOrEqualTo(4f));
+            }
             Light[] lamps = streetLights.GetComponentsInChildren<Light>();
-            Assert.That(lamps.Length, Is.EqualTo(4 + 4 * (town.transform.childCount + 1)));
+            Assert.That(lamps.Length, Is.EqualTo(4 + 4 * (town.transform.childCount + garageBuildings.transform.childCount + 1) + 2));
             foreach (Light light in lamps)
             {
                 Transform lamp = light.transform;
@@ -51,6 +70,48 @@ public class NorthernTownTests
                 Assert.That(Vector3.Dot(lamp.forward, Vector3.down), Is.GreaterThan(0.999f));
                 Assert.That(lamp.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
                     Is.GreaterThan(1f));
+            }
+
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator GarageBuildingsAreLargeSolidAndClearOfTheTileAndTerminal()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        try
+        {
+            GameObject buildings = null;
+            GameObject garage = null;
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                if (root.name == "Garage Buildings") buildings = root;
+                if (root.name == "Vehicle Garage") garage = root;
+            }
+            Assert.That(buildings, Is.Not.Null);
+            Assert.That(garage, Is.Not.Null);
+            Assert.That(buildings.transform.childCount, Is.EqualTo(3));
+            Bounds tile = garage.transform.Find("Blue garage tile").GetComponent<Renderer>().bounds;
+            Vector3 terminal = garage.transform.TransformPoint(0f, 0f, -12f);
+            foreach (Transform building in buildings.transform)
+            {
+                BoxCollider body = building.Find("Building").GetComponent<BoxCollider>();
+                Assert.That(body.enabled && !body.isTrigger, Is.True);
+                Bounds bounds = body.bounds;
+                Assert.That(bounds.size.x, Is.GreaterThanOrEqualTo(19.99f));
+                Assert.That(bounds.size.y, Is.GreaterThanOrEqualTo(19.99f));
+                Assert.That(bounds.size.z, Is.GreaterThanOrEqualTo(19.99f));
+                bool overlapsTile = bounds.min.x < tile.max.x && bounds.max.x > tile.min.x
+                    && bounds.min.z < tile.max.z && bounds.max.z > tile.min.z;
+                Assert.That(overlapsTile, Is.False, $"{building.name} blocks the garage tile.");
+                Assert.That(body.ClosestPoint(terminal).x == terminal.x
+                    && body.ClosestPoint(terminal).z == terminal.z, Is.False, $"{building.name} blocks the terminal.");
             }
         }
         finally
