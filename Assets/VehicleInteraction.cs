@@ -74,7 +74,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         else if (keyboard.iKey.wasPressedThisFrame && TryGetRiddenVehicle(out Vehicle inventoryVehicle))
             ToggleRiddenInventory(inventoryVehicle);
         else if (keyboard.lKey.wasPressedThisFrame && IsRidingVehicle)
-            ToggleHeadlightsServerRpc();
+            ToggleHeadlightsServerRpc(mountedVehicleId.Value);
         if (keyboard.escapeKey.wasPressedThisFrame)
         {
             menuOpen = false;
@@ -126,8 +126,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
     {
         Rect panel = new Rect(
             Mathf.Clamp(menuPosition.x, 0f, Mathf.Max(0f, Screen.width - 200f)),
-            Mathf.Clamp(menuPosition.y, 0f, Mathf.Max(0f, Screen.height - 160f)),
-            200f, 160f);
+            Mathf.Clamp(menuPosition.y, 0f, Mathf.Max(0f, Screen.height - 190f)),
+            200f, 190f);
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label(selectedVehicle.VehicleName);
         if ((!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
@@ -135,6 +135,11 @@ public sealed class VehicleInteraction : NetworkBehaviour
         {
             SetPowerServerRpc(selectedVehicle.NetworkObjectId, !selectedVehicle.IsOn);
             menuOpen = false;
+        }
+        if ((!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
+            && GUILayout.Button(selectedVehicle.HeadlightsOn ? "Turn lights off" : "Turn lights on"))
+        {
+            ToggleSelectedHeadlights();
         }
         if (IsRidingVehicle)
         {
@@ -155,6 +160,12 @@ public sealed class VehicleInteraction : NetworkBehaviour
         }
         if (GUILayout.Button("Close")) menuOpen = false;
         GUILayout.EndArea();
+    }
+
+    private void ToggleSelectedHeadlights()
+    {
+        ToggleHeadlightsServerRpc(selectedVehicle.NetworkObjectId);
+        menuOpen = false;
     }
 
     private void ToggleRiddenInventory(Vehicle vehicle)
@@ -271,12 +282,14 @@ public sealed class VehicleInteraction : NetworkBehaviour
     }
 
     [ServerRpc]
-    private void ToggleHeadlightsServerRpc(ServerRpcParams rpcParams = default)
+    private void ToggleHeadlightsServerRpc(ulong id, ServerRpcParams rpcParams = default)
     {
         if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
-        if (!TryGetVehicle(mountedVehicleId.Value, out Vehicle vehicle)
+        if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.isActiveAndEnabled
+            || (IsRidingVehicle ? mountedVehicleId.Value != id
+                : !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))
             || !vehicle.TryToggleHeadlights(NetworkObjectId))
-            ShowStatusClientRpc("Cannot toggle headlights: the ridden vehicle is unavailable.", OwnerRpcParams());
+            ShowStatusClientRpc("Cannot toggle headlights: the vehicle is unavailable, occupied, or out of range.", OwnerRpcParams());
     }
 
     [ServerRpc]

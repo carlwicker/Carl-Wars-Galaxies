@@ -74,6 +74,7 @@ public sealed class Vehicle : NetworkBehaviour
     public float Mass => (float)dimensions.x * dimensions.y * dimensions.z;
     public float EnergyRemaining => HasPower ? Mathf.Max(0f, MaximumEnergy - powerEnergyUsed.Value) : 0f;
     public bool IsOn => poweredOn.Value;
+    public bool HeadlightsOn => headlightsOn.Value;
     public bool IsOccupied => riderId.Value != NoRider;
     public float RiderHeight => dimensions.y + currentHoverHeight;
     public int CargoSlotCount => cargoSlotCount;
@@ -631,7 +632,7 @@ public sealed class Vehicle : NetworkBehaviour
 
     public bool TryToggleHeadlights(ulong requesterId)
     {
-        if (!IsServer || !IsReady || !IsOccupied || riderId.Value != requesterId) return false;
+        if (!IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
         headlightsOn.Value = !headlightsOn.Value;
         return true;
     }

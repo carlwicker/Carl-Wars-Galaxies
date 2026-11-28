@@ -3,6 +3,7 @@ using UnityEngine;
 [RequireComponent(typeof(UnevenGround))]
 public sealed class GroundGrid : MonoBehaviour
 {
+    [SerializeField] private Shader checkerShader;
     [SerializeField, Min(0.01f)] private float squareSize = 10f;
     [SerializeField] private Color colorA = new Color(0.32f, 0.36f, 0.38f, 1f);
     [SerializeField] private Color colorB = new Color(0.38f, 0.42f, 0.44f, 1f);
@@ -15,8 +16,11 @@ public sealed class GroundGrid : MonoBehaviour
             Destroy(existing.gameObject);
         }
 
-        Shader checkerShader = Shader.Find("Custom/GroundCheckerboard");
-        if (checkerShader == null) return;
+        if (checkerShader == null)
+        {
+            Debug.LogError("Ground checkerboard shader is not assigned.", this);
+            return;
+        }
 
         MeshRenderer renderer = GetComponent<MeshRenderer>();
         Material material = new Material(checkerShader);

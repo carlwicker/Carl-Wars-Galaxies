@@ -25,8 +25,13 @@ Shader "Custom/GroundCheckerboard"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_fog
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
 
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             struct Attributes
             {
@@ -40,6 +45,8 @@ Shader "Custom/GroundCheckerboard"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS : TEXCOORD1;
                 float fogFactor : TEXCOORD2;
+                half3 vertexLighting : TEXCOORD3;
+                float4 shadowCoord : TEXCOORD4;
             };
 
             CBUFFER_START(UnityPerMaterial)
@@ -57,6 +64,8 @@ Shader "Custom/GroundCheckerboard"
                 output.positionWS = positionInputs.positionWS;
                 output.normalWS = normalInputs.normalWS;
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
+                output.vertexLighting = VertexLighting(positionInputs.positionWS, normalInputs.normalWS);
+                output.shadowCoord = GetShadowCoord(positionInputs);
                 return output;
             }
 
@@ -66,12 +75,26 @@ Shader "Custom/GroundCheckerboard"
                 float parity = fmod(abs(position.x) + abs(position.y), 2.0);
                 half4 checker = parity < 1.0 ? _ColorA : _ColorB;
 
-                half3 normal = normalize(input.normalWS);
-                half3 lightDirection = normalize(float3(-0.45, 0.75, -0.35));
-                half diffuse = saturate(dot(normal, lightDirection));
-                half3 color = checker.rgb * (0.62 + diffuse * 0.38);
-                color = MixFog(color, input.fogFactor);
-                return half4(color, checker.a);
+                InputData inputData = (InputData)0;
+                inputData.positionWS = input.positionWS;
+                inputData.normalWS = NormalizeNormalPerPixel(input.normalWS);
+                inputData.viewDirectionWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
+                    inputData.shadowCoord = input.shadowCoord;
+                #elif defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+                    inputData.shadowCoord = TransformWorldToShadowCoord(input.positionWS);
+                #endif
+                inputData.fogCoord = input.fogFactor;
+                inputData.vertexLighting = input.vertexLighting;
+                inputData.bakedGI = SampleSH(inputData.normalWS);
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
+                inputData.shadowMask = half4(1, 1, 1, 1);
+
+                SurfaceData surfaceData = (SurfaceData)0;
+                surfaceData.albedo = checker.rgb;
+                surfaceData.alpha = checker.a;
+                surfaceData.occlusion = 1;
+                return UniversalFragmentBlinnPhong(inputData, surfaceData);
             }
             ENDHLSL
         }

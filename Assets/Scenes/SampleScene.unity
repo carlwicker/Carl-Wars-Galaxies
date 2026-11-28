@@ -350,7 +350,7 @@ GameObject:
   - component: {fileID: 4500000000000000000}
   - component: {fileID: 4500000000000000001}
   m_Layer: 0
-  m_Name: Plane
+  m_Name: Ground Plane
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1139,6 +1139,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4a2b18d6f3e04539a2b7e4f3a0c9d651, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GroundGrid
+  checkerShader: {fileID: 4800000, guid: 71de0ccf8b4d44d6a55f90e75ad19cc1, type: 3}
   squareSize: 10
   colorA: {r: 0.32, g: 0.36, b: 0.38, a: 1}
   colorB: {r: 0.38, g: 0.42, b: 0.44, a: 1}
@@ -1274,6 +1275,50 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1c79fe2b95384a8f9cf29ced76b0b3d1, type: 3}
   m_Name:
   m_EditorClassIdentifier: Assembly-CSharp::CraftingTerminal
+--- !u!1 &8800000000000000051
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 8800000000000000052}
+  - component: {fileID: 8800000000000000053}
+  m_Layer: 0
+  m_Name: Power Cube Vending Machine
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &8800000000000000052
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8800000000000000051}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 3, y: 0, z: -5}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &8800000000000000053
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8800000000000000051}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b7a52f798dd54705a5ae274f83ec0471, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::PowerCubeVendor
 --- !u!1 &8800000000000000021
 GameObject:
   m_ObjectHideFlags: 0
@@ -1464,6 +1509,7 @@ SceneRoots:
   - {fileID: 1844226698}
   - {fileID: 8800000000000000002}
   - {fileID: 8800000000000000012}
+  - {fileID: 8800000000000000052}
   - {fileID: 8800000000000000022}
   - {fileID: 8800000000000000042}
   - {fileID: 2100000002}

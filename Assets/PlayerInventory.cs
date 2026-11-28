@@ -153,6 +153,17 @@ public sealed class PlayerInventory : NetworkBehaviour
         }
     }
 
+    public void RequestPowerCube()
+    {
+        if (!IsOwner || !IsSpawned) return;
+        if (!IsReady)
+        {
+            SetLocalStatus("Inventory is not ready.");
+            return;
+        }
+        RequestPowerCubeServerRpc();
+    }
+
     public void RequestUse(int slotIndex)
     {
         if (IsOwner && IsSpawned && IsReady)
@@ -228,7 +239,7 @@ public sealed class PlayerInventory : NetworkBehaviour
         CraftingTerminal[] terminals = FindObjectsByType<CraftingTerminal>();
         foreach (CraftingTerminal terminal in terminals)
             if (terminal.isActiveAndEnabled && terminal.IsWithinRange(transform.position)) return true;
-        ShowCraftingStatus("Move closer to a crafting terminal.");
+        ShowOwnerStatus("Move closer to a crafting terminal.");
         return false;
     }
 
@@ -241,7 +252,7 @@ public sealed class PlayerInventory : NetworkBehaviour
         if (recipe == null)
         {
             Debug.LogError("Crafting schematic is missing or invalid.", this);
-            ShowCraftingStatus("Crafting schematic is unavailable. Check the host log.");
+            ShowOwnerStatus("Crafting schematic is unavailable. Check the host log.");
             return;
         }
         List<HostInventoryStore.SavedItem> items = CreateSavedItems();
@@ -249,12 +260,12 @@ public sealed class PlayerInventory : NetworkBehaviour
         if (!EngineCrafting.TryAssemble(items, recipe, firstSlot, secondSlot, success, out string message))
         {
             if (message == "Crafting schematic is missing or invalid.") Debug.LogError(message, this);
-            ShowCraftingStatus(message);
+            ShowOwnerStatus(message);
             return;
         }
         if (!TrySave(items)) return;
         ApplySavedItems(items);
-        ShowCraftingStatus(message);
+        ShowOwnerStatus(message);
     }
 
     [ServerRpc]
@@ -266,14 +277,14 @@ public sealed class PlayerInventory : NetworkBehaviour
         if (recipe == null)
         {
             Debug.LogError("Crafting schematic is missing or invalid.", this);
-            ShowCraftingStatus("Crafting schematic is unavailable. Check the host log.");
+            ShowOwnerStatus("Crafting schematic is unavailable. Check the host log.");
             return;
         }
         if (!recipe.usesExperimentation || slotIndex < 0 || slotIndex >= slots.Count
             || slots[slotIndex].ItemId.ToString() != recipe.prototypeId
             || slots[slotIndex].ExperimentPoints <= 0)
         {
-            ShowCraftingStatus("Select a prototype with experiment points remaining.");
+            ShowOwnerStatus("Select a prototype with experiment points remaining.");
             return;
         }
         List<HostInventoryStore.SavedItem> items = CreateSavedItems();
@@ -281,12 +292,12 @@ public sealed class PlayerInventory : NetworkBehaviour
         bool success = UnityEngine.Random.Range(0, 100) < 75;
         if (!EngineCrafting.TryExperiment(prototype, recipe.prototypeId, success))
         {
-            ShowCraftingStatus("Invalid engine prototype.");
+            ShowOwnerStatus("Invalid engine prototype.");
             return;
         }
         if (!TrySave(items)) return;
         ApplySavedItems(items);
-        ShowCraftingStatus(success ? "Experiment succeeded: speed increased."
+        ShowOwnerStatus(success ? "Experiment succeeded: speed increased."
             : "Experiment failed: speed decreased.");
     }
 
@@ -299,13 +310,13 @@ public sealed class PlayerInventory : NetworkBehaviour
         if (recipe == null)
         {
             Debug.LogError("Crafting schematic is missing or invalid.", this);
-            ShowCraftingStatus("Crafting schematic is unavailable. Check the host log.");
+            ShowOwnerStatus("Crafting schematic is unavailable. Check the host log.");
             return;
         }
         if (!recipe.usesExperimentation || slotIndex < 0 || slotIndex >= slots.Count
             || slots[slotIndex].ItemId.ToString() != recipe.prototypeId)
         {
-            ShowCraftingStatus("Select a valid crafting prototype.");
+            ShowOwnerStatus("Select a valid crafting prototype.");
             return;
         }
         List<HostInventoryStore.SavedItem> items = CreateSavedItems();
@@ -314,15 +325,48 @@ public sealed class PlayerInventory : NetworkBehaviour
         items[slotIndex].experimentPoints = 0;
         if (!TrySave(items)) return;
         ApplySavedItems(items);
-        ShowCraftingStatus($"{recipe.displayName} completed.");
+        ShowOwnerStatus($"{recipe.displayName} completed.");
     }
 
-    private void ShowCraftingStatus(string message)
+    private void ShowOwnerStatus(string message)
     {
         ShowStatusClientRpc(new FixedString128Bytes(message), new ClientRpcParams
         {
             Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } }
         });
+    }
+
+    [ServerRpc]
+    private void RequestPowerCubeServerRpc(ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+
+        bool vendorNearby = false;
+        foreach (PowerCubeVendor vendor in FindObjectsByType<PowerCubeVendor>())
+        {
+            if (vendor.CanInteract(transform.position))
+            {
+                vendorNearby = true;
+                break;
+            }
+        }
+
+        if (!vendorNearby)
+        {
+            ShowOwnerStatus("Move closer to a power cube vending machine.");
+            return;
+        }
+
+        List<HostInventoryStore.SavedItem> items = CreateSavedItems();
+        if (!TryAddItem(items, "power_cube", "Power Cube", 1))
+        {
+            ShowOwnerStatus("Your inventory is full.");
+            return;
+        }
+
+        if (!TrySave(items)) return;
+        ApplySavedItems(items);
+        ShowOwnerStatus("Received a free Power Cube.");
     }
 
     public bool TransferVehicleItem(Vehicle vehicle, int playerSlot, int vehicleSlot, bool toVehicle, string expectedItemId)

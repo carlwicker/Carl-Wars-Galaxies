@@ -8,6 +8,79 @@ using Object = UnityEngine.Object;
 
 public class SelectionOutlineTests
 {
+    [Test]
+    public void DroppedPickupRestoresWithoutTemplateAndReusesExistingReplica()
+    {
+        Type pickupType = Type.GetType("WorldPickup, Assembly-CSharp");
+        Assert.That(pickupType, Is.Not.Null);
+        Assert.That(Object.FindObjectsByType(pickupType, FindObjectsInactive.Include), Is.Empty,
+            "This test must start before world pickups are spawned.");
+
+        var spawn = pickupType.GetMethod("SpawnDroppedReplica");
+        const string id = "drop-regression-test";
+        object[] args = { id, "radioactive", "Radioactive resource", 5, new Vector3(3f, 4f, 5f),
+            800, 9, 3, 700, 25f, 600, 500, 400, 300 };
+        Component replica = null;
+        try
+        {
+            spawn.Invoke(null, args);
+            Object[] pickups = Object.FindObjectsByType(pickupType, FindObjectsInactive.Include);
+            Assert.That(pickups.Length, Is.EqualTo(1));
+            replica = (Component)pickups[0];
+            Assert.That(replica.transform.position, Is.EqualTo(args[4]));
+            Assert.That(replica.transform.localScale, Is.EqualTo(Vector3.one));
+            Assert.That(replica.GetComponent<BoxCollider>(), Is.Not.Null);
+            Assert.That(pickupType.GetProperty("CanBePickedUp").GetValue(replica), Is.EqualTo(true));
+            Assert.That(pickupType.GetProperty("PotentialEnergy").GetValue(replica), Is.EqualTo(600));
+            Assert.That(pickupType.GetProperty("EntangleResistance").GetValue(replica), Is.EqualTo(300));
+
+            replica.gameObject.SetActive(false);
+            args[3] = 2;
+            args[4] = new Vector3(8f, 9f, 10f);
+            spawn.Invoke(null, args);
+            Assert.That(Object.FindObjectsByType(pickupType, FindObjectsInactive.Include).Length, Is.EqualTo(1));
+            Assert.That(replica.gameObject.activeSelf, Is.True);
+            Assert.That(replica.transform.position, Is.EqualTo(args[4]));
+            Assert.That(pickupType.GetProperty("ItemCount").GetValue(replica), Is.EqualTo(2));
+        }
+        finally
+        {
+            if (replica != null) Object.DestroyImmediate(replica.gameObject);
+        }
+    }
+
+    [Test]
+    public void DroppedPickupDoesNotCloneUnrelatedPickupComponents()
+    {
+        Type pickupType = Type.GetType("WorldPickup, Assembly-CSharp");
+        Assert.That(pickupType, Is.Not.Null);
+        GameObject template = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        template.AddComponent(pickupType);
+        template.AddComponent<Rigidbody>();
+        Component replica = null;
+        try
+        {
+            pickupType.GetMethod("SpawnDroppedReplica").Invoke(null, new object[]
+            {
+                "drop-independent-test", "metal", "Metal", 1, Vector3.zero,
+                100, 0, 0, 0, 0f, 0, 0, 0, 0
+            });
+            foreach (Object pickup in Object.FindObjectsByType(pickupType, FindObjectsInactive.Include))
+            {
+                if ((string)pickupType.GetProperty("PickupId").GetValue(pickup) == "drop-independent-test")
+                    replica = (Component)pickup;
+            }
+
+            Assert.That(replica, Is.Not.Null);
+            Assert.That(replica.GetComponent<Rigidbody>(), Is.Null);
+        }
+        finally
+        {
+            Object.DestroyImmediate(template);
+            if (replica != null) Object.DestroyImmediate(replica.gameObject);
+        }
+    }
+
     [UnityTest]
     public IEnumerator PistolRangeFollowsPlayerAndGroundAtTenMeters()
     {
@@ -158,6 +231,50 @@ public class SelectionOutlineTests
         {
             Object.Destroy(player);
             Object.Destroy(terminal);
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator PowerCubeVendorRequiresSelectionAndActionRange()
+    {
+        Type interactionType = Type.GetType("PlayerInteraction, Assembly-CSharp");
+        Type vendorType = Type.GetType("PowerCubeVendor, Assembly-CSharp");
+        Assert.That(interactionType, Is.Not.Null);
+        Assert.That(vendorType, Is.Not.Null);
+
+        GameObject player = new GameObject("Vendor test player");
+        GameObject vendor = new GameObject("Vendor test machine");
+        try
+        {
+            Component interaction = player.AddComponent(interactionType);
+            Component machine = vendor.AddComponent(vendorType);
+            MethodInfo click = interactionType.GetMethod("HandleWorldTargetClick", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo valid = interactionType.GetMethod("IsWorldMenuTargetValid", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo label = interactionType.GetMethod("GetActionLabel", BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo menuOpen = interactionType.GetField("radialMenuOpen", BindingFlags.Instance | BindingFlags.NonPublic);
+
+            vendor.transform.position = new Vector3(2.01f, 0f, 0f);
+            click.Invoke(interaction, new object[] { vendor.transform, Vector2.zero });
+            click.Invoke(interaction, new object[] { vendor.transform, Vector2.zero });
+            Assert.That(menuOpen.GetValue(interaction), Is.EqualTo(false));
+            Assert.That(vendorType.GetMethod("CanInteract").Invoke(machine, new object[] { player.transform.position }), Is.False);
+
+            vendor.transform.position = new Vector3(2f, 0f, 0f);
+            click.Invoke(interaction, new object[] { vendor.transform, Vector2.zero });
+            Assert.That(menuOpen.GetValue(interaction), Is.EqualTo(true));
+            Assert.That(label.Invoke(interaction, new object[] { 0, -1, -1 }), Is.EqualTo("Free Power Cube"));
+            Assert.That(valid.Invoke(interaction, null), Is.True);
+            Assert.That(vendorType.GetMethod("CanInteract").Invoke(machine, new object[] { player.transform.position }), Is.True);
+
+            vendor.SetActive(false);
+            Assert.That(valid.Invoke(interaction, null), Is.False);
+            Assert.That(vendorType.GetMethod("CanInteract").Invoke(machine, new object[] { player.transform.position }), Is.False);
+        }
+        finally
+        {
+            Object.Destroy(player);
+            Object.Destroy(vendor);
         }
         yield return null;
     }

@@ -9,7 +9,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     {
         Pickup,
         UseItem,
-        GlowCube
+        GlowCube,
+        PowerCubeVendor
     }
 
     private const int GridColumns = 6;
@@ -58,6 +59,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private MenuContext menuContext;
     private WorldPickup selectedPickup;
     private GlowCube selectedGlowCube;
+    private PowerCubeVendor selectedPowerCubeVendor;
     private int selectedSlot;
     private int selectedInventorySlot = -1;
     private Vector2 inventoryScrollPosition;
@@ -414,6 +416,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             WorldPickup pickup = closestCollider.GetComponentInParent<WorldPickup>();
             GlowCube glowCube = closestCollider.GetComponentInParent<GlowCube>();
             CraftingTerminal terminal = closestCollider.GetComponentInParent<CraftingTerminal>();
+            PowerCubeVendor vendor = closestCollider.GetComponentInParent<PowerCubeVendor>();
             CombatDummy dummy = closestCollider.GetComponentInParent<CombatDummy>();
             if (vehicle != null)
             {
@@ -430,6 +433,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
             else if (terminal != null && terminal.isActiveAndEnabled)
             {
                 target = terminal.transform;
+            }
+            else if (vendor != null && vendor.CanInteract(transform.position))
+            {
+                target = vendor.transform;
             }
             else if (dummy != null && dummy.IsSpawned && !dummy.IsDefeated)
             {
@@ -746,6 +753,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
         WorldPickup pickup = target.GetComponent<WorldPickup>();
         GlowCube glowCube = target.GetComponent<GlowCube>();
+        PowerCubeVendor vendor = target.GetComponent<PowerCubeVendor>();
         if (!IsWithinItemInteractionRange(transform.position, target.position)) return;
         if (pickup != null && pickup.CanBePickedUp)
         {
@@ -758,6 +766,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
             selectedPickup = null;
             selectedGlowCube = glowCube;
             menuContext = MenuContext.GlowCube;
+        }
+        else if (vendor != null && vendor.isActiveAndEnabled)
+        {
+            selectedPowerCubeVendor = vendor;
+            menuContext = MenuContext.PowerCubeVendor;
         }
         else
         {
@@ -818,6 +831,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (menuContext == MenuContext.GlowCube)
             return selectedGlowCube != null && selectedGlowCube.CanToggle
                 && IsWithinItemInteractionRange(transform.position, selectedGlowCube.transform.position);
+        if (menuContext == MenuContext.PowerCubeVendor)
+            return selectedPowerCubeVendor != null && selectedPowerCubeVendor.CanInteract(transform.position);
         return false;
     }
 
@@ -850,6 +865,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
             if (index != 0) return "Cancel";
             return selectedGlowCube != null && selectedGlowCube.IsOn ? "Turn off" : "Turn on";
         }
+
+        if (menuContext == MenuContext.PowerCubeVendor)
+            return index == 0 ? "Free Power Cube" : "Cancel";
 
         if (index == 0)
         {
@@ -938,6 +956,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             SetGlowServerRpc(selectedGlowCube.CubeId, !selectedGlowCube.IsOn);
         }
+        else if (menuContext == MenuContext.PowerCubeVendor && IsWorldMenuTargetValid() && inventory != null)
+        {
+            inventory.RequestPowerCube();
+        }
     }
 
     private void ExecuteDropAction()
@@ -1009,5 +1031,6 @@ public sealed class PlayerInteraction : NetworkBehaviour
         radialMenuOpen = false;
         selectedPickup = null;
         selectedGlowCube = null;
+        selectedPowerCubeVendor = null;
     }
 }

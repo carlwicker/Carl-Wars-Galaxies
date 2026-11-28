@@ -89,19 +89,12 @@ public sealed class WorldPickup : MonoBehaviour
             }
         }
 
-        if (pickups.Length == 0)
-        {
-            Debug.LogError($"Cannot spawn dropped pickup {pickupId}: no WorldPickup scene object is available as a template.");
-            return;
-        }
-
-        WorldPickup droppedPickup = Instantiate(pickups[0].gameObject, position, Quaternion.identity)
-            .GetComponent<WorldPickup>();
+        GameObject droppedObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        droppedObject.name = $"Dropped {itemName}";
+        droppedObject.transform.position = position;
+        WorldPickup droppedPickup = droppedObject.AddComponent<WorldPickup>();
         droppedPickup.Initialize(pickupId, itemId, itemName, itemCount, quality, speed, experimentPoints,
             conductivity, energyUsed, potentialEnergy, coldResistance, decayResistance, entangleResistance);
-        droppedPickup.transform.localScale = Vector3.one;
-        droppedPickup.gameObject.name = $"Dropped {itemName}";
-        droppedPickup.gameObject.SetActive(true);
     }
 
     private void ValidateItemData()

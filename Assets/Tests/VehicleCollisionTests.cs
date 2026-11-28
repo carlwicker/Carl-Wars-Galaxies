@@ -141,7 +141,125 @@ public class VehicleCollisionTests
         Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
         foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
         SetNetworkValue(sceneVehicle, "riderId", ulong.MaxValue);
-        Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.False);
+        Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
+        foreach (Light beam in beams) Assert.That(beam.enabled, Is.True);
+        Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
+        foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator HeadlightMenuWorksOutsideAndForRiderButRejectsOtherVehicles()
+    {
+        UnityEngine.Object.Destroy(vehicleObject);
+        vehicleObject = null;
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        foreach (UnityEngine.Object existing in UnityEngine.Object.FindObjectsByType(managerType))
+        {
+            Component existingManager = (Component)existing;
+            managerType.GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(existingManager, new object[] { false });
+            UnityEngine.Object.Destroy(existingManager.gameObject);
+        }
+        yield return null;
+        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        {
+            emptyScene = SceneManager.CreateScene("HeadlightMenuTestSetup");
+            Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
+            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+        }
+        Type services = Type.GetType("Unity.Services.Core.UnityServices, Unity.Services.Core");
+        var initialize = (System.Threading.Tasks.Task)services.GetMethod("InitializeAsync", Type.EmptyTypes).Invoke(null, null);
+        yield return new WaitUntil(() => initialize.IsCompleted);
+        Assert.That(initialize.IsFaulted, Is.False);
+        Type authType = Type.GetType("Unity.Services.Authentication.AuthenticationService, Unity.Services.Authentication");
+        object auth = authType.GetProperty("Instance").GetValue(null);
+        if ((bool)auth.GetType().GetProperty("IsSignedIn").GetValue(auth))
+            Assert.Ignore("The test requires an unsigned session to avoid loading a real player inventory.");
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return null;
+        testScene = SceneManager.GetSceneByName("SampleScene");
+        Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
+
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type interactionType = Type.GetType("VehicleInteraction, Assembly-CSharp");
+        manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
+        object config = managerType.GetField("NetworkConfig").GetValue(manager);
+        GameObject prefab = (GameObject)config.GetType().GetField("PlayerPrefab").GetValue(config);
+        config.GetType().GetField("PlayerPrefab").SetValue(config, null);
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        config.GetType().GetField("NetworkTransport").SetValue(config, manager.gameObject.AddComponent(transportType));
+        Assert.That((bool)managerType.GetMethod("StartHost").Invoke(manager, null), Is.True);
+        yield return null;
+
+        Component sceneVehicle = null;
+        Component otherVehicle = null;
+        foreach (UnityEngine.Object candidate in UnityEngine.Object.FindObjectsByType(vehicleType))
+        {
+            Component component = (Component)candidate;
+            if (!(bool)vehicleType.GetProperty("IsReady").GetValue(component)) continue;
+            if (sceneVehicle == null) sceneVehicle = component;
+            else { otherVehicle = component; break; }
+        }
+        Assert.That(sceneVehicle, Is.Not.Null);
+        Assert.That(otherVehicle, Is.Not.Null);
+
+        mountedPlayer = UnityEngine.Object.Instantiate(prefab);
+        ((Behaviour)mountedPlayer.GetComponent(Type.GetType("PlayerMovement, Assembly-CSharp"))).enabled = false;
+        mountedPlayer.transform.position = sceneVehicle.transform.position + Vector3.up;
+        Component playerObject = mountedPlayer.GetComponent(networkObjectType);
+        Component vehicleInteraction = mountedPlayer.GetComponent(interactionType);
+        LogAssert.Expect(LogType.Error, "Cannot load inventory because the player is not signed in.");
+        networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(playerObject, new object[] { 0UL, true });
+        yield return null;
+
+        ulong vehicleId = (ulong)networkObjectType.GetProperty("NetworkObjectId").GetValue(sceneVehicle.GetComponent(networkObjectType));
+        ulong otherId = (ulong)networkObjectType.GetProperty("NetworkObjectId").GetValue(otherVehicle.GetComponent(networkObjectType));
+        MethodInfo open = interactionType.GetMethod("OpenMenu");
+        MethodInfo toggle = interactionType.GetMethod("ToggleSelectedHeadlights", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo rpc = interactionType.GetMethod("ToggleHeadlightsServerRpc", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo menuOpen = interactionType.GetField("menuOpen", BindingFlags.Instance | BindingFlags.NonPublic);
+        object mountedId = interactionType.GetField("mountedVehicleId", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicleInteraction);
+        PropertyInfo mountedValue = mountedId.GetType().GetProperty("Value");
+        PropertyInfo on = vehicleType.GetProperty("HeadlightsOn");
+
+        try
+        {
+            open.Invoke(vehicleInteraction, new object[] { sceneVehicle, Vector2.zero });
+            Assert.That(menuOpen.GetValue(vehicleInteraction), Is.True);
+            toggle.Invoke(vehicleInteraction, null);
+            yield return null;
+            Assert.That(on.GetValue(sceneVehicle), Is.True, "An on-foot player can turn on parked headlights.");
+            Assert.That(menuOpen.GetValue(vehicleInteraction), Is.False);
+
+            mountedPlayer.transform.position = sceneVehicle.transform.position + Vector3.right * 100f;
+            rpc.Invoke(vehicleInteraction, new object[] { vehicleId, Activator.CreateInstance(rpc.GetParameters()[1].ParameterType) });
+            yield return null;
+            Assert.That(on.GetValue(sceneVehicle), Is.True, "A distant player cannot change the headlights.");
+
+            mountedPlayer.transform.position = sceneVehicle.transform.position + Vector3.up;
+            SetNetworkValue(sceneVehicle, "riderId", 999UL);
+            rpc.Invoke(vehicleInteraction, new object[] { vehicleId, Activator.CreateInstance(rpc.GetParameters()[1].ParameterType) });
+            yield return null;
+            Assert.That(on.GetValue(sceneVehicle), Is.True, "A non-rider cannot control an occupied vehicle.");
+
+            SetNetworkValue(sceneVehicle, "riderId", (ulong)networkObjectType.GetProperty("NetworkObjectId").GetValue(playerObject));
+            mountedValue.SetValue(mountedId, vehicleId);
+            open.Invoke(vehicleInteraction, new object[] { sceneVehicle, Vector2.zero });
+            Assert.That(menuOpen.GetValue(vehicleInteraction), Is.True);
+            toggle.Invoke(vehicleInteraction, null);
+            yield return null;
+            Assert.That(on.GetValue(sceneVehicle), Is.False, "The rider can turn off the same headlights.");
+
+            rpc.Invoke(vehicleInteraction, new object[] { otherId, Activator.CreateInstance(rpc.GetParameters()[1].ParameterType) });
+            yield return null;
+            Assert.That(on.GetValue(otherVehicle), Is.False, "A rider cannot toggle a different vehicle.");
+        }
+        finally
+        {
+            SetNetworkValue(sceneVehicle, "riderId", ulong.MaxValue);
+            mountedValue.SetValue(mountedId, ulong.MaxValue);
+        }
     }
 
     [UnityTest]

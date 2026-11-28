@@ -36,12 +36,20 @@ public class EngineCraftingTests
             yield return null;
 
             Type terminalType = Type.GetType("CraftingTerminal, Assembly-CSharp");
+            Type vendorType = Type.GetType("PowerCubeVendor, Assembly-CSharp");
             Type pickupType = Type.GetType("WorldPickup, Assembly-CSharp");
             Type schematicType = Type.GetType("CraftingSchematic, Assembly-CSharp");
             Assert.That(terminalType, Is.Not.Null);
+            Assert.That(vendorType, Is.Not.Null);
             Assert.That(pickupType, Is.Not.Null);
             Assert.That(schematicType, Is.Not.Null);
             Assert.That(UnityEngine.Object.FindObjectsByType(terminalType, FindObjectsInactive.Exclude).Length, Is.EqualTo(1));
+            Component terminal = (Component)UnityEngine.Object.FindAnyObjectByType(terminalType);
+            UnityEngine.Object[] vendors = UnityEngine.Object.FindObjectsByType(vendorType, FindObjectsInactive.Exclude);
+            Assert.That(vendors.Length, Is.EqualTo(1));
+            Component vendor = (Component)vendors[0];
+            Assert.That(Vector3.Distance(terminal.transform.position, vendor.transform.position), Is.LessThanOrEqualTo(4f));
+            Assert.That(vendor.GetComponentInChildren<Collider>(), Is.Not.Null);
             Assert.That(Resources.Load("EngineSchematic", schematicType), Is.Not.Null);
             Assert.That(Resources.Load("PowerSchematic", schematicType), Is.Not.Null);
             Assert.That(Resources.Load("SurveyingToolSchematic", schematicType), Is.Not.Null);

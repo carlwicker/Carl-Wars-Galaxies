@@ -5,6 +5,10 @@ The sample scene contains a bike, car and large droid made from unit cubes.
 Dimensions are width x height x length (X x Y x Z): 1 x 1 x 4, 1 x 3 x 5
 and 5 x 15 x 5.
 Orange engine cubes and blue power cubes are scattered around the terrain.
+For prototype testing, the vending machine beside the crafting terminal
+dispenses unlimited free, fully charged power cubes. Select the machine,
+click it again within the action circle, and choose Free Power Cube. Each
+action adds one cube to your inventory; an available slot or stack is required.
 
 Left-click a cube to select it, then left-click it again within the capsule's
 action circle and choose Pick up. Select and click a vehicle the same way, then
@@ -24,9 +28,10 @@ but cannot power the vehicle; replace it with a charged cube. A full cube lasts
 about 33 minutes at idle; driving uses an additional 0.005% per meter.
 Press T or use its menu to switch power while riding. Dismount before accessing
 the vehicle inventory.
-Press L while riding to toggle the vehicle's forward headlights, even when the
-vehicle is off. Each cube projects a beam up to 100 meters and other players see the
-same state. Headlights remain in their current state when you dismount, but
+Use Turn lights on/off in the vehicle menu while outside or riding. Press L
+while riding to toggle the forward headlights, even when the vehicle is off.
+Each cube projects a beam up to 100 meters and other players see the same state.
+Headlights remain in their current state when you dismount, but
 reset when the vehicle is loaded again. On foot, L controls the player light.
 While hovering, vehicles gently sway and cast a blue glow onto the ground.
 The glow and sway fade as the vehicle powers on or off.

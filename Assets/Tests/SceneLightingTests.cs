@@ -1,12 +1,125 @@
 using System;
+using System.Collections;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 public class SceneLightingTests
 {
+    [UnityTest]
+    public IEnumerator GroundRespondsToSunAndVehicleHeadlights()
+    {
+        Shader shader = Shader.Find("Custom/GroundCheckerboard");
+        Assert.That(shader, Is.Not.Null);
+        Assert.That(shader.isSupported, Is.True);
+
+        GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        GameObject cameraObject = new GameObject("Ground lighting test camera");
+        GameObject sunObject = new GameObject("Ground lighting test sun");
+        GameObject vehicleObject = new GameObject("Ground lighting test vehicle");
+        Material material = new Material(shader);
+        RenderTexture target = new RenderTexture(128, 128, 24);
+        Texture2D pixels = new Texture2D(128, 128, TextureFormat.RGB24, false);
+        Light originalSun = RenderSettings.sun;
+        Material headlightMaterial = null;
+        try
+        {
+            const int layer = 30;
+            Vector3 center = new Vector3(10000f, 1000f, 10000f);
+            ground.layer = layer;
+            ground.transform.position = center;
+            ground.transform.localScale = Vector3.one * 2f;
+            material.SetColor("_ColorA", Color.gray);
+            material.SetColor("_ColorB", Color.gray);
+            ground.GetComponent<Renderer>().sharedMaterial = material;
+
+            Camera camera = cameraObject.AddComponent<Camera>();
+            camera.transform.position = center + Vector3.up * 12f;
+            camera.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            camera.orthographic = true;
+            camera.orthographicSize = 10f;
+            camera.cullingMask = 1 << layer;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.black;
+            camera.targetTexture = target;
+
+            Light sun = sunObject.AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.cullingMask = 1 << layer;
+            sun.intensity = 1f;
+            sun.shadows = LightShadows.None;
+            sun.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            sun.enabled = false;
+            RenderSettings.sun = sun;
+
+            Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+            Assert.That(vehicleType, Is.Not.Null);
+            vehicleObject.transform.position = center;
+            Component vehicle = vehicleObject.AddComponent(vehicleType);
+            vehicleType.GetMethod("CreateHeadlights", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(vehicle, null);
+            headlightMaterial = (Material)vehicleType.GetField("headlightMaterial",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            Light[] beams = vehicleObject.GetComponentsInChildren<Light>(true);
+            Assert.That(beams.Length, Is.EqualTo(2));
+
+            yield return null;
+            camera.Render();
+            float unlit = GroundPixelBrightness(camera, target, pixels, center + Vector3.forward * 5f);
+
+            sun.enabled = true;
+            yield return null;
+            camera.Render();
+            float sunlit = GroundPixelBrightness(camera, target, pixels, center + Vector3.forward * 5f);
+            Assert.That(sunlit, Is.GreaterThan(unlit + 0.05f), "Sun should light the ground.");
+
+            sun.enabled = false;
+            foreach (Light beam in beams) beam.enabled = true;
+            yield return null;
+            camera.Render();
+            float ahead = GroundPixelBrightness(camera, target, pixels, center + Vector3.forward * 5f);
+            float behind = GroundPixelBrightness(camera, target, pixels, center - Vector3.forward * 4f);
+            Assert.That(ahead, Is.GreaterThan(unlit + 0.05f), "Headlights should illuminate the ground ahead.");
+            Assert.That(ahead, Is.GreaterThan(behind + 0.05f), "Headlights should not illuminate behind the vehicle.");
+
+            vehicleObject.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            yield return null;
+            camera.Render();
+            float turnedAhead = GroundPixelBrightness(camera, target, pixels, center + Vector3.right * 5f);
+            float oldDirection = GroundPixelBrightness(camera, target, pixels, center + Vector3.forward * 5f);
+            Assert.That(turnedAhead, Is.GreaterThan(oldDirection + 0.05f), "Headlight beams should follow the vehicle.");
+        }
+        finally
+        {
+            RenderSettings.sun = originalSun;
+            cameraObject.GetComponent<Camera>().targetTexture = null;
+            Object.Destroy(ground);
+            Object.Destroy(cameraObject);
+            Object.Destroy(sunObject);
+            Object.Destroy(vehicleObject);
+            if (headlightMaterial != null) Object.Destroy(headlightMaterial);
+            Object.Destroy(material);
+            Object.Destroy(pixels);
+            target.Release();
+            Object.Destroy(target);
+        }
+    }
+
+    private static float GroundPixelBrightness(Camera camera, RenderTexture target, Texture2D pixels, Vector3 position)
+    {
+        RenderTexture previous = RenderTexture.active;
+        RenderTexture.active = target;
+        pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+        pixels.Apply();
+        RenderTexture.active = previous;
+        Vector3 viewport = camera.WorldToViewportPoint(position);
+        Color pixel = pixels.GetPixel((int)(viewport.x * target.width), (int)(viewport.y * target.height));
+        return (pixel.r + pixel.g + pixel.b) / 3f;
+    }
+
     [TestCase(0d, 0f)]
     [TestCase(60d, 0.5f)]
     [TestCase(120d, 1f)]
