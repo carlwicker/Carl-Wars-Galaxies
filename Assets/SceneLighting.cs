@@ -5,9 +5,9 @@ using UnityEngine.Rendering;
 [RequireComponent(typeof(Light))]
 public sealed class SceneLighting : MonoBehaviour
 {
-    private const double DaySeconds = 20 * 60;
+    private const double DaySeconds = 5 * 60;
     private const double CycleSeconds = 2 * DaySeconds;
-    private const double TransitionSeconds = 2 * 60;
+    private const double TransitionSeconds = DaySeconds / 10;
     internal const double DefaultTimeOffsetSeconds = DaySeconds / 2;
     private const float MaxSunBrightness = 2f;
 

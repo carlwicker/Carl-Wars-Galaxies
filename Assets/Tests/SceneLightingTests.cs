@@ -121,17 +121,17 @@ public class SceneLightingTests
     }
 
     [TestCase(0d, 0f)]
-    [TestCase(60d, 0.5f)]
-    [TestCase(120d, 1f)]
-    [TestCase(600d, 1f)]
-    [TestCase(1080d, 1f)]
-    [TestCase(1140d, 0.5f)]
-    [TestCase(1200d, 0f)]
-    [TestCase(1800d, 0f)]
-    [TestCase(2399d, 0f)]
-    [TestCase(2400d, 0f)]
-    [TestCase(2460d, 0.5f)]
-    public void DaylightFadesWithinTwentyMinuteDayAndStaysBlackAllNight(double seconds, float expected)
+    [TestCase(15d, 0.5f)]
+    [TestCase(30d, 1f)]
+    [TestCase(150d, 1f)]
+    [TestCase(270d, 1f)]
+    [TestCase(285d, 0.5f)]
+    [TestCase(300d, 0f)]
+    [TestCase(450d, 0f)]
+    [TestCase(599d, 0f)]
+    [TestCase(600d, 0f)]
+    [TestCase(615d, 0.5f)]
+    public void DaylightFadesWithinFiveMinuteDayAndStaysBlackAllNight(double seconds, float expected)
     {
         Type type = Type.GetType("SceneLighting, Assembly-CSharp");
         Assert.That(type, Is.Not.Null);
@@ -145,7 +145,7 @@ public class SceneLightingTests
     [TestCase(12f, 18f)]
     [TestCase(18f, 0f)]
     [TestCase(24f, 6f)]
-    public void TimeSliderMapsToAContinuingTwentyMinuteDayAndNight(float selectedHour, float expectedHourAfterTenMinutes)
+    public void TimeSliderMapsToAContinuingFiveMinuteDayAndNight(float selectedHour, float expectedHourAfterTwoAndHalfMinutes)
     {
         Type type = Type.GetType("SceneLighting, Assembly-CSharp");
         MethodInfo toCycle = type.GetMethod("CycleTimeAtHours", BindingFlags.NonPublic | BindingFlags.Static);
@@ -153,15 +153,15 @@ public class SceneLightingTests
         double selectedCycle = (double)toCycle.Invoke(null, new object[] { selectedHour });
         float selected = (float)toHours.Invoke(null, new object[] { selectedCycle });
         Assert.That(selected, Is.EqualTo(selectedHour == 24f ? 0f : selectedHour).Within(0.001f));
-        float later = (float)toHours.Invoke(null, new object[] { selectedCycle + 600d });
-        Assert.That(later, Is.EqualTo(expectedHourAfterTenMinutes).Within(0.001f));
+        float later = (float)toHours.Invoke(null, new object[] { selectedCycle + 150d });
+        Assert.That(later, Is.EqualTo(expectedHourAfterTwoAndHalfMinutes).Within(0.001f));
     }
 
     [TestCase(0d, 1f, 0f)]
-    [TestCase(600d, 0f, 1f)]
-    [TestCase(1200d, -1f, 0f)]
-    [TestCase(1800d, 0f, -1f)]
-    [TestCase(-1200d, -1f, 0f)]
+    [TestCase(150d, 0f, 1f)]
+    [TestCase(300d, -1f, 0f)]
+    [TestCase(450d, 0f, -1f)]
+    [TestCase(-300d, -1f, 0f)]
     public void SunTravelsFromEastOverheadToWestAndBelowHorizon(double seconds, float x, float y)
     {
         Type type = Type.GetType("SceneLighting, Assembly-CSharp");
@@ -174,8 +174,8 @@ public class SceneLightingTests
     }
 
     [TestCase(0d, 0f)]
-    [TestCase(600d, 0.3f)]
-    [TestCase(1200d, 0f)]
+    [TestCase(150d, 0.3f)]
+    [TestCase(300d, 0f)]
     public void SunIntensityPeaksAtThirtyPercentAndIsOffAtNight(double seconds, float expected)
     {
         Type type = Type.GetType("SceneLighting, Assembly-CSharp");

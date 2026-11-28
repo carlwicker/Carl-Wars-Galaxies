@@ -1,6 +1,7 @@
 using System;
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 public sealed class PlayerHAM : NetworkBehaviour
 {
@@ -9,8 +10,13 @@ public sealed class PlayerHAM : NetworkBehaviour
     private const float BarHeight = 14f;
     private const float BarSpacing = 2f;
     private const float BarGroupHeight = BarHeight * 3f + BarSpacing * 2f;
+    private const float CompactBarWidth = 120f;
+    private const float CompactBarHeight = 12f;
+    private const float CompactBarSpacing = 2f;
 
     private static GUIStyle barValueStyle;
+    private PlayerChat chat;
+    private bool overheadBarsVisible = true;
 
     private readonly NetworkVariable<float> health = new NetworkVariable<float>(
         MaximumPool, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -23,8 +29,20 @@ public sealed class PlayerHAM : NetworkBehaviour
     public float Action => action.Value;
     public float Mind => mind.Value;
 
+    private void Awake()
+    {
+        chat = GetComponent<PlayerChat>();
+    }
+
     private void Update()
     {
+        if (IsSpawned && IsOwner && (chat == null || !chat.IsChatActive))
+        {
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard != null && keyboard.hKey.wasPressedThisFrame)
+                overheadBarsVisible = !overheadBarsVisible;
+        }
+
         if (!IsSpawned || !IsServer) return;
         if (health.Value > 0f && action.Value > 0f && mind.Value > 0f
             && (action.Value < MaximumPool || mind.Value < MaximumPool))
@@ -88,6 +106,18 @@ public sealed class PlayerHAM : NetworkBehaviour
     private void OnGUI()
     {
         if (!IsSpawned) return;
+        if (IsOwner)
+        {
+            const float left = 12f;
+            const float top = 12f;
+            DrawPool(left, top, health.Value, new Color(0.82f, 0.16f, 0.14f),
+                $"H {health.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
+            DrawPool(left, top + CompactBarHeight + CompactBarSpacing, action.Value, new Color(0.24f, 0.72f, 0.27f),
+                $"A {action.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
+            DrawPool(left, top + 2f * (CompactBarHeight + CompactBarSpacing), mind.Value, new Color(0.2f, 0.48f, 0.9f),
+                $"M {mind.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
+        }
+        if (IsOwner && !overheadBarsVisible) return;
         VehicleInteraction vehicle = GetComponent<VehicleInteraction>();
         if (vehicle != null && vehicle.IsRidingVehicle) return;
 
@@ -120,9 +150,9 @@ public sealed class PlayerHAM : NetworkBehaviour
     }
 
     internal static void DrawPool(float left, float top, float value, Color fillColor, string label = null,
-        float maximum = MaximumPool)
+        float maximum = MaximumPool, float width = BarWidth, float height = BarHeight)
     {
-        Rect bar = new Rect(left, top, BarWidth, BarHeight);
+        Rect bar = new Rect(left, top, width, height);
         DrawRectangle(bar, new Color(0.12f, 0.14f, 0.17f, 1f));
         bar.width *= Mathf.Clamp01(value / maximum);
         DrawRectangle(bar, fillColor);
@@ -139,7 +169,7 @@ public sealed class PlayerHAM : NetworkBehaviour
         }
 
         GUI.Label(
-            new Rect(left, top - 1f, BarWidth, BarHeight + 2f),
+            new Rect(left, top - 1f, width, height + 2f),
             label ?? Mathf.RoundToInt(value).ToString(),
             barValueStyle);
     }

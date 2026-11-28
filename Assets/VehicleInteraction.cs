@@ -382,7 +382,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.isActiveAndEnabled
             || (mountedVehicleId.Value != id && !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))
             || !vehicle.TryToggleWarningLights(NetworkObjectId))
-            ShowStatusClientRpc("Cannot toggle warning lights: only the HT-77 can control them, and it must be available and nearby.", OwnerRpcParams());
+            ShowStatusClientRpc("Cannot toggle warning lights: only the HT-77 Heavy Transport can control them, and it must be available and nearby.", OwnerRpcParams());
     }
 
     [ServerRpc]

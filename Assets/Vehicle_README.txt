@@ -1,6 +1,9 @@
 Vehicle Prototype
 =================
 
+The day/night cycle lasts ten real minutes: five minutes of day followed by
+five minutes of night. Sunrise and sunset each fade over 30 seconds.
+
 The sample scene contains a bike, Airspeeder and large droid made from unit cubes.
 Dimensions are width x height x length (X x Y x Z): 1 x 1 x 4, 1 x 3 x 5
 and 5 x 15 x 5.
@@ -34,7 +37,10 @@ slots. To drive it, install one matching cube in each dedicated slot and turn
 it on from its menu or press T while riding. WASD drives when it is on; E
 dismounts. The vehicle remains on and hovering until switched off, a required cube is
 removed, or the power cube runs out of energy. The energy bar above the vehicle
-shows its remaining charge. Energy drains slowly while powered on, even when
+shows its remaining charge. Vehicle energy or cargo capacity and chassis bars
+are shown only while you select or ride that vehicle, or its connected
+HT-77/HM-77 partner. Energy drains slowly
+while powered on, even when
 parked, and drains faster with distance driven. An empty cube remains installed
 but cannot power the vehicle; replace it with a charged cube. A full cube lasts
 about 33 minutes at idle; driving uses an additional 0.005% per meter.
@@ -45,7 +51,7 @@ while riding to toggle the forward headlights, even when the vehicle is off.
 Each cube projects a beam up to 100 meters and other players see the same state.
 Headlights remain in their current state when you dismount, but
 reset when the vehicle is loaded again. On foot, L controls the player light.
-Use the HT-77 vehicle menu to toggle its flashing amber warning lights. Lamps
+Use the HT-77 Heavy Transport vehicle menu to toggle its flashing amber warning lights. Lamps
 are mounted at the rear, top, and sides of both the HT-77 and HM-77. The HM-77
 warning lights flash only while it is connected to an HT-77 with warning lights
 enabled. They flash twice in quick succession, then pause for one second. Each

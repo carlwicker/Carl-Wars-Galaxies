@@ -58,7 +58,7 @@
     },
     {
       "id": "big_droid",
-      "name": "HT-77",
+      "name": "HT-77 Heavy Transport",
       "description": "Autonomous or piloted heavy platform; supports combat, mobile crafting, or heavy cargo",
       "dimensions": {
         "width": 5,
@@ -87,7 +87,7 @@
     {
       "id": "hm77",
       "name": "HM-77 Freight Barge",
-      "description": "Unpowered cargo trailer for the HT-77",
+      "description": "Unpowered cargo trailer for the HT-77 Heavy Transport",
       "dimensions": {
         "width": 5,
         "height": 5,
@@ -114,12 +114,12 @@
     },
     {
       "id": "m86",
-      "name": "M86",
-      "description": "Heavy droid platform",
+      "name": "M86 Landspeeder",
+      "description": "Medium landspeeder",
       "dimensions": {
         "width": 5,
-        "height": 15,
-        "length": 5
+        "height": 1,
+        "length": 6
       },
       "cargoSlots": 32,
       "chassisIntegrity": 1500,

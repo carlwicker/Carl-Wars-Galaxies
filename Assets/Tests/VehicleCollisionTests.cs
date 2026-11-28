@@ -52,6 +52,37 @@ public class VehicleCollisionTests
         yield return null;
     }
 
+    [Test]
+    public void VehicleBarsAreVisibleOnlyForLocalSelectionOrRider()
+    {
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type interactionType = Type.GetType("PlayerInteraction, Assembly-CSharp");
+        Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
+        Component playerNetwork = riderObject.AddComponent(networkObjectType);
+        Component interaction = riderObject.AddComponent(interactionType);
+        Component outline = riderObject.AddComponent(outlineType);
+        interactionType.GetField("selectionOutline", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(interaction, outline);
+        MethodInfo setTarget = outlineType.GetMethod("SetTarget");
+        MethodInfo visible = vehicleType.GetMethod("ShouldShowBars", BindingFlags.Instance | BindingFlags.NonPublic);
+        ulong playerId = (ulong)networkObjectType.GetProperty("NetworkObjectId").GetValue(playerNetwork);
+
+        Assert.That((bool)visible.Invoke(vehicle, new object[] { null }), Is.False);
+        Assert.That((bool)visible.Invoke(vehicle, new object[] { playerNetwork }), Is.False);
+
+        setTarget.Invoke(outline, new object[] { vehicleObject.transform });
+        Assert.That((bool)visible.Invoke(vehicle, new object[] { playerNetwork }), Is.True);
+        setTarget.Invoke(outline, new object[] { null });
+        Assert.That((bool)visible.Invoke(vehicle, new object[] { playerNetwork }), Is.False);
+
+        SetNetworkValue(vehicle, "riderId", playerId + 1);
+        Assert.That((bool)visible.Invoke(vehicle, new object[] { playerNetwork }), Is.False);
+        SetNetworkValue(vehicle, "riderId", playerId);
+        Assert.That((bool)visible.Invoke(vehicle, new object[] { playerNetwork }), Is.True);
+        SetNetworkValue(vehicle, "riderId", ulong.MaxValue);
+        Assert.That((bool)visible.Invoke(vehicle, new object[] { playerNetwork }), Is.False);
+    }
+
     [UnityTest]
     public IEnumerator EnteringDoesNotRequirePowerOrEngine()
     {

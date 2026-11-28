@@ -3,9 +3,6 @@ using UnityEngine;
 public sealed class StreetLights : MonoBehaviour
 {
     [SerializeField] private Collider ground;
-    [SerializeField] private BoxCollider largeBuilding;
-    [SerializeField] private Transform northernTown;
-    [SerializeField] private Transform garageBuildings;
     [SerializeField] private GarageTerminal garage;
 
     private static readonly Vector2[] Positions =
@@ -21,9 +18,9 @@ public sealed class StreetLights : MonoBehaviour
 
     private void Start()
     {
-        if (ground == null || largeBuilding == null || northernTown == null)
+        if (ground == null)
         {
-            Debug.LogError("Street lights require the ground, large building, and Northern Town.", this);
+            Debug.LogError("Street lights require the ground.", this);
             return;
         }
 
@@ -48,53 +45,11 @@ public sealed class StreetLights : MonoBehaviour
         if (buildingLightsPlaced || lampMaterial == null) return;
         buildingLightsPlaced = true;
         Physics.SyncTransforms();
-        CreateBuildingLights(largeBuilding, largeBuilding.name);
-        if (northernTown.childCount == 0)
-        {
-            Debug.LogError("Cannot place street lights: Northern Town has no buildings.", this);
-            return;
-        }
-
-        CreateBuildingGroupLights(northernTown);
-
-        if (garageBuildings == null || garage == null)
-        {
-            Debug.LogError("Cannot place garage street lights: garage or buildings are not assigned.", this);
-            return;
-        }
-        if (garageBuildings.childCount == 0)
-            Debug.LogError("Cannot place garage street lights: garage has no buildings.", this);
-        CreateBuildingGroupLights(garageBuildings);
+        if (garage == null) return;
         GameObject terminalLights = new GameObject("Garage Terminal Street Lights");
         terminalLights.transform.SetParent(transform, false);
         CreateStreetLight(garage.TerminalPosition - garage.transform.right * 3f, terminalLights.transform);
         CreateStreetLight(garage.TerminalPosition + garage.transform.right * 3f, terminalLights.transform);
-    }
-
-    private void CreateBuildingGroupLights(Transform buildings)
-    {
-        foreach (Transform building in buildings)
-        {
-            Transform body = building.Find("Building");
-            BoxCollider collider = body != null ? body.GetComponent<BoxCollider>() : null;
-            if (collider == null)
-                Debug.LogError($"Cannot place street lights around {building.name}: building collider not found.", this);
-            else
-                CreateBuildingLights(collider, building.name);
-        }
-    }
-
-    private void CreateBuildingLights(BoxCollider building, string buildingName)
-    {
-        Bounds bounds = building.bounds;
-        GameObject group = new GameObject(buildingName + " Street Lights");
-        group.transform.SetParent(transform, false);
-        Vector3 center = bounds.center;
-        const float clearance = 2f;
-        CreateStreetLight(center + Vector3.left * (bounds.extents.x + clearance), group.transform);
-        CreateStreetLight(center + Vector3.right * (bounds.extents.x + clearance), group.transform);
-        CreateStreetLight(center + Vector3.forward * (bounds.extents.z + clearance), group.transform);
-        CreateStreetLight(center + Vector3.back * (bounds.extents.z + clearance), group.transform);
     }
 
     private void CreateStreetLight(Vector3 position, Transform parent)

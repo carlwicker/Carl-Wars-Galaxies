@@ -71,6 +71,83 @@ public class CombatTests
     }
 
     [UnityTest]
+    public IEnumerator HamHotkeyTogglesOnlyOutsideChat()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return null;
+        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("SampleScene")), Is.True);
+
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type hamType = Type.GetType("PlayerHAM, Assembly-CSharp");
+        Type chatType = Type.GetType("PlayerChat, Assembly-CSharp");
+        manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
+        Assert.That(manager, Is.Not.Null);
+        object config = managerType.GetField("NetworkConfig").GetValue(manager);
+        GameObject prefab = (GameObject)config.GetType().GetField("PlayerPrefab").GetValue(config);
+        config.GetType().GetField("PlayerPrefab").SetValue(config, null);
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        config.GetType().GetField("NetworkTransport").SetValue(config, manager.gameObject.AddComponent(transportType));
+        Assert.That((bool)managerType.GetMethod("StartHost").Invoke(manager, null), Is.True);
+        yield return null;
+
+        player = UnityEngine.Object.Instantiate(prefab);
+        networkObjectType.GetMethod("SpawnAsPlayerObject")
+            .Invoke(player.GetComponent(networkObjectType), new object[] { 0UL, true });
+        Component ham = player.GetComponent(hamType);
+        Component chat = player.GetComponent(chatType);
+        ((Behaviour)ham).enabled = false;
+        yield return null;
+
+        Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+        Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
+        Type keyType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+        Type keyboardState = Type.GetType("UnityEngine.InputSystem.LowLevel.KeyboardState, Unity.InputSystem");
+        object keyboard = inputSystem.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
+            .Invoke(null, new object[] { "Keyboard", null, null });
+        MethodInfo queueState = null;
+        foreach (MethodInfo method in inputSystem.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            if (method.Name == "QueueStateEvent" && method.IsGenericMethodDefinition)
+                queueState = method.MakeGenericMethod(keyboardState);
+        MethodInfo updateHam = hamType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo visible = hamType.GetField("overheadBarsVisible", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo setChatActive = chatType.GetProperty("IsChatActive").GetSetMethod(true);
+
+        try
+        {
+            void SetKey(bool pressed)
+            {
+                Array keys = Array.CreateInstance(keyType, pressed ? 1 : 0);
+                if (pressed) keys.SetValue(Enum.Parse(keyType, "H"), 0);
+                object state = Activator.CreateInstance(keyboardState, new object[] { keys });
+                queueState.Invoke(null, new[] { keyboard, state, (object)(-1d) });
+                inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+                updateHam.Invoke(ham, null);
+            }
+
+            Assert.That((bool)visible.GetValue(ham), Is.True);
+            SetKey(true);
+            Assert.That((bool)visible.GetValue(ham), Is.False);
+            yield return null;
+            SetKey(false);
+            yield return null;
+            SetKey(true);
+            Assert.That((bool)visible.GetValue(ham), Is.True);
+            yield return null;
+            SetKey(false);
+            yield return null;
+            setChatActive.Invoke(chat, new object[] { true });
+            SetKey(true);
+            Assert.That((bool)visible.GetValue(ham), Is.True, "Typing H in chat must not toggle the bars.");
+        }
+        finally
+        {
+            inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
+        }
+    }
+
+    [UnityTest]
     public IEnumerator HostValidatesCombatCostsRangeCooldownAndDummyRespawn()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);

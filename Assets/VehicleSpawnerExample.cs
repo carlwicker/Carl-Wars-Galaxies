@@ -126,7 +126,7 @@ public class VehicleSpawnerExample : MonoBehaviour
         if (GUILayout.Button("Spawn Airspeeder"))
             SpawnVehicleByAssetId("hover_airspeeder");
 
-        if (GUILayout.Button("Spawn HT-77"))
+        if (GUILayout.Button("Spawn HT-77 Heavy Transport"))
             SpawnVehicleByAssetId("big_droid");
 
         if (GUILayout.Button("Spawn Random"))

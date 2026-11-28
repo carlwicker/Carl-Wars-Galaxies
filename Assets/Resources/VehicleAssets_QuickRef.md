@@ -34,7 +34,7 @@
 
 ---
 
-### 🤖 HT-77
+### 🤖 HT-77 Heavy Transport
 - **ID:** `big_droid`
 - **Size:** 5×5×5 cubes
 - **Power Slots:** 8
@@ -107,7 +107,7 @@ hovers with it and produces its own heavy dust and hover glow.
 |---------|-------|-----|
 | Hover Bike | (0.08, 0.28, 0.38) | #142C61 |
 | Airspeeder | (0.12, 0.35, 0.42) | #1F596B |
-| HT-77 | (0.25, 0.25, 0.28) | #404047 |
+| HT-77 Heavy Transport | (0.25, 0.25, 0.28) | #404047 |
 | Scout Speeder | (0.1, 0.5, 0.3) | #198047 |
 | Cargo Hauler | (0.4, 0.3, 0.1) | #664C1A |
 

@@ -59,7 +59,7 @@ VehicleSpawnerExample.SpawnVehicleByAssetId("hover_airspeeder");
 | `hover_airspeeder` | Airspeeder | 1×3×5 | 14 | Utility/multi-passenger |
 | `scout_speeder` | Scout Speeder | 1×2×3 | 6 | Exploration |
 | `cargo_hauler` | Cargo Hauler | 2×2×6 | 24 | Heavy transport |
-| `big_droid` | HT-77 | 5×5×5 | 32 | Combat/mobile platform |
+| `big_droid` | HT-77 Heavy Transport | 5×5×5 | 32 | Combat/mobile platform |
 
 ## ✨ Key Features
 

@@ -767,7 +767,8 @@ public sealed class Vehicle : NetworkBehaviour
 
     private void OnGUI()
     {
-        if (!IsSpawned || !ready.Value) return;
+        if (!IsSpawned || !IsClient || !ready.Value
+            || !ShouldShowBars(NetworkManager.Singleton?.LocalClient?.PlayerObject)) return;
         Camera hudCamera = Camera.main;
         if (hudCamera == null) return;
         Vector3 screenPosition = hudCamera.WorldToScreenPoint(
@@ -788,6 +789,21 @@ public sealed class Vehicle : NetworkBehaviour
         PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y + 2f,
             ChassisIntegrity, new Color(0.85f, 0.48f, 0.12f),
             maximum: maximumChassisIntegrity);
+    }
+
+    private bool ShouldShowBars(NetworkObject localPlayer)
+    {
+        if (localPlayer == null) return false;
+        if (IsSelectedOrRiddenBy(localPlayer)) return true;
+        ulong partnerId = isFreightBarge ? towingVehicleId.Value : towedBargeId.Value;
+        return TryGetLinkedVehicle(partnerId, out Vehicle partner) && partner.IsSelectedOrRiddenBy(localPlayer);
+    }
+
+    private bool IsSelectedOrRiddenBy(NetworkObject localPlayer)
+    {
+        PlayerInteraction interaction = localPlayer.GetComponent<PlayerInteraction>();
+        return (interaction != null && interaction.SelectedTarget == transform)
+            || (riderId.Value != NoRider && riderId.Value == localPlayer.NetworkObjectId);
     }
 
     public bool ApplyDamage(float amount)

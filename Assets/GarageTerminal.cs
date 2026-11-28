@@ -10,11 +10,10 @@ public sealed class GarageTerminal : NetworkBehaviour
     public static readonly string[] VehicleAssets =
         { "m68", "hover_airspeeder", "big_droid", "hm77", "m86", "scout_speeder", "cargo_hauler" };
     public static readonly string[] VehicleNames =
-        { "M-68", "Airspeeder", "HT-77", "HM-77", "M86", "Scout Speeder", "Cargo Hauler" };
+        { "M-68", "Airspeeder", "HT-77 Heavy Transport", "HM-77", "M86 Landspeeder", "Scout Speeder", "Cargo Hauler" };
     private const float Width = 50f;
     private const float Length = 20f;
     [SerializeField] private GameObject vehiclePrefab;
-    [SerializeField] private Transform garageBuildings;
     private Collider ground;
     private Mesh tileMesh;
     private Material tileMaterial;
@@ -31,18 +30,6 @@ public sealed class GarageTerminal : NetworkBehaviour
         {
             Debug.LogError("Garage cannot find terrain.", this);
             return;
-        }
-
-        if (garageBuildings == null)
-            Debug.LogError("Garage buildings parent is not assigned.", this);
-        else
-        {
-            NorthernTown.CreateBuilding(garageBuildings, ground, "Garage Warehouse",
-                new Vector3(-45f, 0f, -5f), new Vector3(20f, 22f, 20f), new Color(0.42f, 0.46f, 0.5f));
-            NorthernTown.CreateBuilding(garageBuildings, ground, "Garage Workshop",
-                new Vector3(0f, 0f, 30f), new Vector3(20f, 24f, 20f), new Color(0.5f, 0.46f, 0.38f));
-            NorthernTown.CreateBuilding(garageBuildings, ground, "Garage Depot",
-                new Vector3(45f, 0f, 0f), new Vector3(20f, 20f, 20f), new Color(0.4f, 0.44f, 0.47f));
         }
 
         GameObject tile = new GameObject("Blue garage tile");

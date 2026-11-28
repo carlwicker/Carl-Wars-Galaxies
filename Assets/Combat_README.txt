@@ -13,6 +13,8 @@ range; shots also require an unobstructed line of sight. Dismount first.
 The action bar displays Action and Mind costs and the shared cooldown applied
 after each action. Those pools regenerate at 4 points per second while all
 three player pools are above zero. The server validates and applies attacks.
+Your compact Health, Action and Mind bars are in the top-left corner. Press H
+to hide or show your overhead HAM bars; the compact display stays visible.
 Successful hits produce a brief spark burst on the side of the dummy facing
 the attacker; the effect is shown to all players in the session.
 The stationary dummy is defeated when any one pool reaches zero and returns
@@ -31,5 +33,5 @@ safely dismounting its rider and destroying its installed cubes and cargo.
 Destroyed vehicles stay destroyed across host restarts. Collectible world
 pickups display a full integrity bar but cannot currently be damaged.
 
-Maximum chassis integrity: bike and M-68 400, Airspeeder 600, HT-77 and
-HM-77 1000, M86 1500, Scout Speeder 350, Cargo Hauler 800.
+Maximum chassis integrity: bike and M-68 400, Airspeeder 600, HT-77 Heavy Transport and
+HM-77 1000, M86 Landspeeder 1500, Scout Speeder 350, Cargo Hauler 800.

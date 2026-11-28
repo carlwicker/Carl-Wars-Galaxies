@@ -587,6 +587,8 @@ public sealed class PlayerInventory : NetworkBehaviour
             for (int i = 0; i < savedDroppedPickups.Count; i++)
             {
                 HostInventoryStore.SavedPickup pickup = savedDroppedPickups[i];
+                if (pickup.itemId == "scrap" || pickup.itemId == "radioactive"
+                    || pickup.itemId == "power_cube" || pickup.itemId == "rechargeable_power_cube") continue;
                 SpawnDroppedPickupClientRpc(
                     pickup.pickupId,
                     pickup.itemId,

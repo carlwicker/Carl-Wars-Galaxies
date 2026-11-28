@@ -8,7 +8,7 @@ The red rear lamps illuminate when the main lights are on or while braking with
 both W and S or while changing direction. Braking doubles their brightness, even
 when the main lights are off. A white rear lamp flashes whenever the vehicle is
 moving backward, even with the main lights off.
-An attached HM-77 follows the HT-77's rear-light and driving state.
+An attached HM-77 follows the HT-77 Heavy Transport's rear-light and driving state.
 
 ## Overview
 

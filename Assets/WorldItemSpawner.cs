@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
@@ -120,29 +120,9 @@ public static class ResourceConcentrationGrid
 
 public sealed class WorldItemSpawner : MonoBehaviour
 {
-    private static readonly Vector2[] PowerCubePositions =
-    {
-        new Vector2(3f, 4f), new Vector2(11f, -4f),
-        new Vector2(15f, 12f), new Vector2(16f, 25f),
-        new Vector2(10f, 30f), new Vector2(4f, -12f)
-    };
-
     private void Start()
     {
-        for (int i = 0; i < PowerCubePositions.Length; i++)
-        {
-            Vector3 origin = new Vector3(PowerCubePositions[i].x, 100f, PowerCubePositions[i].y);
-            if (!TryFindGround(origin, out Vector3 ground, $"power cube {i}")) continue;
-            const string itemId = "power_cube";
-            const string itemName = "Power Cube";
-            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            cube.name = $"Pickup - {itemName}";
-            cube.transform.position = ground + Vector3.up * 0.38f;
-            cube.transform.localScale = Vector3.one * 0.76f;
-            cube.GetComponent<Renderer>().material.color = new Color(0.2f, 0.8f, 1f);
-            cube.AddComponent<WorldPickup>().Initialize($"vehicle-part-{i:00}", itemId, itemName, 1);
-        }
-
+        // Power cubes are intentionally not spawned in the world.
         DateTime utcDate = DateTime.UtcNow.Date;
         string dateId = utcDate.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
         int seed = utcDate.Year * 1000 + utcDate.DayOfYear;
@@ -151,6 +131,8 @@ public sealed class WorldItemSpawner : MonoBehaviour
         for (int hotspotIndex = 0; hotspotIndex < ResourceConcentrationGrid.Hotspots.Count; hotspotIndex++)
         {
             ResourceConcentrationGrid.Hotspot hotspot = ResourceConcentrationGrid.Hotspots[hotspotIndex];
+            if (hotspot.ResourceId == "metal" || hotspot.ResourceId == "petrochemicals"
+                || hotspot.ResourceId == "radioactive") continue;
             Vector2[] nodeOffsets = hotspot.ResourceId == "radioactive"
                 ? new[]
                 {

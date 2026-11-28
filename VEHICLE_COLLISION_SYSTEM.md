@@ -133,7 +133,7 @@ Hover Height: 1.5 (units above ground when active)
 |------|------------|-------|----------|
 | Hover Bike | 1×1×4 | 4 | Fast solo transport |
 | Airspeeder | 1×3×5 | 12-16 | Multi-passenger courier |
-| HT-77 | 5×5×5 | 24+ | Heavy platform |
+| HT-77 Heavy Transport | 5×5×5 | 24+ | Heavy platform |
 
 ## Troubleshooting
 
