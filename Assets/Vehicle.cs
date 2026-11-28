@@ -149,6 +149,9 @@ public sealed class Vehicle : NetworkBehaviour
     public int PowerSlotCount => IsSpawned && networkPowerSlotCount.Value > 0
         ? networkPowerSlotCount.Value : powerSlotCount;
     public NetworkList<InventorySlot> Cargo => cargo;
+    public int UsedCargoCapacity => CargoSlotCount <= 0
+        ? 0
+        : Mathf.Min(Cargo.Count, CargoSlotCount);
 
     public InventorySlot GetPowerSlot(int index)
     {
@@ -770,9 +773,18 @@ public sealed class Vehicle : NetworkBehaviour
         Vector3 screenPosition = hudCamera.WorldToScreenPoint(
             transform.position + Vector3.up * (dimensions.y + currentHoverHeight + 2.7f));
         if (screenPosition.z <= 0f) return;
-        PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y - 14f,
-            EnergyRemaining, new Color(0.15f, 0.75f, 0.9f),
-            HasPower ? $"Energy {EnergyRemaining:0}%" : "No power cube");
+        if (IsFreightBarge)
+        {
+            PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y - 14f,
+                UsedCargoCapacity, new Color(0.15f, 0.75f, 0.9f),
+                $"Capacity {UsedCargoCapacity} / {CargoSlotCount}", Mathf.Max(1, CargoSlotCount));
+        }
+        else
+        {
+            PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y - 14f,
+                EnergyRemaining, new Color(0.15f, 0.75f, 0.9f),
+                HasPower ? $"Energy {EnergyRemaining:0}%" : "No power cube");
+        }
         PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y + 2f,
             ChassisIntegrity, new Color(0.85f, 0.48f, 0.12f),
             maximum: maximumChassisIntegrity);

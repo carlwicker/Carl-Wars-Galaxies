@@ -857,6 +857,7 @@ public class VehicleCollisionTests
             .Invoke(null, new object[] { vehicle, "hm77" });
         Assert.That((bool)vehicleType.GetProperty("IsFreightBarge").GetValue(vehicle), Is.True);
         Assert.That((int)vehicleType.GetProperty("CargoSlotCount").GetValue(vehicle), Is.EqualTo(32));
+        Assert.That((int)vehicleType.GetProperty("UsedCargoCapacity").GetValue(vehicle), Is.EqualTo(0));
         BoxCollider body = vehicleObject.GetComponentInChildren<BoxCollider>();
         Assert.That(body.size, Is.EqualTo(new Vector3(5f, 5f, 15f)));
         Transform hitch = vehicleObject.transform.Find("Vehicle Geometry/Vehicle Visuals/Hitch Point");
