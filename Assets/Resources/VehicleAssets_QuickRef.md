@@ -98,6 +98,9 @@ The vehicle energy bar shows the percentage of total slot capacity, including em
 
 **A vehicle cannot power ON without both cubes installed.**
 
+When the HT-77 is powered on, it produces heavy hover dust. A connected HM-77
+hovers with it and produces its own heavy dust and hover glow.
+
 ## Color Codes (RGB 0.0–1.0)
 
 | Vehicle | Color | Hex |

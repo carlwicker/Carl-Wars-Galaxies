@@ -15,6 +15,7 @@ public sealed class Vehicle : NetworkBehaviour
     private const float IdleEnergyPerSecond = 0.05f;
     private const float EnergyPerMeter = 0.005f;
     private const float EnergySaveInterval = 5f;
+    private const float HitchExtension = 1f;
 
     [SerializeField] private string vehicleId;
     [SerializeField] private string vehicleName = "Vehicle";
@@ -54,7 +55,7 @@ public sealed class Vehicle : NetworkBehaviour
     private Collider[] ignoredRiderColliders;
     private TextMeshPro nameplate;
     private UnifiedNameplate nameplateStyle;
-    private Light hoverLight;
+    private Light[] hoverLights;
     private GameObject headlights;
     private readonly Light[] headlightBeams = new Light[2];
     private Material headlightMaterial;
@@ -103,6 +104,7 @@ public sealed class Vehicle : NetworkBehaviour
     public bool IsOn => poweredOn.Value;
     public bool HeadlightsOn => headlightsOn.Value;
     public bool IsOccupied => riderId.Value != NoRider;
+    public bool CanTransferItems(ulong requesterId) => !IsOccupied || riderId.Value == requesterId;
     public bool IsFreightBarge => isFreightBarge;
     public bool CanTowBarge => canTowBarge;
     public bool HasTowedBarge => towedBargeId.Value != NoRider;
@@ -245,8 +247,8 @@ public sealed class Vehicle : NetworkBehaviour
             hitch.name = "Hitch Point";
             hitch.transform.SetParent(visuals, false);
             hitch.transform.localPosition = new Vector3(0f, 0.5f,
-                (isFreightBarge ? 1f : -1f) * (dimensions.z * 0.5f + 0.3f));
-            hitch.transform.localScale = new Vector3(0.6f, 0.4f, 0.6f);
+                (isFreightBarge ? 1f : -1f) * (dimensions.z * 0.5f + HitchExtension * 0.5f));
+            hitch.transform.localScale = new Vector3(0.6f, 0.4f, HitchExtension);
             Collider hitchCollider = hitch.GetComponent<Collider>();
             hitchCollider.enabled = false;
             Destroy(hitchCollider);
@@ -264,20 +266,8 @@ public sealed class Vehicle : NetworkBehaviour
             headlightsOn.OnValueChanged += OnHeadlightsChanged;
             ApplyHeadlightState();
         }
-        if (visuals != null && hoverLight == null)
-        {
-            GameObject lightObject = new GameObject("Hover Glow");
-            lightObject.transform.SetParent(visuals, false);
-            lightObject.transform.localPosition = Vector3.up * 0.1f;
-            lightObject.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            hoverLight = lightObject.AddComponent<Light>();
-            hoverLight.type = LightType.Spot;
-            hoverLight.color = new Color(0.2f, 0.8f, 1f);
-            hoverLight.range = 5f;
-            hoverLight.spotAngle = 120f;
-            hoverLight.shadows = LightShadows.None;
-            hoverLight.enabled = false;
-        }
+        if (visuals != null && hoverLights == null)
+            CreateHoverLights();
 
         if (IsClient && hoverDust == null && material != null)
             CreateHoverDust();
@@ -365,7 +355,9 @@ public sealed class Vehicle : NetworkBehaviour
         Array.Clear(headlightBeams, 0, headlightBeams.Length);
         headlightMaterial = null;
         ClearRiderCollisionIgnore();
-        if (hoverLight != null) hoverLight.enabled = false;
+        if (hoverLights != null)
+            foreach (Light light in hoverLights)
+                if (light != null) light.enabled = false;
         if (hoverDust != null) hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         dustEmissionRemainder = 0f;
         hoverEffectAmount = 0f;
@@ -463,15 +455,25 @@ public sealed class Vehicle : NetworkBehaviour
         }
 
         geometry.localPosition = Vector3.up * currentHoverHeight;
+        UpdateHoverEffects(hovering);
+    }
+
+    private void UpdateHoverEffects(bool hovering)
+    {
         hoverEffectAmount = Mathf.MoveTowards(hoverEffectAmount, hovering ? 1f : 0f, 2f * Time.deltaTime);
         float swayAmount = hoverEffectAmount * Mathf.Clamp01(currentHoverHeight / HoverHeight);
         visuals.localPosition = new Vector3(
             Mathf.Sin(Time.time * 1.2f) * 0.04f * swayAmount,
             Mathf.Sin(Time.time * 1.8f) * 0.05f * swayAmount,
             0f);
-        hoverLight.intensity = 5f * hoverEffectAmount;
-        hoverLight.enabled = hoverEffectAmount > 0f;
-        UpdateHoverDust();
+        if (hoverLights != null)
+            foreach (Light light in hoverLights)
+            {
+                if (light == null) continue;
+                light.intensity = 5f * hoverEffectAmount;
+                light.enabled = hoverEffectAmount > 0f;
+            }
+        UpdateHoverDust(hovering);
     }
 
     private void ConsumeEnergy(float elapsed, float distanceTravelled)
@@ -573,6 +575,28 @@ public sealed class Vehicle : NetworkBehaviour
             headlightsOn.Value ? new Color(3f, 2.85f, 2.4f) : Color.black);
     }
 
+    private void CreateHoverLights()
+    {
+        int count = isFreightBarge ? 3 : 1;
+        hoverLights = new Light[count];
+        for (int i = 0; i < count; i++)
+        {
+            GameObject lightObject = new GameObject("Hover Glow");
+            lightObject.transform.SetParent(visuals, false);
+            float z = count == 1 ? 0f : (i - 1) * dimensions.z / 3f;
+            lightObject.transform.localPosition = new Vector3(0f, 0.1f, z);
+            lightObject.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            Light light = lightObject.AddComponent<Light>();
+            light.type = LightType.Spot;
+            light.color = new Color(0.2f, 0.8f, 1f);
+            light.range = 5f;
+            light.spotAngle = 120f;
+            light.shadows = LightShadows.None;
+            light.enabled = false;
+            hoverLights[i] = light;
+        }
+    }
+
     private void CreateHoverDust()
     {
         Material dustMaterial = Resources.Load<Material>("HoverDust");
@@ -591,9 +615,12 @@ public sealed class Vehicle : NetworkBehaviour
         main.loop = true;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
         main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.7f);
-        main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.24f);
+        bool heavyDust = canTowBarge || isFreightBarge;
+        main.startSize = heavyDust
+            ? new ParticleSystem.MinMaxCurve(0.36f, 0.72f)
+            : new ParticleSystem.MinMaxCurve(0.12f, 0.24f);
         main.startSpeed = 0f;
-        main.maxParticles = 180;
+        main.maxParticles = heavyDust ? 640 : 180;
 
         ParticleSystem.EmissionModule emission = hoverDust.emission;
         emission.enabled = false;
@@ -633,10 +660,10 @@ public sealed class Vehicle : NetworkBehaviour
         hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
     }
 
-    private void UpdateHoverDust()
+    private void UpdateHoverDust(bool hovering)
     {
         if (hoverDust == null) return;
-        if (!poweredOn.Value)
+        if (!hovering)
         {
             if (hoverDust.isPlaying || hoverDust.particleCount > 0)
                 hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -645,7 +672,8 @@ public sealed class Vehicle : NetworkBehaviour
         }
 
         if (!hoverDust.isPlaying) hoverDust.Play();
-        float rate = Mathf.Min(120f, 45f + (float)dimensions.x * dimensions.z * 2f);
+        float rate = isFreightBarge ? 420f : canTowBarge ? 300f
+            : Mathf.Min(120f, 45f + (float)dimensions.x * dimensions.z * 2f);
         dustEmissionRemainder += rate * Time.deltaTime;
         int count = Mathf.Min(Mathf.FloorToInt(dustEmissionRemainder), 120);
         dustEmissionRemainder -= Mathf.Floor(dustEmissionRemainder);
@@ -878,7 +906,7 @@ public sealed class Vehicle : NetworkBehaviour
     private Vector3 HitchPosition(Vector3 position, Quaternion rotation, bool front)
     {
         return position + rotation * new Vector3(0f, 0f,
-            (front ? 1f : -1f) * (dimensions.z * 0.5f + 0.3f));
+            (front ? 1f : -1f) * (dimensions.z * 0.5f + HitchExtension));
     }
 
     private void TryAttachNearbyBarge()
@@ -943,7 +971,7 @@ public sealed class Vehicle : NetworkBehaviour
         if (direction.sqrMagnitude < 0.0001f) return false;
         direction.Normalize();
         rotation = Quaternion.LookRotation(direction, Vector3.up);
-        position = hitch - direction * (dimensions.z * 0.5f + 0.3f);
+        position = hitch - direction * (dimensions.z * 0.5f + HitchExtension);
         if (!TryGetBargeGroundHeight(position, out float height)) return false;
         position.y = height;
         return true;

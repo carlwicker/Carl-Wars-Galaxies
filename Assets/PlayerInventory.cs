@@ -371,7 +371,8 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     public bool TransferVehicleItem(Vehicle vehicle, int playerSlot, int vehicleSlot, bool toVehicle, string expectedItemId)
     {
-        if (!IsServer || !IsReady || vehicle == null || !vehicle.IsReady || vehicle.IsOccupied
+        if (!IsServer || !IsReady || vehicle == null || !vehicle.IsReady
+            || !vehicle.CanTransferItems(NetworkObjectId)
             || (vehicle.IsFreightBarge && vehicleSlot <= vehicle.PowerSlotCount)
             || vehicleSlot < 0 || vehicleSlot >= vehicle.CargoSlotCount + 1 + vehicle.PowerSlotCount)
             return false;

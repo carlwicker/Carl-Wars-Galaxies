@@ -116,6 +116,11 @@ public class VehicleCollisionTests
                 Assert.That((bool)setPower.Invoke(sceneVehicle, new object[] { true, 0UL }), Is.False);
             Assert.That((bool)mount.Invoke(sceneVehicle, new object[] { player }), Is.True,
                 $"Entry failed with engine={engine}, power={power}.");
+            MethodInfo canTransferItems = vehicleType.GetMethod("CanTransferItems");
+            Assert.That((bool)canTransferItems.Invoke(sceneVehicle, new object[] { 0UL }), Is.True,
+                "The rider should be able to replace vehicle components from its inventory.");
+            Assert.That((bool)canTransferItems.Invoke(sceneVehicle, new object[] { 1UL }), Is.False,
+                "Another player must not transfer items into an occupied vehicle.");
             Assert.That((bool)mount.Invoke(sceneVehicle, new object[] { player }), Is.False,
                 "An occupied vehicle cannot be entered again.");
             if (!engine || !power)
@@ -450,8 +455,10 @@ public class VehicleCollisionTests
         Component barge = bargeObject.AddComponent(vehicleType);
         apply.Invoke(null, new object[] { barge, "hm77" });
         MethodInfo inRange = vehicleType.GetMethod("IsBargeInHitchRange", BindingFlags.Instance | BindingFlags.NonPublic);
-        bargeObject.transform.position = origin + Vector3.back * 10.6f;
+        bargeObject.transform.position = origin + Vector3.back * 12f;
         Assert.That((bool)inRange.Invoke(vehicle, new object[] { barge }), Is.True);
+        Assert.That(Vector3.Distance(vehicleObject.transform.position, bargeObject.transform.position) - 10f,
+            Is.EqualTo(2f).Within(0.001f), "The connected vehicles should have a two-unit body gap.");
         bargeObject.transform.position += Vector3.back;
         Assert.That((bool)inRange.Invoke(vehicle, new object[] { barge }), Is.False);
         bargeObject.transform.position = origin + Vector3.forward * 5f;
@@ -475,13 +482,13 @@ public class VehicleCollisionTests
         Physics.SyncTransforms();
 
         MethodInfo pose = vehicleType.GetMethod("TryCalculateBargePose", BindingFlags.Instance | BindingFlags.NonPublic);
-        Vector3 tractorPosition = origin + new Vector3(2f, 0f, 11.2f);
+        Vector3 tractorPosition = origin + new Vector3(2f, 0f, 12.4f);
         object[] args = { tractorPosition, Quaternion.identity, Vector3.zero, Quaternion.identity, vehicle };
         Assert.That((bool)pose.Invoke(barge, args), Is.True);
         Vector3 position = (Vector3)args[2];
         Quaternion rotation = (Quaternion)args[3];
-        Vector3 rearHitch = tractorPosition + Vector3.back * 2.8f;
-        Vector3 frontHitch = position + rotation * Vector3.forward * 7.8f;
+        Vector3 rearHitch = tractorPosition + Vector3.back * 3.5f;
+        Vector3 frontHitch = position + rotation * Vector3.forward * 8.5f;
         Assert.That(Vector3.Distance(frontHitch, rearHitch), Is.LessThan(0.001f));
         Assert.That(Quaternion.Angle(rotation, Quaternion.identity), Is.GreaterThan(1f));
         Assert.That(position.y, Is.EqualTo(origin.y).Within(0.001f));
@@ -672,6 +679,82 @@ public class VehicleCollisionTests
         Quaternion result = (Quaternion)vehicleType.GetMethod("ConstrainRiderRotation")
             .Invoke(vehicle, new object[] { rider, Quaternion.Euler(0f, 90f, 0f) });
         Assert.That(Quaternion.Angle(Quaternion.identity, result), Is.LessThan(89f));
+    }
+
+    [UnityTest]
+    public IEnumerator VehicleKeysReverseAndRotateInPlace()
+    {
+        Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+        Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
+        Type keyType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+        Type keyboardState = Type.GetType("UnityEngine.InputSystem.LowLevel.KeyboardState, Unity.InputSystem");
+        object keyboard = inputSystem.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
+            .Invoke(null, new object[] { "Keyboard", null, null });
+        MethodInfo queueState = null;
+        foreach (MethodInfo method in inputSystem.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            if (method.Name == "QueueStateEvent" && method.IsGenericMethodDefinition)
+                queueState = method.MakeGenericMethod(keyboardState);
+
+        Component movement = riderObject.AddComponent(Type.GetType("PlayerMovement, Assembly-CSharp"));
+        MethodInfo handleMovement = movement.GetType().GetMethod("HandleMovement", BindingFlags.Instance | BindingFlags.NonPublic);
+        Physics.IgnoreCollision(rider, vehicleObject.GetComponentInChildren<BoxCollider>(), true);
+        SetNetworkValue(vehicle, "poweredOn", true);
+        yield return null;
+
+        try
+        {
+            void Press(params string[] names)
+            {
+                Array keys = Array.CreateInstance(keyType, names.Length);
+                for (int i = 0; i < names.Length; i++) keys.SetValue(Enum.Parse(keyType, names[i]), i);
+                object state = Activator.CreateInstance(keyboardState, new object[] { keys });
+                queueState.Invoke(null, new[] { keyboard, state, (object)(-1d) });
+                inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+            }
+
+            Vector3 start = riderObject.transform.position;
+            Press("Q", "X");
+            handleMovement.Invoke(movement, new[] { vehicle });
+            float leftTurn = Mathf.DeltaAngle(0f, riderObject.transform.eulerAngles.y);
+            Assert.That(leftTurn, Is.LessThan(0f));
+            Assert.That(riderObject.transform.position, Is.EqualTo(start), "Turning must take priority over reverse.");
+
+            Press("E");
+            handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That(Mathf.DeltaAngle(leftTurn, riderObject.transform.eulerAngles.y), Is.GreaterThan(0f));
+            Assert.That(riderObject.transform.position, Is.EqualTo(start), "Turning must stay in place.");
+
+            riderObject.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            Press("X");
+            handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That(riderObject.transform.position.x, Is.LessThan(start.x),
+                "X must reverse opposite the vehicle's facing direction.");
+            Assert.That(Quaternion.Angle(riderObject.transform.rotation, Quaternion.Euler(0f, 90f, 0f)), Is.LessThan(0.01f));
+
+            Vector3 afterReverse = riderObject.transform.position;
+            SetNetworkValue(vehicle, "poweredOn", false);
+            Press("E", "X");
+            handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That(riderObject.transform.position, Is.EqualTo(afterReverse));
+            Assert.That(Quaternion.Angle(riderObject.transform.rotation, Quaternion.Euler(0f, 90f, 0f)), Is.LessThan(0.01f));
+
+            riderObject.transform.rotation = Quaternion.identity;
+            Press("Q", "W");
+            handleMovement.Invoke(movement, new object[] { null });
+            float onFootLeft = Mathf.DeltaAngle(0f, riderObject.transform.eulerAngles.y);
+            Assert.That(onFootLeft, Is.LessThan(0f), "Q should rotate the player left on foot.");
+            Assert.That(riderObject.transform.position, Is.EqualTo(afterReverse), "The player should rotate in place.");
+
+            Press("E");
+            handleMovement.Invoke(movement, new object[] { null });
+            Assert.That(Mathf.DeltaAngle(onFootLeft, riderObject.transform.eulerAngles.y), Is.GreaterThan(0f),
+                "E should rotate the player right on foot.");
+            Assert.That(riderObject.transform.position, Is.EqualTo(afterReverse));
+        }
+        finally
+        {
+            inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
+        }
     }
 
     [UnityTest]

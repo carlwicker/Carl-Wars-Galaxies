@@ -64,9 +64,9 @@ public sealed class VehicleInteraction : NetworkBehaviour
 
         Keyboard keyboard = Keyboard.current;
         if (keyboard == null) return;
-        if (keyboard.eKey.wasPressedThisFrame && IsRidingVehicle)
+        if (keyboard.fKey.wasPressedThisFrame && IsRidingVehicle)
             DismountServerRpc();
-        else if (keyboard.eKey.wasPressedThisFrame && !playerInteraction.IsCombatInputBlocked
+        else if (keyboard.fKey.wasPressedThisFrame && !IsRidingVehicle && !playerInteraction.IsCombatInputBlocked
             && TryGetNearbyVehicle(out Vehicle nearbyVehicle))
             MountServerRpc(nearbyVehicle.NetworkObjectId);
         else if (keyboard.tKey.wasPressedThisFrame && TryGetRiddenVehicle(out Vehicle riddenVehicle))
@@ -117,10 +117,10 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (IsRidingVehicle && TryGetRiddenVehicle(out Vehicle riddenVehicle))
         {
             GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
-                riddenVehicle.IsOn ? "Riding vehicle: WASD to drive, I for inventory, T for power, L for headlights, E to dismount"
-                    : "Vehicle is off: I for inventory, T for power, L for headlights, E to dismount");
-            if (riddenVehicle.CanTowBarge && riddenVehicle.IsOn)
-                GUI.Label(new Rect(12f, Screen.height - 46f, 650f, 24f), "Hold Left Shift with movement to reverse toward the barge.");
+                riddenVehicle.IsOn ? "Riding: WASD drive, X reverse, Q/E turn, I inventory, T power, L lights, F dismount"
+                    : "Vehicle off: I inventory, T power, L lights, F dismount");
+            if (riddenVehicle.IsOn)
+                GUI.Label(new Rect(12f, Screen.height - 46f, 650f, 24f), "Hold Q/E to rotate in place.");
         }
         if (Time.unscaledTime < statusUntil)
             GUI.Label(new Rect(12f, Screen.height - 105f, 600f, 28f), status);
@@ -158,7 +158,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         }
         else
         {
-            if (!selectedVehicle.IsFreightBarge && GUILayout.Button("Enter Transport"))
+            if (!selectedVehicle.IsFreightBarge && GUILayout.Button("Enter Transport (F)"))
             {
                 MountServerRpc(selectedVehicle.NetworkObjectId);
                 menuOpen = false;

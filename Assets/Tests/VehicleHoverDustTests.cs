@@ -58,7 +58,7 @@ public class VehicleHoverDustTests
         }
 
         SetPower(false);
-        Invoke("UpdateHoverDust");
+        Invoke("UpdateHoverDust", false);
         Assert.That(dust.particleCount, Is.Zero);
         Assert.That(dust.isPlaying, Is.False);
         yield return null;
@@ -96,11 +96,85 @@ public class VehicleHoverDustTests
         yield return null;
     }
 
+    [UnityTest]
+    public IEnumerator HeavyVehiclesHaveLargerAndDenserDust()
+    {
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(40f, 1f, 40f);
+        Physics.SyncTransforms();
+        yield return null;
+
+        float baseline = 0f;
+        foreach (string id in new[] { "m68", "big_droid", "hm77" })
+        {
+            GameObject testObject = new GameObject(id);
+            try
+            {
+                testObject.transform.position = origin;
+                Component testVehicle = testObject.AddComponent(vehicleType);
+                Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+                loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+                    .Invoke(null, new object[] { testVehicle, id });
+                vehicleType.GetMethod("CreateHoverDust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(testVehicle, null);
+                ParticleSystem testDust = testObject.GetComponentInChildren<ParticleSystem>();
+                vehicleType.GetMethod("UpdateHoverDust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(testVehicle, new object[] { true });
+                float emitted = testDust.particleCount + (float)vehicleType
+                    .GetField("dustEmissionRemainder", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(testVehicle);
+                if (id == "m68")
+                {
+                    baseline = emitted;
+                    Assert.That(baseline, Is.GreaterThan(0f));
+                }
+                else
+                {
+                    Assert.That(emitted, Is.GreaterThan(baseline * 3f), $"{id} should emit much more dust.");
+                    Assert.That(testDust.main.startSize.constantMin, Is.GreaterThan(dust.main.startSize.constantMax));
+                    Assert.That(testDust.main.maxParticles, Is.GreaterThan(dust.main.maxParticles));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(testObject);
+            }
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator BargeHoverEffectsUseTheSharedHoverState()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "hm77" });
+        Invoke("CreateHoverLights");
+        Light[] lights = vehicleObject.GetComponentsInChildren<Light>();
+        Assert.That(lights.Length, Is.EqualTo(3));
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(40f, 1f, 40f);
+        Physics.SyncTransforms();
+        SetPower(false);
+        vehicleType.GetField("hoverEffectAmount", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(vehicle, 1f);
+        vehicleType.GetField("dustEmissionRemainder", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(vehicle, 1f);
+        Invoke("UpdateHoverEffects", true);
+        Assert.That(dust.particleCount, Is.GreaterThan(0));
+        foreach (Light light in lights) Assert.That(light.enabled, Is.True);
+
+        vehicleType.GetField("hoverEffectAmount", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(vehicle, 0f);
+        Invoke("UpdateHoverEffects", false);
+        Assert.That(dust.particleCount, Is.Zero);
+        foreach (Light light in lights) Assert.That(light.enabled, Is.False);
+        yield return null;
+    }
+
     private void EmitDust()
     {
         vehicleType.GetField("dustEmissionRemainder", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(vehicle, 1f);
-        Invoke("UpdateHoverDust");
+        Invoke("UpdateHoverDust", true);
     }
 
     private void SetPower(bool value)
@@ -108,8 +182,8 @@ public class VehicleHoverDustTests
         power.GetType().GetProperty("Value").SetValue(power, value);
     }
 
-    private void Invoke(string method)
+    private void Invoke(string method, params object[] arguments)
     {
-        vehicleType.GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(vehicle, null);
+        vehicleType.GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(vehicle, arguments);
     }
 }

@@ -73,6 +73,23 @@ public class PlayerMovement : NetworkBehaviour
         if (Keyboard.current.sKey.isPressed || Keyboard.current.downArrowKey.isPressed) z -= 1f;
         if (Keyboard.current.wKey.isPressed || Keyboard.current.upArrowKey.isPressed) z += 1f;
 
+        float turnInput = (Keyboard.current.eKey.isPressed ? 1f : 0f)
+            - (Keyboard.current.qKey.isPressed ? 1f : 0f);
+        if (turnInput != 0f)
+        {
+            Quaternion turn = Quaternion.Euler(0f, turnInput * 90f * Time.deltaTime, 0f);
+            Quaternion desiredRotation = transform.rotation * turn;
+            transform.rotation = vehicle != null
+                ? vehicle.ConstrainRiderRotation(controller, desiredRotation) : desiredRotation;
+            return;
+        }
+        if (vehicle != null && Keyboard.current.xKey.isPressed)
+        {
+            Move(-transform.forward * moveSpeed * vehicleSpeedMultiplier
+                * vehicle.EngineSpeedMultiplier * Time.deltaTime, vehicle);
+            return;
+        }
+
         Vector3 input = new Vector3(x, 0f, z).normalized;
 
         if (input.sqrMagnitude >= 0.01f)
@@ -96,10 +113,7 @@ public class PlayerMovement : NetworkBehaviour
             Quaternion rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
             float speedMultiplier = vehicle != null ? vehicleSpeedMultiplier * vehicle.EngineSpeedMultiplier : 1f;
             Vector3 movement = moveDirection * moveSpeed * speedMultiplier * Time.deltaTime;
-            bool reversing = vehicle != null && vehicle.CanTowBarge && Keyboard.current.leftShiftKey.isPressed;
-            if (reversing)
-                movement = -transform.forward * moveSpeed * speedMultiplier * Time.deltaTime;
-            else if (vehicle != null)
+            if (vehicle != null)
                 transform.rotation = vehicle.ConstrainRiderRotation(controller, rotation);
             Move(movement, vehicle);
             if (vehicle == null) transform.rotation = rotation;
