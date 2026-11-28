@@ -41,7 +41,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private PlayerInteraction interaction;
     private PlayerChat chat;
     private VehicleInteraction vehicle;
-    private string status = "Click the training dummy to target it.";
+    private string status = "Click a training dummy or vehicle to target it.";
     private float statusUntil;
 
     private static Rect ActionBar => new Rect((Screen.width - SlotWidth * 5f) * 0.5f,
@@ -74,20 +74,32 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         Transform target = interaction.SelectedTarget;
         CombatDummy dummy = target != null ? target.GetComponent<CombatDummy>() : null;
-        if (dummy == null || !dummy.IsSpawned || dummy.IsDefeated)
+        Vehicle targetVehicle = target != null ? target.GetComponent<Vehicle>() : null;
+        if (dummy != null && dummy.IsSpawned && !dummy.IsDefeated)
         {
-            ShowStatus("Click a living training dummy to target it.");
+            UseActionServerRpc(index, dummy.NetworkObject);
             return;
         }
-        UseActionServerRpc(index, dummy.NetworkObject);
+        if (targetVehicle != null && targetVehicle.IsSpawned && targetVehicle.IsReady)
+        {
+            UseActionServerRpc(index, targetVehicle.NetworkObject);
+            return;
+        }
+        ShowStatus("Click a living training dummy or vehicle to target it.");
     }
 
     [ServerRpc]
     private void UseActionServerRpc(int index, NetworkObjectReference targetReference)
     {
         if (index < 0 || index >= Actions.Length
-            || !targetReference.TryGet(out NetworkObject targetObject)
-            || !targetObject.TryGetComponent(out CombatDummy dummy) || dummy.IsDefeated)
+            || !targetReference.TryGet(out NetworkObject targetObject))
+        {
+            ReportFailure("Invalid or defeated target.");
+            return;
+        }
+        CombatDummy dummy = targetObject.GetComponent<CombatDummy>();
+        Vehicle targetVehicle = targetObject.GetComponent<Vehicle>();
+        if ((dummy == null || dummy.IsDefeated) && (targetVehicle == null || !targetVehicle.IsReady))
         {
             ReportFailure("Invalid or defeated target.");
             return;
@@ -97,21 +109,22 @@ public sealed class PlayerCombat : NetworkBehaviour
             ReportFailure("Dismount before attacking.");
             return;
         }
-        Vector3 offset = dummy.transform.position - transform.position;
+        Vector3 origin = transform.position + Vector3.up;
+        Vector3 destination = targetVehicle != null
+            ? targetVehicle.ClosestCombatPoint(origin) : dummy.transform.position + Vector3.up;
+        Vector3 offset = destination - origin;
         offset.y = 0f;
         if (offset.sqrMagnitude > PlayerInteraction.PistolRange * PlayerInteraction.PistolRange)
         {
             ReportFailure("Target is outside pistol range (10m).");
             return;
         }
-        Vector3 origin = transform.position + Vector3.up;
-        Vector3 destination = dummy.transform.position + Vector3.up;
         RaycastHit[] hits = Physics.RaycastAll(origin, destination - origin,
             Vector3.Distance(origin, destination), Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
         foreach (RaycastHit hit in hits)
         {
             if (hit.transform.IsChildOf(transform) || hit.transform == transform
-                || hit.transform.IsChildOf(dummy.transform) || hit.transform == dummy.transform) continue;
+                || hit.transform.IsChildOf(targetObject.transform) || hit.transform == targetObject.transform) continue;
             ReportFailure("Line of sight is blocked.");
             return;
         }
@@ -127,8 +140,14 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
         nextActionTime.Value = NetworkManager.ServerTime.Time + action.Cooldown;
-        PlayMuzzleFlashClientRpc(dummy.transform.position);
-        dummy.ApplyDamageFrom(action.HealthDamage, action.ActionDamage, action.MindDamage, transform.position);
+        PlayMuzzleFlashClientRpc(destination);
+        if (targetVehicle != null)
+        {
+            if (!targetVehicle.ApplyDamage(action.HealthDamage + action.ActionDamage + action.MindDamage))
+                ReportFailure("Vehicle damage could not be applied; check the host log.");
+        }
+        else
+            dummy.ApplyDamageFrom(action.HealthDamage, action.ActionDamage, action.MindDamage, transform.position);
     }
 
     [ClientRpc]
@@ -221,7 +240,10 @@ public sealed class PlayerCombat : NetworkBehaviour
 
         Transform selected = interaction.SelectedTarget;
         CombatDummy dummy = selected != null ? selected.GetComponent<CombatDummy>() : null;
-        string targetText = dummy == null ? "Target: none" : dummy.IsDefeated ? "Training dummy: respawning"
+        Vehicle targetVehicle = selected != null ? selected.GetComponent<Vehicle>() : null;
+        string targetText = targetVehicle != null && targetVehicle.IsReady
+            ? $"{targetVehicle.VehicleName}   Chassis {targetVehicle.ChassisIntegrity:0} / {targetVehicle.MaximumChassisIntegrity:0}"
+            : dummy == null ? "Target: none" : dummy.IsDefeated ? "Training dummy: respawning"
             : $"Training dummy   H {dummy.Health:0}   A {dummy.Action:0}   M {dummy.Mind:0}";
         double cooldown = System.Math.Max(0, nextActionTime.Value - NetworkManager.ServerTime.Time);
         GUI.Label(new Rect(panel.x, panel.y - 48f, panel.width, 22f), targetText);

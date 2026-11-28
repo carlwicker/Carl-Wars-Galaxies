@@ -16,7 +16,7 @@ public sealed class Vehicle : NetworkBehaviour
     private const float IdleEnergyPerSecond = 0.05f;
     private const float EnergyPerMeter = 0.005f;
     private const float EnergySaveInterval = 5f;
-    private const float HitchExtension = 1f;
+    private const float HitchExtension = 2.5f;
     private const float WarningFlashDuration = 0.15f;
     private const float WarningFlashGap = 0.15f;
     private const float WarningFlashPause = 1f;
@@ -28,6 +28,7 @@ public sealed class Vehicle : NetworkBehaviour
     [SerializeField] private Vector3Int dimensions = new Vector3Int(1, 1, 4);
     [SerializeField, Min(0)] private int cargoSlotCount = 4;
     [SerializeField, Range(1, 8)] private int powerSlotCount = 1;
+    [SerializeField, Min(1f)] private float maximumChassisIntegrity = 400f;
     [SerializeField] private Color color = new Color(0.08f, 0.28f, 0.38f);
     [SerializeField, Min(0.1f)] private float hoverRiseSpeed = 3f;
     [SerializeField, Min(0.1f)] private float hoverDropSpeed = 2f;
@@ -45,9 +46,12 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<FixedString32Bytes> spawnedAssetId = new NetworkVariable<FixedString32Bytes>();
     private readonly NetworkVariable<int> powerQuality = new NetworkVariable<int>();
     private readonly NetworkVariable<float> powerEnergyUsed = new NetworkVariable<float>();
+    private readonly NetworkVariable<float> chassisDamage = new NetworkVariable<float>();
     private readonly NetworkVariable<int> networkPowerSlotCount = new NetworkVariable<int>();
     private readonly NetworkVariable<bool> poweredOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> headlightsOn = new NetworkVariable<bool>();
+    private readonly NetworkVariable<bool> braking = new NetworkVariable<bool>();
+    private readonly NetworkVariable<bool> reversing = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> warningLightsOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<ulong> riderId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkVariable<Vector3> parkedPosition = new NetworkVariable<Vector3>();
@@ -68,11 +72,20 @@ public sealed class Vehicle : NetworkBehaviour
     private GameObject headlights;
     private readonly Light[] headlightBeams = new Light[2];
     private Material headlightMaterial;
+    private GameObject rearLights;
+    private Material brakeLightMaterial;
+    private Material reverseLightMaterial;
+    private readonly Light[] brakeLights = new Light[2];
+    private Light reverseLight;
     private GameObject warningLights;
     private Material warningLightMaterial;
     private Light[] warningLampLights = Array.Empty<Light>();
     private bool warningLightsLit;
     private ParticleSystem hoverDust;
+    private ParticleSystem damageSmoke;
+    private Material damageSmokeMaterial;
+    private bool damageSmokeMaterialMissing;
+    private float nextDamageSparkTime;
     private readonly RaycastHit[] dustGroundHits = new RaycastHit[32];
     private float dustEmissionRemainder;
     private AudioSource engineAudio;
@@ -91,6 +104,8 @@ public sealed class Vehicle : NetworkBehaviour
     private bool hasRiderSample;
     private Vector3 previousRiderPosition;
     private ulong recentlyDetachedBargeId = NoRider;
+    private bool destroyed;
+    private bool despawnDestroyedOnUpdate;
 
     public string VehicleName => vehicleName;
     public bool IsReady => ready.Value;
@@ -108,6 +123,8 @@ public sealed class Vehicle : NetworkBehaviour
     }
     public int PowerQuality => powerQuality.Value;
     public float Mass => (float)dimensions.x * dimensions.y * dimensions.z;
+    public float MaximumChassisIntegrity => maximumChassisIntegrity;
+    public float ChassisIntegrity => Mathf.Max(0f, maximumChassisIntegrity - chassisDamage.Value);
     public float EnergyRemaining
     {
         get
@@ -154,6 +171,17 @@ public sealed class Vehicle : NetworkBehaviour
             return false;
         }
         powerSlotCount = count;
+        return true;
+    }
+
+    public bool ConfigureChassisIntegrity(float maximum)
+    {
+        if (IsSpawned || float.IsNaN(maximum) || float.IsInfinity(maximum) || maximum <= 0f)
+        {
+            Debug.LogError("Chassis integrity must be finite, positive, and configured before spawning.", this);
+            return false;
+        }
+        maximumChassisIntegrity = maximum;
         return true;
     }
 
@@ -289,6 +317,7 @@ public sealed class Vehicle : NetworkBehaviour
                 return;
             }
             powerSlotCount = asset.dedicatedSlots != null ? asset.dedicatedSlots.power : 1;
+            maximumChassisIntegrity = asset.chassisIntegrity;
             vehicleId = spawnedVehicleId.Value.ToString();
             vehicleName = asset.name;
             dimensions = asset.dimensions.ToVector3Int();
@@ -312,6 +341,11 @@ public sealed class Vehicle : NetworkBehaviour
             headlightsOn.OnValueChanged += OnHeadlightsChanged;
             ApplyHeadlightState();
         }
+        if (IsClient)
+        {
+            CreateRearLights();
+            UpdateRearLights();
+        }
         if (IsClient && (canTowBarge || isFreightBarge))
         {
             CreateWarningLights();
@@ -327,7 +361,8 @@ public sealed class Vehicle : NetworkBehaviour
         if (!IsServer) return;
         if (geometry == null || bodyCollider == null || string.IsNullOrWhiteSpace(vehicleId)
             || dimensions.x <= 0 || dimensions.y <= 0 || dimensions.z <= 0 || cargoSlotCount < 0
-            || powerSlotCount < 1 || powerSlotCount > 8)
+            || powerSlotCount < 1 || powerSlotCount > 8 || float.IsNaN(maximumChassisIntegrity)
+            || float.IsInfinity(maximumChassisIntegrity) || maximumChassisIntegrity <= 0f)
         {
             Debug.LogError("Vehicle needs a unique ID and positive dimensions.", this);
             return;
@@ -338,6 +373,12 @@ public sealed class Vehicle : NetworkBehaviour
             networkPowerSlotCount.Value = powerSlotCount;
             InitializeExtraPowerSlots();
             HostInventoryStore.SavedVehicle saved = HostInventoryStore.LoadVehicle(vehicleId);
+            if (saved != null && saved.destroyed)
+            {
+                destroyed = true;
+                despawnDestroyedOnUpdate = true;
+                return;
+            }
             if (saved == null)
             {
                 Vector3 position = transform.position;
@@ -352,6 +393,9 @@ public sealed class Vehicle : NetworkBehaviour
                 if (!IsValidEnergyUsed(saved.powerEnergyUsed)
                     || (saved.extraPowerSlots != null && saved.extraPowerSlots.Count > powerSlotCount - 1))
                     throw new InvalidDataException("Vehicle power cube energy is invalid.");
+                if (float.IsNaN(saved.chassisDamage) || float.IsInfinity(saved.chassisDamage)
+                    || saved.chassisDamage < 0f || saved.chassisDamage >= maximumChassisIntegrity * 0.95f)
+                    throw new InvalidDataException("Vehicle chassis damage is invalid.");
                 if (saved.extraPowerSlots != null)
                     foreach (HostInventoryStore.SavedPowerSlot slot in saved.extraPowerSlots)
                         if (!IsValidEnergyUsed(slot.energyUsed))
@@ -387,7 +431,7 @@ public sealed class Vehicle : NetworkBehaviour
     {
         if (IsServer)
         {
-            if (isFreightBarge && towingVehicleId.Value != NoRider && ready.Value)
+            if (!destroyed && isFreightBarge && towingVehicleId.Value != NoRider && ready.Value)
                 TrySave(CreateSave());
             if (TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge))
             {
@@ -397,7 +441,7 @@ public sealed class Vehicle : NetworkBehaviour
             if (TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
                 tractor.towedBargeId.Value = NoRider;
         }
-        if (IsServer && ready.Value && energySavePending)
+        if (IsServer && !destroyed && ready.Value && energySavePending)
             TrySave(CreateSave());
         riderId.OnValueChanged -= OnRiderChanged;
         poweredOn.OnValueChanged -= OnPoweredChanged;
@@ -419,6 +463,14 @@ public sealed class Vehicle : NetworkBehaviour
         headlights = null;
         Array.Clear(headlightBeams, 0, headlightBeams.Length);
         headlightMaterial = null;
+        if (rearLights != null) Destroy(rearLights);
+        if (brakeLightMaterial != null) Destroy(brakeLightMaterial);
+        if (reverseLightMaterial != null) Destroy(reverseLightMaterial);
+        rearLights = null;
+        brakeLightMaterial = null;
+        reverseLightMaterial = null;
+        Array.Clear(brakeLights, 0, brakeLights.Length);
+        reverseLight = null;
         if (warningLights != null) Destroy(warningLights);
         warningLights = null;
         if (warningLightMaterial != null) Destroy(warningLightMaterial);
@@ -430,6 +482,8 @@ public sealed class Vehicle : NetworkBehaviour
             foreach (Light light in hoverLights)
                 if (light != null) light.enabled = false;
         if (hoverDust != null) hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        if (damageSmoke != null) damageSmoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        nextDamageSparkTime = 0f;
         dustEmissionRemainder = 0f;
         hoverEffectAmount = 0f;
         if (visuals != null) visuals.localPosition = Vector3.zero;
@@ -437,6 +491,12 @@ public sealed class Vehicle : NetworkBehaviour
 
     private void LateUpdate()
     {
+        if (IsServer && despawnDestroyedOnUpdate)
+        {
+            despawnDestroyedOnUpdate = false;
+            NetworkObject.Despawn();
+            return;
+        }
         if (!IsSpawned || !ready.Value || geometry == null) return;
 
         RefreshRiderCollision();
@@ -537,13 +597,20 @@ public sealed class Vehicle : NetworkBehaviour
         }
 
         geometry.localPosition = Vector3.up * currentHoverHeight;
+        UpdateDamageSmoke();
         UpdateHoverEffects(hovering);
         UpdateEngineAudio();
         UpdateWarningLights();
+        UpdateRearLights();
     }
 
     private void OnPoweredChanged(bool previousValue, bool newValue)
     {
+        if (IsServer && !newValue)
+        {
+            braking.Value = false;
+            reversing.Value = false;
+        }
         if (engineAudio == null) CreateEngineAudio();
         ApplyEngineAudioState(newValue);
     }
@@ -697,7 +764,7 @@ public sealed class Vehicle : NetworkBehaviour
 
     private void OnGUI()
     {
-        if (!IsSpawned || !ready.Value || isFreightBarge) return;
+        if (!IsSpawned || !ready.Value) return;
         Camera hudCamera = Camera.main;
         if (hudCamera == null) return;
         Vector3 screenPosition = hudCamera.WorldToScreenPoint(
@@ -706,6 +773,202 @@ public sealed class Vehicle : NetworkBehaviour
         PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y - 14f,
             EnergyRemaining, new Color(0.15f, 0.75f, 0.9f),
             HasPower ? $"Energy {EnergyRemaining:0}%" : "No power cube");
+        PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y + 2f,
+            ChassisIntegrity, new Color(0.85f, 0.48f, 0.12f),
+            maximum: maximumChassisIntegrity);
+    }
+
+    public bool ApplyDamage(float amount)
+    {
+        if (float.IsNaN(amount) || float.IsInfinity(amount) || amount < 0f)
+            throw new ArgumentOutOfRangeException(nameof(amount), "Damage must be finite and non-negative.");
+        if (!IsServer || !IsSpawned || !IsReady || destroyed)
+        {
+            Debug.LogError("Chassis damage requires a ready vehicle on the server.", this);
+            return false;
+        }
+        if (amount == 0f) return true;
+
+        float newDamage = Mathf.Min(maximumChassisIntegrity, chassisDamage.Value + amount);
+        bool willDestroy = newDamage >= maximumChassisIntegrity * 0.95f;
+        VehicleInteraction riderInteraction = null;
+        Vector3 exitPosition = default;
+        if (willDestroy && IsOccupied)
+        {
+            if (!NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(riderId.Value, out NetworkObject rider)
+                || !rider.TryGetComponent(out riderInteraction) || !riderInteraction.IsRiding(this)
+                || !TryGetSafeDestructionExit(riderInteraction, out exitPosition))
+            {
+                Debug.LogError("Cannot destroy an occupied vehicle without safely dismounting its rider.", this);
+                return false;
+            }
+        }
+
+        HostInventoryStore.SavedVehicle state = CreateSave();
+        state.chassisDamage = newDamage;
+        if (willDestroy)
+        {
+            state.destroyed = true;
+            state.engineInstalled = false;
+            state.powerInstalled = false;
+            state.extraPowerSlots.Clear();
+            state.cargo.Clear();
+            state.isOn = false;
+        }
+        if (!TrySave(state)) return false;
+        chassisDamage.Value = newDamage;
+        if (willDestroy)
+        {
+            destroyed = true;
+            if (riderInteraction != null) riderInteraction.DismountForDestroyedVehicle(this, exitPosition);
+            PlayExplosionClientRpc(geometry.position + Vector3.up * (dimensions.y * 0.5f));
+            NetworkObject.Despawn();
+        }
+        return true;
+    }
+
+    private void UpdateDamageSmoke()
+    {
+        if (!IsClient) return;
+        float damageFraction = Mathf.Clamp01(chassisDamage.Value / maximumChassisIntegrity);
+        if (damageFraction <= 0f && damageSmoke == null) return;
+        if (damageSmoke == null)
+        {
+            if (damageSmokeMaterialMissing) return;
+            Material particleMaterial = Resources.Load<Material>("HoverDust");
+            if (particleMaterial == null)
+            {
+                damageSmokeMaterialMissing = true;
+                Debug.LogError("Could not load the particle material for chassis smoke.", this);
+                return;
+            }
+            damageSmokeMaterial = new Material(particleMaterial) { color = Color.white };
+            GameObject smokeObject = new GameObject("Chassis damage smoke");
+            smokeObject.transform.SetParent(geometry, false);
+            smokeObject.transform.localPosition = Vector3.up * dimensions.y;
+            damageSmoke = smokeObject.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = damageSmoke.main;
+            main.loop = true;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(1.5f, 3f);
+            main.startSpeed = 0f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.4f, 1f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.2f, 0.19f, 0.18f, 0.65f), new Color(0.4f, 0.39f, 0.37f, 0.65f));
+            ParticleSystemRenderer smokeRenderer = smokeObject.GetComponent<ParticleSystemRenderer>();
+            smokeRenderer.sharedMaterial = damageSmokeMaterial;
+            smokeRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            smokeRenderer.receiveShadows = false;
+            ParticleSystem.ShapeModule shape = damageSmoke.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(dimensions.x * 0.7f, 0.1f, dimensions.z * 0.7f);
+            ParticleSystem.SizeOverLifetimeModule size = damageSmoke.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.7f, 1f, 1.8f));
+            Gradient fade = new Gradient();
+            fade.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.8f, 0.2f),
+                    new GradientAlphaKey(0f, 1f) });
+            ParticleSystem.ColorOverLifetimeModule color = damageSmoke.colorOverLifetime;
+            color.enabled = true;
+            color.color = new ParticleSystem.MinMaxGradient(fade);
+            ParticleSystem.VelocityOverLifetimeModule velocity = damageSmoke.velocityOverLifetime;
+            velocity.enabled = true;
+            velocity.space = ParticleSystemSimulationSpace.World;
+            velocity.x = new ParticleSystem.MinMaxCurve(0f, 0f);
+            velocity.y = new ParticleSystem.MinMaxCurve(0.5f, 1.5f);
+            velocity.z = new ParticleSystem.MinMaxCurve(0f, 0f);
+        }
+        ParticleSystem.EmissionModule emission = damageSmoke.emission;
+        emission.rateOverTime = damageFraction * 35f;
+        if (damageFraction <= 0f)
+        {
+            nextDamageSparkTime = 0f;
+            return;
+        }
+        if (!damageSmoke.isPlaying) damageSmoke.Play();
+        if (nextDamageSparkTime <= 0f)
+            nextDamageSparkTime = Time.time + UnityEngine.Random.Range(2f, 5f);
+        else if (Time.time >= nextDamageSparkTime)
+        {
+            EmitDamageSparks();
+            nextDamageSparkTime = Time.time + UnityEngine.Random.Range(2f, 5f);
+        }
+    }
+
+    private void EmitDamageSparks()
+    {
+        Vector3 position = geometry.TransformPoint(
+            UnityEngine.Random.Range(-0.4f, 0.4f) * dimensions.x, dimensions.y,
+            UnityEngine.Random.Range(-0.4f, 0.4f) * dimensions.z);
+        GameObject sparksObject = new GameObject("Chassis Damage Sparks");
+        sparksObject.transform.position = position;
+        ParticleSystem sparks = sparksObject.AddComponent<ParticleSystem>();
+        sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        ParticleSystem.MainModule main = sparks.main;
+        main.duration = 0.3f;
+        main.loop = false;
+        main.playOnAwake = false;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.2f, 0.6f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(2f, 5f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.035f, 0.08f);
+        main.startColor = new Color(4f, 3.2f, 1.2f);
+        main.gravityModifier = 1.5f;
+        main.maxParticles = 24;
+        ParticleSystem.EmissionModule emission = sparks.emission;
+        emission.rateOverTime = 0f;
+        ParticleSystem.ShapeModule shape = sparks.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 0.08f;
+        ParticleSystem.ColorOverLifetimeModule color = sparks.colorOverLifetime;
+        color.enabled = true;
+        Gradient fade = new Gradient();
+        fade.SetKeys(
+            new[] { new GradientColorKey(new Color(1f, 0.95f, 0.6f), 0f),
+                new GradientColorKey(new Color(1f, 0.25f, 0.02f), 1f) },
+            new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+        color.color = new ParticleSystem.MinMaxGradient(fade);
+        ParticleSystemRenderer renderer = sparksObject.GetComponent<ParticleSystemRenderer>();
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+
+        GameObject flashObject = new GameObject("Chassis Spark Flash");
+        flashObject.transform.position = position;
+        Light flash = flashObject.AddComponent<Light>();
+        flash.type = LightType.Point;
+        flash.color = new Color(1f, 0.7f, 0.3f);
+        flash.intensity = 12f;
+        flash.range = 5f;
+        flash.shadows = LightShadows.None;
+        sparks.Play();
+        sparks.Emit(16);
+        Destroy(flashObject, 0.15f);
+        Destroy(sparksObject, 1f);
+    }
+
+    [ClientRpc]
+    private void PlayExplosionClientRpc(Vector3 position)
+    {
+        GameObject effect = new GameObject("Vehicle explosion");
+        effect.transform.position = position;
+        ParticleSystem particles = effect.AddComponent<ParticleSystem>();
+        particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        ParticleSystem.MainModule main = particles.main;
+        main.loop = false;
+        main.duration = 0.5f;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.5f, 1.5f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(3f, 9f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.5f, 1.5f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.25f, 0.02f), Color.yellow);
+        ParticleSystem.EmissionModule emission = particles.emission;
+        emission.rateOverTime = 0f;
+        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 60) });
+        ParticleSystem.ShapeModule shape = particles.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        particles.Play();
+        Destroy(effect, 2f);
     }
 
     private static bool IsValidEnergyUsed(float value)
@@ -754,7 +1017,11 @@ public sealed class Vehicle : NetworkBehaviour
         }
     }
 
-    private void OnHeadlightsChanged(bool previous, bool current) => ApplyHeadlightState();
+    private void OnHeadlightsChanged(bool previous, bool current)
+    {
+        ApplyHeadlightState();
+        UpdateRearLights();
+    }
 
     private void ApplyHeadlightState()
     {
@@ -763,6 +1030,84 @@ public sealed class Vehicle : NetworkBehaviour
             if (beam != null) beam.enabled = headlightsOn.Value;
         headlightMaterial.SetColor("_EmissionColor",
             headlightsOn.Value ? new Color(3f, 2.85f, 2.4f) : Color.black);
+    }
+
+    private void CreateRearLights()
+    {
+        if (visuals == null || material == null)
+        {
+            Debug.LogError("Cannot create rear lights without vehicle geometry.", this);
+            return;
+        }
+
+        rearLights = new GameObject("Rear Lights");
+        rearLights.transform.SetParent(visuals, false);
+        rearLights.transform.localPosition = new Vector3(0f, Mathf.Min(0.5f, dimensions.y * 0.5f),
+            -dimensions.z * 0.5f - 0.13f);
+        brakeLightMaterial = new Material(material.shader) { color = new Color(0.35f, 0.015f, 0.01f) };
+        reverseLightMaterial = new Material(material.shader) { color = new Color(0.65f, 0.65f, 0.65f) };
+        brakeLightMaterial.EnableKeyword("_EMISSION");
+        reverseLightMaterial.EnableKeyword("_EMISSION");
+
+        for (int side = -1; side <= 1; side++)
+        {
+            GameObject lamp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            lamp.name = side == 0 ? "Reverse Light" : side < 0 ? "Left Brake Light" : "Right Brake Light";
+            lamp.transform.SetParent(rearLights.transform, false);
+            lamp.transform.localPosition = Vector3.right * (side * dimensions.x * 0.3f);
+            lamp.transform.localScale = Vector3.one * 0.25f;
+            Collider lampCollider = lamp.GetComponent<Collider>();
+            lampCollider.enabled = false;
+            Destroy(lampCollider);
+            Renderer lampRenderer = lamp.GetComponent<Renderer>();
+            lampRenderer.sharedMaterial = side == 0 ? reverseLightMaterial : brakeLightMaterial;
+            lampRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            Light light = lamp.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = side == 0 ? Color.white : new Color(1f, 0.02f, 0.01f);
+            light.range = side == 0 ? 6f : 3f;
+            light.intensity = side == 0 ? 12f : 3f;
+            light.shadows = LightShadows.None;
+            light.enabled = false;
+            if (side == 0) reverseLight = light;
+            else brakeLights[(side + 1) / 2] = light;
+        }
+    }
+
+    private void UpdateRearLights()
+    {
+        if (brakeLightMaterial == null || reverseLightMaterial == null) return;
+        Vehicle source = this;
+        if (isFreightBarge)
+        {
+            if (!TryGetLinkedVehicle(towingVehicleId.Value, out source))
+                source = null;
+        }
+        bool mainLights = source != null && source.headlightsOn.Value;
+        bool isBraking = source != null && source.braking.Value;
+        bool isReversing = source != null && source.reversing.Value;
+        bool brakeLightsOn = mainLights || isBraking;
+        float intensity = isBraking ? 2f : 1f;
+        brakeLightMaterial.SetColor("_EmissionColor",
+            brakeLightsOn ? new Color(3f, 0.03f, 0.01f) * intensity : Color.black);
+        foreach (Light light in brakeLights)
+        {
+            if (light == null) continue;
+            light.enabled = brakeLightsOn;
+            light.intensity = 3f * intensity;
+        }
+
+        double time = NetworkManager != null && NetworkManager.IsListening
+            ? NetworkManager.ServerTime.Time : Time.time;
+        bool reverseLit = isReversing && IsReverseLightPulseActive(time);
+        if (reverseLight != null) reverseLight.enabled = reverseLit;
+        reverseLightMaterial.SetColor("_EmissionColor", reverseLit ? Color.white * 10f : Color.black);
+    }
+
+    private static bool IsReverseLightPulseActive(double time)
+    {
+        return Math.Max(0d, time) % 1d < 0.5d;
     }
 
     private void CreateWarningLights()
@@ -1007,6 +1352,7 @@ public sealed class Vehicle : NetworkBehaviour
             powerRechargeable = powerRechargeable.Value,
             powerQuality = powerQuality.Value,
             powerEnergyUsed = powerEnergyUsed.Value,
+            chassisDamage = chassisDamage.Value,
             isOn = poweredOn.Value,
             extraPowerSlots = new List<HostInventoryStore.SavedPowerSlot>()
         };
@@ -1049,6 +1395,7 @@ public sealed class Vehicle : NetworkBehaviour
         powerRechargeable.Value = state.powerRechargeable;
         powerQuality.Value = state.powerQuality;
         powerEnergyUsed.Value = state.powerEnergyUsed;
+        chassisDamage.Value = state.chassisDamage;
         InitializeExtraPowerSlots();
         for (int i = 0; i < extraPowerSlots.Count; i++)
         {
@@ -1115,6 +1462,14 @@ public sealed class Vehicle : NetworkBehaviour
         return true;
     }
 
+    internal bool SetDrivingState(ulong requesterId, bool isBraking, bool isReversing)
+    {
+        if (!IsServer || !IsReady || !IsOn || riderId.Value != requesterId) return false;
+        braking.Value = isBraking;
+        reversing.Value = isReversing;
+        return true;
+    }
+
     public bool TryToggleWarningLights(ulong requesterId)
     {
         if (!canTowBarge || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
@@ -1143,6 +1498,11 @@ public sealed class Vehicle : NetworkBehaviour
 
     private void OnRiderChanged(ulong previous, ulong current)
     {
+        if (IsServer)
+        {
+            braking.Value = false;
+            reversing.Value = false;
+        }
         hasRiderSample = false;
         RefreshRiderCollision();
     }
@@ -1486,10 +1846,49 @@ public sealed class Vehicle : NetworkBehaviour
         return position;
     }
 
+    private bool TryGetSafeDestructionExit(VehicleInteraction rider, out Vector3 position)
+    {
+        position = default;
+        CharacterController controller = rider.GetComponent<CharacterController>();
+        if (controller == null) return false;
+        Quaternion rotation = Quaternion.Euler(0f, parkedYaw.Value, 0f);
+        Vector3[] directions = { Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+        foreach (Vector3 direction in directions)
+        {
+            float extent = direction.x != 0f ? dimensions.x * 0.5f : dimensions.z * 0.5f;
+            Vector3 candidate = parkedPosition.Value + rotation * direction * (extent + controller.radius + 1f);
+            if (!TryGetGroundHeight(candidate, out float height)) continue;
+            candidate.y = height + controller.height * 0.5f - controller.center.y + 0.05f;
+            Vector3 center = candidate + rotation * controller.center;
+            float radius = Mathf.Max(0.01f, controller.radius - 0.02f);
+            float halfSegment = Mathf.Max(0f, controller.height * 0.5f - controller.radius);
+            Collider[] overlaps = Physics.OverlapCapsule(center + Vector3.up * halfSegment,
+                center - Vector3.up * halfSegment, radius, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            bool blocked = false;
+            foreach (Collider overlap in overlaps)
+            {
+                if (overlap.transform == rider.transform || overlap.transform.IsChildOf(rider.transform)
+                    || overlap.transform == transform || overlap.transform.IsChildOf(transform)) continue;
+                blocked = true;
+                break;
+            }
+            if (blocked) continue;
+            position = candidate;
+            return true;
+        }
+        return false;
+    }
+
     public bool IsWithinRange(Vector3 position, float range)
     {
         return bodyCollider != null
             && (bodyCollider.ClosestPoint(position) - position).sqrMagnitude <= range * range;
+    }
+
+    internal Vector3 ClosestCombatPoint(Vector3 position)
+    {
+        return bodyCollider.ClosestPoint(position);
     }
 
     private bool TryGetGroundHeight(Vector3 position, out float height)
@@ -1541,6 +1940,9 @@ public sealed class Vehicle : NetworkBehaviour
         extraPowerSlots.Dispose();
         if (material != null) Destroy(material);
         if (hitchMaterial != null) Destroy(hitchMaterial);
+        if (damageSmokeMaterial != null) Destroy(damageSmokeMaterial);
+        if (brakeLightMaterial != null) Destroy(brakeLightMaterial);
+        if (reverseLightMaterial != null) Destroy(reverseLightMaterial);
         base.OnDestroy();
     }
 }

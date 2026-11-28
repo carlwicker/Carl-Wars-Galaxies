@@ -16,7 +16,10 @@ public class CombatTests
     public IEnumerator TearDown()
     {
         if (manager != null)
+        {
             manager.GetType().GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(manager, new object[] { false });
+            UnityEngine.Object.Destroy(manager.gameObject);
+        }
         if (player != null) UnityEngine.Object.Destroy(player);
         if (obstacle != null) UnityEngine.Object.Destroy(obstacle);
         Scene scene = SceneManager.GetSceneByName("SampleScene");
@@ -174,5 +177,171 @@ public class CombatTests
         Assert.That((bool)dummyType.GetProperty("IsDefeated").GetValue(dummy), Is.False);
         Assert.That((float)dummyType.GetProperty("Health").GetValue(dummy), Is.EqualTo(100f));
         Assert.That((float)dummyType.GetProperty("Action").GetValue(dummy), Is.EqualTo(100f));
+    }
+
+    [UnityTest]
+    public IEnumerator VehicleDamagePersistsSmokesAndDestroysAtFivePercentWithRider()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return null;
+        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("SampleScene")), Is.True);
+
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type referenceType = Type.GetType("Unity.Netcode.NetworkObjectReference, Unity.Netcode.Runtime");
+        Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+        Type combatType = Type.GetType("PlayerCombat, Assembly-CSharp");
+        Type interactionType = Type.GetType("VehicleInteraction, Assembly-CSharp");
+        Type storeType = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
+        object config = managerType.GetField("NetworkConfig").GetValue(manager);
+        GameObject playerPrefab = (GameObject)config.GetType().GetField("PlayerPrefab").GetValue(config);
+        config.GetType().GetField("PlayerPrefab").SetValue(config, null);
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        config.GetType().GetField("NetworkTransport").SetValue(config, manager.gameObject.AddComponent(transportType));
+        Assert.That((bool)managerType.GetMethod("StartHost").Invoke(manager, null), Is.True);
+        yield return null;
+
+        Component vehicle = null;
+        foreach (UnityEngine.Object item in UnityEngine.Object.FindObjectsByType(vehicleType))
+        {
+            Component candidate = (Component)item;
+            if ((bool)vehicleType.GetProperty("CanTowBarge").GetValue(candidate))
+            {
+                vehicle = candidate;
+                break;
+            }
+        }
+        Assert.That(vehicle, Is.Not.Null);
+        Assert.That((float)vehicleType.GetProperty("MaximumChassisIntegrity").GetValue(vehicle), Is.EqualTo(1000f));
+        string id = "integrity-test-" + Guid.NewGuid().ToString("N");
+        vehicleType.GetField("vehicleId", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(vehicle, id);
+
+        Vector3 position = new Vector3(10000f, 50f, 10000f);
+        obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        obstacle.transform.position = position + Vector3.down * 0.5f;
+        obstacle.transform.localScale = new Vector3(100f, 1f, 100f);
+        object parkedPosition = vehicleType.GetField("parkedPosition", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(vehicle);
+        parkedPosition.GetType().GetProperty("Value").SetValue(parkedPosition, position);
+        vehicle.transform.position = position;
+        player = UnityEngine.Object.Instantiate(playerPrefab);
+        ((Behaviour)player.GetComponent(Type.GetType("PlayerMovement, Assembly-CSharp"))).enabled = false;
+        player.transform.position = position + Vector3.right * 7f + Vector3.up;
+        Component playerNetwork = player.GetComponent(networkObjectType);
+        LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("ServicesInitializationException"));
+        networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(playerNetwork, new object[] { 0UL, true });
+        Physics.SyncTransforms();
+        yield return null;
+
+        Component combat = player.GetComponent(combatType);
+        object target = Activator.CreateInstance(referenceType, new object[] { vehicle.GetComponent(networkObjectType) });
+        MethodInfo useAction = combatType.GetMethod("UseActionServerRpc", BindingFlags.Instance | BindingFlags.NonPublic);
+        useAction.Invoke(combat, new[] { (object)0, target });
+        yield return null;
+        Assert.That((float)vehicleType.GetProperty("ChassisIntegrity").GetValue(vehicle), Is.EqualTo(988f));
+
+        MethodInfo damage = vehicleType.GetMethod("ApplyDamage");
+        TargetInvocationException invalidDamage = Assert.Throws<TargetInvocationException>(
+            () => damage.Invoke(vehicle, new object[] { float.NaN }));
+        Assert.That(invalidDamage.InnerException, Is.TypeOf<ArgumentOutOfRangeException>());
+        Assert.That((bool)damage.Invoke(vehicle, new object[] { 488f }), Is.True);
+        yield return null;
+        ParticleSystem smoke = vehicle.transform.Find("Vehicle Geometry/Chassis damage smoke")
+            .GetComponent<ParticleSystem>();
+        Assert.That(smoke.velocityOverLifetime.x.mode, Is.EqualTo(smoke.velocityOverLifetime.y.mode));
+        Assert.That(smoke.velocityOverLifetime.z.mode, Is.EqualTo(smoke.velocityOverLifetime.y.mode));
+        Assert.That(smoke.colorOverLifetime.enabled, Is.True);
+        Assert.That(smoke.sizeOverLifetime.enabled, Is.True);
+        Assert.That(smoke.GetComponent<ParticleSystemRenderer>().sharedMaterial.color, Is.EqualTo(Color.white));
+        float halfDamageSmoke = smoke.emission.rateOverTime.constant;
+        Assert.That(halfDamageSmoke, Is.GreaterThan(0f));
+        FieldInfo nextSpark = vehicleType.GetField("nextDamageSparkTime", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That((float)nextSpark.GetValue(vehicle) - Time.time, Is.InRange(0f, 5f));
+        nextSpark.SetValue(vehicle, Mathf.Max(0.0001f, Time.time - 0.01f));
+        yield return null;
+        GameObject sparks = GameObject.Find("Chassis Damage Sparks");
+        GameObject flash = GameObject.Find("Chassis Spark Flash");
+        Assert.That(sparks, Is.Not.Null);
+        Assert.That(sparks.GetComponent<ParticleSystem>().particleCount, Is.GreaterThan(0));
+        Assert.That(flash, Is.Not.Null);
+        Assert.That(flash.GetComponent<Light>().intensity, Is.GreaterThan(0f));
+        Assert.That(flash.GetComponent<Light>().range, Is.GreaterThan(0f));
+        Assert.That((float)nextSpark.GetValue(vehicle) - Time.time, Is.InRange(1.9f, 5f));
+        yield return new WaitForSeconds(0.2f);
+        Assert.That(flash == null, Is.True, "The spark light should be brief.");
+        Assert.That((bool)damage.Invoke(vehicle, new object[] { 449f }), Is.True);
+        yield return null;
+        Assert.That((float)vehicleType.GetProperty("ChassisIntegrity").GetValue(vehicle), Is.EqualTo(51f));
+        Assert.That(smoke.emission.rateOverTime.constant, Is.GreaterThan(halfDamageSmoke));
+        object saved = storeType.GetMethod("LoadVehicle").Invoke(null, new object[] { id });
+        Assert.That((float)saved.GetType().GetField("chassisDamage").GetValue(saved), Is.EqualTo(949f));
+        saved.GetType().GetField("engineInstalled").SetValue(saved, true);
+        saved.GetType().GetField("powerInstalled").SetValue(saved, true);
+        Type itemType = Type.GetType("HostInventoryStore+SavedItem, Assembly-CSharp");
+        object cargoItem = Activator.CreateInstance(itemType);
+        itemType.GetField("itemId").SetValue(cargoItem, "scrap");
+        itemType.GetField("itemName").SetValue(cargoItem, "Scrap");
+        itemType.GetField("count").SetValue(cargoItem, 1);
+        ((IList)saved.GetType().GetField("cargo").GetValue(saved)).Add(cargoItem);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { saved });
+        Assert.That((float)vehicleType.GetProperty("ChassisIntegrity").GetValue(vehicle), Is.EqualTo(51f));
+
+        player.transform.position = position + Vector3.right * 4f + Vector3.up;
+        Physics.SyncTransforms();
+        Component rider = player.GetComponent(interactionType);
+        MethodInfo mount = interactionType.GetMethod("MountServerRpc", BindingFlags.Instance | BindingFlags.NonPublic);
+        object rpcParams = Activator.CreateInstance(Type.GetType("Unity.Netcode.ServerRpcParams, Unity.Netcode.Runtime"));
+        ulong vehicleId = (ulong)networkObjectType.GetProperty("NetworkObjectId")
+            .GetValue(vehicle.GetComponent(networkObjectType));
+        mount.Invoke(rider, new[] { (object)vehicleId, rpcParams });
+        yield return null;
+        Assert.That((bool)interactionType.GetProperty("IsRidingVehicle").GetValue(rider), Is.True);
+        Assert.That((bool)damage.Invoke(vehicle, new object[] { 1f }), Is.True);
+        yield return null;
+        Assert.That((bool)interactionType.GetProperty("IsRidingVehicle").GetValue(rider), Is.False);
+        Assert.That(vehicle == null || !(bool)vehicleType.GetProperty("IsSpawned").GetValue(vehicle), Is.True);
+        saved = storeType.GetMethod("LoadVehicle").Invoke(null, new object[] { id });
+        Assert.That((bool)saved.GetType().GetField("destroyed").GetValue(saved), Is.True);
+        Assert.That((bool)saved.GetType().GetField("engineInstalled").GetValue(saved), Is.False);
+        Assert.That((bool)saved.GetType().GetField("powerInstalled").GetValue(saved), Is.False);
+        Assert.That(((IList)saved.GetType().GetField("cargo").GetValue(saved)).Count, Is.Zero);
+        Assert.That(GameObject.Find("Vehicle explosion"), Is.Not.Null);
+
+        saved.GetType().GetField("assetId").SetValue(saved, "big_droid");
+        storeType.GetMethod("SaveVehicle").Invoke(null, new[] { saved });
+        foreach (object spawned in (IEnumerable)storeType.GetMethod("LoadSpawnedVehicles").Invoke(null, null))
+            Assert.That((string)spawned.GetType().GetField("vehicleId").GetValue(spawned), Is.Not.EqualTo(id));
+
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        Component garage = UnityEngine.Object.FindAnyObjectByType(garageType) as Component;
+        GameObject prefab = (GameObject)garageType.GetField("vehiclePrefab", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(garage);
+        GameObject restored = UnityEngine.Object.Instantiate(prefab, position, Quaternion.identity);
+        Component restoredVehicle = restored.GetComponent(vehicleType);
+        vehicleType.GetMethod("ConfigureSpawn").Invoke(restoredVehicle, new object[] { id, "big_droid" });
+        networkObjectType.GetMethod("Spawn", new[] { typeof(bool) })
+            .Invoke(restored.GetComponent(networkObjectType), new object[] { true });
+        yield return null;
+        yield return null;
+        Assert.That(restored == null || !(bool)vehicleType.GetProperty("IsSpawned").GetValue(restoredVehicle), Is.True,
+            "A destroyed vehicle must not return after loading its save.");
+    }
+
+    [Test]
+    public void VehicleAssetsProvideChassisIntegrity()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo getAsset = loader.GetMethod("TryGetVehicleAsset");
+        foreach (string id in new[] { "m68", "hover_airspeeder", "big_droid", "hm77", "m86",
+            "scout_speeder", "cargo_hauler" })
+        {
+            object[] args = { id, null };
+            Assert.That((bool)getAsset.Invoke(null, args), Is.True);
+            float maximum = (float)args[1].GetType().GetField("chassisIntegrity").GetValue(args[1]);
+            Assert.That(maximum, Is.GreaterThan(0f), id);
+            if (id == "big_droid" || id == "hm77") Assert.That(maximum, Is.EqualTo(1000f), id);
+        }
     }
 }

@@ -88,6 +88,8 @@ public sealed class PlayerHAM : NetworkBehaviour
     private void OnGUI()
     {
         if (!IsSpawned) return;
+        VehicleInteraction vehicle = GetComponent<VehicleInteraction>();
+        if (vehicle != null && vehicle.IsRidingVehicle) return;
 
         Camera hudCamera = Camera.main;
         if (hudCamera == null) return;
@@ -117,11 +119,12 @@ public sealed class PlayerHAM : NetworkBehaviour
         DrawPool(left, top + (BarHeight + BarSpacing) * 2f, mindValue, new Color(0.2f, 0.48f, 0.9f));
     }
 
-    internal static void DrawPool(float left, float top, float value, Color fillColor, string label = null)
+    internal static void DrawPool(float left, float top, float value, Color fillColor, string label = null,
+        float maximum = MaximumPool)
     {
         Rect bar = new Rect(left, top, BarWidth, BarHeight);
         DrawRectangle(bar, new Color(0.12f, 0.14f, 0.17f, 1f));
-        bar.width *= Mathf.Clamp01(value / MaximumPool);
+        bar.width *= Mathf.Clamp01(value / maximum);
         DrawRectangle(bar, fillColor);
 
         if (barValueStyle == null)

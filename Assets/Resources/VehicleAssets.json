@@ -10,6 +10,7 @@
         "length": 4
       },
       "cargoSlots": 4,
+      "chassisIntegrity": 400,
       "color": {
         "r": 0.08,
         "g": 0.28,
@@ -37,6 +38,7 @@
         "length": 5
       },
       "cargoSlots": 14,
+      "chassisIntegrity": 600,
       "color": {
         "r": 0.12,
         "g": 0.35,
@@ -64,10 +66,11 @@
         "length": 5
       },
       "cargoSlots": 32,
+      "chassisIntegrity": 1000,
       "color": {
-        "r": 0.25,
-        "g": 0.25,
-        "b": 0.28,
+        "r": 0.32,
+        "g": 0.32,
+        "b": 0.32,
         "a": 1.0
       },
       "physics": {
@@ -91,10 +94,11 @@
         "length": 15
       },
       "cargoSlots": 32,
+      "chassisIntegrity": 1000,
       "color": {
-        "r": 0.0,
-        "g": 0.0,
-        "b": 0.0,
+        "r": 0.32,
+        "g": 0.32,
+        "b": 0.32,
         "a": 1.0
       },
       "physics": {
@@ -118,6 +122,7 @@
         "length": 5
       },
       "cargoSlots": 32,
+      "chassisIntegrity": 1500,
       "color": {
         "r": 0.25,
         "g": 0.25,
@@ -145,6 +150,7 @@
         "length": 3
       },
       "cargoSlots": 6,
+      "chassisIntegrity": 350,
       "color": {
         "r": 0.1,
         "g": 0.5,
@@ -172,6 +178,7 @@
         "length": 6
       },
       "cargoSlots": 24,
+      "chassisIntegrity": 800,
       "color": {
         "r": 0.4,
         "g": 0.3,

@@ -4,6 +4,7 @@ using UnityEngine;
 
 public sealed class WorldPickup : MonoBehaviour
 {
+    public const float MaximumIntegrity = 100f;
     [SerializeField] private string pickupId = "scrap-crate";
     [SerializeField] private string itemId = "scrap";
     [SerializeField] private string itemName = "Scrap";
@@ -36,6 +37,20 @@ public sealed class WorldPickup : MonoBehaviour
     public int DecayResistance => decayResistance;
     public int EntangleResistance => entangleResistance;
     public bool CanBePickedUp => hasValidItemData && isActiveAndEnabled && gameObject.activeInHierarchy;
+
+    private void OnGUI()
+    {
+        if (!CanBePickedUp || Camera.main == null) return;
+        Collider pickupCollider = GetComponent<Collider>();
+        Vector3 anchor = pickupCollider != null
+            ? new Vector3(pickupCollider.bounds.center.x, pickupCollider.bounds.max.y + 1.2f,
+                pickupCollider.bounds.center.z)
+            : transform.position + Vector3.up * 1.7f;
+        Vector3 screenPosition = Camera.main.WorldToScreenPoint(anchor);
+        if (screenPosition.z <= 0f) return;
+        PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y - 14f,
+            MaximumIntegrity, new Color(0.7f, 0.7f, 0.7f), "Integrity 100 / 100");
+    }
 
     private void Awake()
     {

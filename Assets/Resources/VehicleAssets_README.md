@@ -2,6 +2,14 @@
 
 A JSON-based data-driven system for defining and managing vehicle assets in Carl Wars Galaxies.
 
+## Rear lights
+
+The red rear lamps illuminate when the main lights are on or while braking with
+both W and S or while changing direction. Braking doubles their brightness, even
+when the main lights are off. A white rear lamp flashes whenever the vehicle is
+moving backward, even with the main lights off.
+An attached HM-77 follows the HT-77's rear-light and driving state.
+
 ## Overview
 
 Instead of manually configuring each vehicle prefab in Unity, all vehicle definitions are stored in `VehicleAssets.json`. This approach makes it easy to:

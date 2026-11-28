@@ -48,6 +48,7 @@ public class VehicleAssetData
         public string description;
         public Vector3IntData dimensions;
         public int cargoSlots = 4;
+        public float chassisIntegrity = 400f;
         public Color32Data color;
         public PhysicsData physics;
         public DedicatedSlotsData dedicatedSlots;
@@ -143,6 +144,7 @@ public class VehicleAssetLoader : MonoBehaviour
 
         int powerSlots = asset.dedicatedSlots != null ? asset.dedicatedSlots.power : 1;
         if (!vehicle.ConfigurePowerSlots(powerSlots)) return;
+        if (!vehicle.ConfigureChassisIntegrity(asset.chassisIntegrity)) return;
 
         if (!vehicle.ConfigureFromAsset(
                 asset.id,

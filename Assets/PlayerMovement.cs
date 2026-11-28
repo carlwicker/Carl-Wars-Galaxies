@@ -7,6 +7,10 @@ public class PlayerMovement : NetworkBehaviour
 {
     [SerializeField] private float moveSpeed = 6f;
     [SerializeField, Min(1f)] private float vehicleSpeedMultiplier = 5f;
+    [SerializeField, Min(0.1f)] private float vehicleAcceleration = 12f;
+    [SerializeField, Min(0.1f)] private float vehicleBraking = 24f;
+    [SerializeField, Min(0.1f)] private float vehicleCoastingDeceleration = 2f;
+    [SerializeField, Min(0.1f)] private float vehicleSteeringSpeed = 90f;
     [SerializeField] private float rotationSpeed = 15f;
     [SerializeField] private float gravity = -9.81f;
 
@@ -16,6 +20,11 @@ public class PlayerMovement : NetworkBehaviour
     private CameraFollow cameraFollow;
     private Vector3 velocity;
     private bool missingVehicleReported;
+    private Vehicle controlledVehicle;
+    private float vehicleSpeed;
+    private bool reverseGear;
+    public bool IsBraking { get; private set; }
+    public bool IsReversing { get; private set; }
     private readonly Matrix4x4 isoMatrix = Matrix4x4.Rotate(Quaternion.Euler(0, 45f, 0));
 
     private void Awake()
@@ -58,11 +67,33 @@ public class PlayerMovement : NetworkBehaviour
             HandleMovement(vehicle);
             ApplyGravity(vehicle);
         }
+        else
+            SetDrivingSignals(controlledVehicle, false, false);
     }
 
     private void HandleMovement(Vehicle vehicle)
     {
-        if (vehicle != null && !vehicle.IsOn) return;
+        if (vehicle != controlledVehicle)
+        {
+            controlledVehicle = vehicle;
+            vehicleSpeed = 0f;
+            reverseGear = false;
+        }
+
+        if (vehicle != null)
+        {
+            if (!vehicle.IsOn)
+            {
+                vehicleSpeed = 0f;
+                SetDrivingSignals(vehicle, false, false);
+                return;
+            }
+
+            HandleVehicleMovement(vehicle);
+            return;
+        }
+
+        SetDrivingSignals(null, false, false);
         if (Keyboard.current == null) return;
 
         float x = 0f;
@@ -83,13 +114,6 @@ public class PlayerMovement : NetworkBehaviour
                 ? vehicle.ConstrainRiderRotation(controller, desiredRotation) : desiredRotation;
             return;
         }
-        if (vehicle != null && Keyboard.current.xKey.isPressed)
-        {
-            Move(-transform.forward * moveSpeed * vehicleSpeedMultiplier
-                * vehicle.EngineSpeedMultiplier * Time.deltaTime, vehicle);
-            return;
-        }
-
         Vector3 input = new Vector3(x, 0f, z).normalized;
 
         if (input.sqrMagnitude >= 0.01f)
@@ -111,13 +135,76 @@ public class PlayerMovement : NetworkBehaviour
             moveDirection.Normalize();
             Quaternion targetRotation = Quaternion.LookRotation(moveDirection, Vector3.up);
             Quaternion rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
-            float speedMultiplier = vehicle != null ? vehicleSpeedMultiplier * vehicle.EngineSpeedMultiplier : 1f;
-            Vector3 movement = moveDirection * moveSpeed * speedMultiplier * Time.deltaTime;
-            if (vehicle != null)
-                transform.rotation = vehicle.ConstrainRiderRotation(controller, rotation);
+            Vector3 movement = moveDirection * moveSpeed * Time.deltaTime;
             Move(movement, vehicle);
-            if (vehicle == null) transform.rotation = rotation;
+            transform.rotation = rotation;
         }
+    }
+
+    private void HandleVehicleMovement(Vehicle vehicle)
+    {
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard == null)
+        {
+            SetDrivingSignals(vehicle, false, false);
+            return;
+        }
+
+        bool forwardInput = keyboard.wKey.isPressed;
+        bool reverseInput = keyboard.sKey.isPressed;
+        bool braking = (forwardInput && reverseInput)
+            || (forwardInput && vehicleSpeed < -0.01f)
+            || (reverseInput && vehicleSpeed > 0.01f);
+        if (forwardInput != reverseInput)
+            reverseGear = reverseInput;
+
+        if (forwardInput && reverseInput)
+        {
+            vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, 0f, vehicleBraking * Time.deltaTime);
+        }
+        else if (forwardInput || reverseInput)
+        {
+            float direction = reverseGear ? -1f : 1f;
+            float reverseSpeedMultiplier = reverseGear ? 0.5f : 1f;
+            float maximumSpeed = moveSpeed * vehicleSpeedMultiplier * vehicle.EngineSpeedMultiplier
+                * reverseSpeedMultiplier;
+            if (Mathf.Abs(vehicleSpeed) > 0.01f && Mathf.Sign(vehicleSpeed) != direction)
+                vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, 0f, vehicleBraking * Time.deltaTime);
+            else
+                vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, direction * maximumSpeed,
+                    vehicleAcceleration * Time.deltaTime);
+        }
+        else
+        {
+            vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, 0f, vehicleCoastingDeceleration * Time.deltaTime);
+        }
+
+        float steering = (keyboard.dKey.isPressed ? 1f : 0f)
+            - (keyboard.aKey.isPressed ? 1f : 0f);
+        bool stationarySteering = vehicle.CanTowBarge && Mathf.Abs(vehicleSpeed) <= 0.01f;
+        if (steering != 0f && (Mathf.Abs(vehicleSpeed) > 0.01f || stationarySteering))
+        {
+            float travelDirection = stationarySteering ? 1f : Mathf.Sign(vehicleSpeed);
+            float steeringSpeed = stationarySteering ? vehicleSteeringSpeed * 0.2f : vehicleSteeringSpeed;
+            Quaternion turn = Quaternion.Euler(0f,
+                steering * steeringSpeed * travelDirection * Time.deltaTime, 0f);
+            transform.rotation = vehicle.ConstrainRiderRotation(controller, transform.rotation * turn);
+        }
+
+        Vector3 movement = transform.forward * vehicleSpeed * Time.deltaTime;
+        if (!Move(movement, vehicle))
+            vehicleSpeed = 0f;
+        SetDrivingSignals(vehicle, braking, vehicleSpeed < -0.01f);
+    }
+
+    public bool IsReverseGear => reverseGear;
+
+    private void SetDrivingSignals(Vehicle vehicle, bool braking, bool reversing)
+    {
+        IsBraking = braking;
+        IsReversing = reversing;
+        if (vehicleInteraction != null)
+            vehicleInteraction.ReportDrivingState(vehicle, braking, reversing);
     }
 
     private void ApplyGravity(Vehicle vehicle)

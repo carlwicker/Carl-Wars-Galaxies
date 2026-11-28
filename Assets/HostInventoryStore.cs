@@ -69,6 +69,8 @@ public static class HostInventoryStore
         public bool powerRechargeable;
         public int powerQuality;
         public float powerEnergyUsed;
+        public float chassisDamage;
+        public bool destroyed;
         public List<SavedPowerSlot> extraPowerSlots;
         public bool isOn;
         public List<SavedItem> cargo = new List<SavedItem>();
@@ -148,7 +150,7 @@ public static class HostInventoryStore
         foreach (SavedVehicle vehicle in ReadSaveData().vehicles)
         {
             if (vehicle == null) throw new InvalidDataException("The host save contains an invalid vehicle.");
-            if (!string.IsNullOrEmpty(vehicle.assetId)) result.Add(vehicle);
+            if (!vehicle.destroyed && !string.IsNullOrEmpty(vehicle.assetId)) result.Add(vehicle);
         }
         return result;
     }

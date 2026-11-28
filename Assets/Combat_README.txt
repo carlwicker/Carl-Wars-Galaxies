@@ -21,3 +21,15 @@ after eight seconds; its state is shared with the session.
 This is a fixed-ability training prototype, not a complete combat system:
 there are no weapons or skill requirements, combat queue, enemy attacks,
 wounds, battle fatigue, death, or player incapacitation handling yet.
+
+Vehicles can also be selected and attacked on foot. Each action deals the sum
+of its HAM damage to chassis integrity. Damage is server-authoritative and
+saved, and future NPC attacks can call Vehicle.ApplyDamage on the server.
+Smoke increases as integrity falls, with occasional sparks that briefly light
+nearby objects; at or below 5% the vehicle explodes,
+safely dismounting its rider and destroying its installed cubes and cargo.
+Destroyed vehicles stay destroyed across host restarts. Collectible world
+pickups display a full integrity bar but cannot currently be damaged.
+
+Maximum chassis integrity: bike and M-68 400, Airspeeder 600, HT-77 and
+HM-77 1000, M86 1500, Scout Speeder 350, Cargo Hauler 800.

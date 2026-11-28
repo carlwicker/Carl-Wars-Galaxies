@@ -311,6 +311,207 @@ public class VehicleCollisionTests
     }
 
     [UnityTest]
+    public IEnumerator RearLampsAreMountedBehindEveryVehicleAsset()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo apply = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        MethodInfo create = vehicleType.GetMethod("CreateRearLights", BindingFlags.Instance | BindingFlags.NonPublic);
+        Color? heavyColor = null;
+        foreach (string id in new[] { "m68", "hover_airspeeder", "big_droid", "hm77", "m86",
+            "scout_speeder", "cargo_hauler" })
+        {
+            GameObject testObject = new GameObject(id);
+            Component component = testObject.AddComponent(vehicleType);
+            apply.Invoke(null, new object[] { component, id });
+            Vector3Int size = (Vector3Int)vehicleType.GetField("dimensions",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(component);
+            Color bodyColor = (Color)vehicleType.GetField("color",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(component);
+            if (id == "big_droid") heavyColor = bodyColor;
+            if (id == "hm77") Assert.That(bodyColor, Is.EqualTo(heavyColor.Value));
+            create.Invoke(component, null);
+            Transform lights = testObject.transform.Find("Vehicle Geometry/Vehicle Visuals/Rear Lights");
+            Assert.That(lights, Is.Not.Null, id);
+            Assert.That(lights.localPosition.z, Is.LessThan(-size.z * 0.5f), id);
+            Assert.That(lights.childCount, Is.EqualTo(3), id);
+            foreach (Transform lamp in lights)
+            {
+                Assert.That(lamp.GetComponent<Collider>().enabled, Is.False);
+                Assert.That(lamp.GetComponent<Light>().enabled, Is.False);
+            }
+            UnityEngine.Object.Destroy(testObject);
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator RearLightsFollowDrivingAndTowedTractor()
+    {
+        UnityEngine.Object.Destroy(vehicleObject);
+        vehicleObject = null;
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        foreach (UnityEngine.Object existing in UnityEngine.Object.FindObjectsByType(managerType))
+        {
+            Component existingManager = (Component)existing;
+            managerType.GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(existingManager, new object[] { false });
+            UnityEngine.Object.Destroy(existingManager.gameObject);
+        }
+        yield return null;
+        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        {
+            emptyScene = SceneManager.CreateScene("RearLightTestSetup");
+            Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
+            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+        }
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return null;
+        testScene = SceneManager.GetSceneByName("SampleScene");
+        Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
+        manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
+        object config = managerType.GetField("NetworkConfig").GetValue(manager);
+        GameObject playerPrefab = (GameObject)config.GetType().GetField("PlayerPrefab").GetValue(config);
+        config.GetType().GetField("PlayerPrefab").SetValue(config, null);
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        config.GetType().GetField("NetworkTransport").SetValue(config, manager.gameObject.AddComponent(transportType));
+        Assert.That((bool)managerType.GetMethod("StartHost").Invoke(manager, null), Is.True);
+        yield return null;
+
+        Component tractor = null;
+        Component barge = null;
+        foreach (UnityEngine.Object candidate in UnityEngine.Object.FindObjectsByType(vehicleType))
+        {
+            Component component = (Component)candidate;
+            if ((bool)vehicleType.GetProperty("CanTowBarge").GetValue(component)) tractor = component;
+            if ((bool)vehicleType.GetProperty("IsFreightBarge").GetValue(component)) barge = component;
+        }
+        Assert.That(tractor, Is.Not.Null);
+        Assert.That(barge, Is.Not.Null);
+        Assert.That(vehicleType.GetField("color", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tractor),
+            Is.EqualTo(vehicleType.GetField("color", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(barge)));
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        ulong tractorId = (ulong)networkObjectType.GetProperty("NetworkObjectId")
+            .GetValue(tractor.GetComponent(networkObjectType));
+        mountedPlayer = UnityEngine.Object.Instantiate(playerPrefab);
+        ((Behaviour)mountedPlayer.GetComponent(Type.GetType("PlayerMovement, Assembly-CSharp"))).enabled = false;
+        mountedPlayer.transform.position = tractor.transform.position + Vector3.up;
+        Component playerNetwork = mountedPlayer.GetComponent(networkObjectType);
+        LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("ServicesInitializationException"));
+        networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(playerNetwork, new object[] { 0UL, true });
+        yield return null;
+        ulong riderId = (ulong)networkObjectType.GetProperty("NetworkObjectId").GetValue(playerNetwork);
+        Type interactionType = Type.GetType("VehicleInteraction, Assembly-CSharp");
+        Component interaction = mountedPlayer.GetComponent(interactionType);
+        object mountedId = interactionType.GetField("mountedVehicleId", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(interaction);
+        mountedId.GetType().GetProperty("Value").SetValue(mountedId, tractorId);
+        SetNetworkValue(tractor, "riderId", riderId);
+        SetNetworkValue(tractor, "engineInstalled", true);
+        SetNetworkValue(tractor, "powerInstalled", true);
+        SetNetworkValue(tractor, "poweredOn", true);
+        MethodInfo toggle = vehicleType.GetMethod("TryToggleHeadlights");
+        MethodInfo setDriving = vehicleType.GetMethod("SetDrivingState", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo update = vehicleType.GetMethod("UpdateRearLights", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That((bool)toggle.Invoke(tractor, new object[] { riderId }), Is.True);
+        SetNetworkValue(barge, "towingVehicleId", tractorId);
+        update.Invoke(tractor, null);
+        update.Invoke(barge, null);
+        Light tractorBrake = tractor.transform.Find("Vehicle Geometry/Vehicle Visuals/Rear Lights/Left Brake Light")
+            .GetComponent<Light>();
+        Light bargeBrake = barge.transform.Find("Vehicle Geometry/Vehicle Visuals/Rear Lights/Left Brake Light")
+            .GetComponent<Light>();
+        Light tractorReverse = tractor.transform.Find("Vehicle Geometry/Vehicle Visuals/Rear Lights/Reverse Light")
+            .GetComponent<Light>();
+        Light bargeReverse = barge.transform.Find("Vehicle Geometry/Vehicle Visuals/Rear Lights/Reverse Light")
+            .GetComponent<Light>();
+        Assert.That(tractorBrake.enabled && bargeBrake.enabled, Is.True);
+        float baseBrightness = tractorBrake.intensity;
+        Assert.That(bargeBrake.intensity, Is.EqualTo(baseBrightness));
+        Assert.That((bool)setDriving.Invoke(tractor, new object[] { 123UL, true, true }), Is.False);
+        MethodInfo report = interactionType.GetMethod("ReportDrivingState", BindingFlags.Instance | BindingFlags.NonPublic);
+        report.Invoke(interaction, new object[] { tractor, true, true });
+        yield return null;
+        update.Invoke(tractor, null);
+        update.Invoke(barge, null);
+        Assert.That(tractorBrake.intensity, Is.EqualTo(baseBrightness * 2f));
+        Assert.That(bargeBrake.intensity, Is.EqualTo(baseBrightness * 2f));
+
+        bool seenOn = false;
+        bool seenOff = false;
+        float deadline = Time.realtimeSinceStartup + 2f;
+        while (Time.realtimeSinceStartup < deadline && !(seenOn && seenOff))
+        {
+            update.Invoke(tractor, null);
+            update.Invoke(barge, null);
+            Assert.That(bargeReverse.enabled, Is.EqualTo(tractorReverse.enabled));
+            seenOn |= tractorReverse.enabled;
+            seenOff |= !tractorReverse.enabled;
+            yield return null;
+        }
+        Assert.That(seenOn && seenOff, Is.True, "Reverse lamps should flash on and off.");
+        report.Invoke(interaction, new object[] { tractor, false, false });
+        yield return null;
+        update.Invoke(tractor, null);
+        update.Invoke(barge, null);
+        Assert.That(tractorBrake.intensity, Is.EqualTo(baseBrightness));
+        Assert.That(bargeBrake.intensity, Is.EqualTo(baseBrightness));
+        Assert.That(tractorReverse.enabled || bargeReverse.enabled, Is.False);
+        report.Invoke(interaction, new object[] { tractor, false, true });
+        yield return null;
+        Assert.That((bool)toggle.Invoke(tractor, new object[] { riderId }), Is.True);
+        update.Invoke(tractor, null);
+        update.Invoke(barge, null);
+        Assert.That(tractorBrake.enabled || bargeBrake.enabled, Is.False);
+        report.Invoke(interaction, new object[] { tractor, true, true });
+        yield return null;
+        update.Invoke(tractor, null);
+        update.Invoke(barge, null);
+        Assert.That(tractorBrake.enabled && bargeBrake.enabled, Is.True,
+            "Braking must illuminate both vehicles even when the main lights are off.");
+        Assert.That(tractorBrake.intensity, Is.EqualTo(baseBrightness * 2f));
+        Assert.That(bargeBrake.intensity, Is.EqualTo(baseBrightness * 2f));
+        foreach (Component component in new[] { tractor, barge })
+        {
+            Material brakeMaterial = (Material)vehicleType.GetField("brakeLightMaterial",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(component);
+            Assert.That(brakeMaterial.GetColor("_EmissionColor").r, Is.GreaterThan(0f));
+        }
+        report.Invoke(interaction, new object[] { tractor, false, true });
+        yield return null;
+        update.Invoke(tractor, null);
+        update.Invoke(barge, null);
+        Assert.That(tractorBrake.enabled || bargeBrake.enabled, Is.False,
+            "The brake lights should turn off after braking when the main lights are off.");
+        deadline = Time.realtimeSinceStartup + 2f;
+        while (Time.realtimeSinceStartup < deadline && !tractorReverse.enabled)
+        {
+            update.Invoke(tractor, null);
+            yield return null;
+        }
+        Assert.That(tractorReverse.enabled, Is.True, "Reverse flashing does not require the main lights.");
+        report.Invoke(interaction, new object[] { tractor, false, false });
+        yield return null;
+        update.Invoke(tractor, null);
+        update.Invoke(barge, null);
+        Assert.That(tractorReverse.enabled || bargeReverse.enabled, Is.False);
+        Assert.That((bool)toggle.Invoke(tractor, new object[] { riderId }), Is.True);
+        SetNetworkValue(barge, "towingVehicleId", ulong.MaxValue);
+        update.Invoke(barge, null);
+        Assert.That(bargeBrake.enabled || bargeReverse.enabled, Is.False,
+            "A detached barge must not retain its tractor's light state.");
+        report.Invoke(interaction, new object[] { tractor, true, true });
+        yield return null;
+        SetNetworkValue(tractor, "poweredOn", false);
+        object reverseState = vehicleType.GetField("reversing", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(tractor);
+        Assert.That((bool)reverseState.GetType().GetProperty("Value").GetValue(reverseState), Is.False);
+        Assert.That((bool)setDriving.Invoke(tractor, new object[] { riderId, true, true }), Is.False);
+        SetNetworkValue(tractor, "riderId", ulong.MaxValue);
+        mountedId.GetType().GetProperty("Value").SetValue(mountedId, ulong.MaxValue);
+    }
+
+    [UnityTest]
     public IEnumerator WarningLightsFlashOnTheHT77AndStayOffOnAnUnconnectedHM77()
     {
         GameObject ht77 = new GameObject("HT-77 Warning Light Test");
@@ -376,7 +577,8 @@ public class VehicleCollisionTests
                 BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tractor);
             bool flashingPhaseSeen = false;
             Color flashColor = Color.black;
-            for (int i = 0; i < 100; i++)
+            float deadline = Time.realtimeSinceStartup + 2f;
+            while (Time.realtimeSinceStartup < deadline)
             {
                 update.Invoke(tractor, null);
                 flashColor = tractorMaterial.GetColor("_EmissionColor");
@@ -396,7 +598,8 @@ public class VehicleCollisionTests
             foreach (Light glow in tractorLamps.GetComponentsInChildren<Light>())
                 Assert.That(glow.enabled, Is.True);
             bool flashingOffPhaseSeen = false;
-            for (int i = 0; i < 100; i++)
+            deadline = Time.realtimeSinceStartup + 2f;
+            while (Time.realtimeSinceStartup < deadline)
             {
                 update.Invoke(tractor, null);
                 if (tractorMaterial.GetColor("_EmissionColor") == Color.black)
@@ -673,10 +876,10 @@ public class VehicleCollisionTests
         Component barge = bargeObject.AddComponent(vehicleType);
         apply.Invoke(null, new object[] { barge, "hm77" });
         MethodInfo inRange = vehicleType.GetMethod("IsBargeInHitchRange", BindingFlags.Instance | BindingFlags.NonPublic);
-        bargeObject.transform.position = origin + Vector3.back * 12f;
+        bargeObject.transform.position = origin + Vector3.back * 15f;
         Assert.That((bool)inRange.Invoke(vehicle, new object[] { barge }), Is.True);
         Assert.That(Vector3.Distance(vehicleObject.transform.position, bargeObject.transform.position) - 10f,
-            Is.EqualTo(2f).Within(0.001f), "The connected vehicles should have a two-unit body gap.");
+            Is.EqualTo(5f).Within(0.001f), "The connected vehicles should have a five-unit body gap.");
         bargeObject.transform.position += Vector3.back;
         Assert.That((bool)inRange.Invoke(vehicle, new object[] { barge }), Is.False);
         bargeObject.transform.position = origin + Vector3.forward * 5f;
@@ -705,8 +908,8 @@ public class VehicleCollisionTests
         Assert.That((bool)pose.Invoke(barge, args), Is.True);
         Vector3 position = (Vector3)args[2];
         Quaternion rotation = (Quaternion)args[3];
-        Vector3 rearHitch = tractorPosition + Vector3.back * 3.5f;
-        Vector3 frontHitch = position + rotation * Vector3.forward * 8.5f;
+        Vector3 rearHitch = tractorPosition + Vector3.back * 5f;
+        Vector3 frontHitch = position + rotation * Vector3.forward * 10f;
         Assert.That(Vector3.Distance(frontHitch, rearHitch), Is.LessThan(0.001f));
         Assert.That(Quaternion.Angle(rotation, Quaternion.identity), Is.GreaterThan(1f));
         Assert.That(position.y, Is.EqualTo(origin.y).Within(0.001f));
@@ -900,7 +1103,7 @@ public class VehicleCollisionTests
     }
 
     [UnityTest]
-    public IEnumerator VehicleKeysReverseAndRotateInPlace()
+    public IEnumerator VehicleKeysAccelerateBrakeSteerAndToggleGears()
     {
         Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
         Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
@@ -915,6 +1118,12 @@ public class VehicleCollisionTests
 
         Component movement = riderObject.AddComponent(Type.GetType("PlayerMovement, Assembly-CSharp"));
         MethodInfo handleMovement = movement.GetType().GetMethod("HandleMovement", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo vehicleSpeedField = movement.GetType().GetField("vehicleSpeed", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo configureVehicle = vehicleType.GetMethod("ConfigureFromAsset");
+        Assert.That((bool)configureVehicle.Invoke(vehicle, new object[]
+        {
+            "big_droid", "HT-77", new Vector3Int(5, 5, 5), 32, Color.gray, 1.5f, 1.5f
+        }), Is.True);
         Physics.IgnoreCollision(rider, vehicleObject.GetComponentInChildren<BoxCollider>(), true);
         SetNetworkValue(vehicle, "poweredOn", true);
         yield return null;
@@ -930,44 +1139,105 @@ public class VehicleCollisionTests
                 inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
             }
 
-            Vector3 start = riderObject.transform.position;
-            Press("Q", "X");
+            void Drive(params string[] names)
+            {
+                for (int i = 0; i < 10; i++)
+                {
+                    if (i == 0) Press(names);
+                    else inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+                    handleMovement.Invoke(movement, new[] { vehicle });
+                }
+            }
+
+            Vector3 stationaryStart = riderObject.transform.position;
+            Press("A");
+            float initialYaw = riderObject.transform.eulerAngles.y;
+            for (int i = 0; i < 10; i++)
+            {
+                if (i > 0) inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+                handleMovement.Invoke(movement, new[] { vehicle });
+            }
+            float stationaryTurn = Mathf.DeltaAngle(initialYaw, riderObject.transform.eulerAngles.y);
+            Assert.That(stationaryTurn, Is.LessThan(0f), "HT-77 should steer left while stationary.");
+            Assert.That(stationaryTurn, Is.GreaterThan(-10f), "HT-77 should turn slowly while stationary.");
+            Assert.That(riderObject.transform.position, Is.EqualTo(stationaryStart),
+                "Stationary steering must not translate HT-77.");
+
+            Drive("W");
+            float forwardSpeed = (float)vehicleSpeedField.GetValue(movement);
+            Assert.That(forwardSpeed, Is.GreaterThan(0f), "W should accelerate in forward gear.");
+            Assert.That((bool)movement.GetType().GetProperty("IsReverseGear").GetValue(movement), Is.False);
+            Assert.That((bool)movement.GetType().GetProperty("IsBraking").GetValue(movement), Is.False);
+            Assert.That((bool)movement.GetType().GetProperty("IsReversing").GetValue(movement), Is.False);
+
+            vehicleSpeedField.SetValue(movement, 5f);
+            Press("S");
             handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That((bool)movement.GetType().GetProperty("IsBraking").GetValue(movement), Is.True);
+            Assert.That((bool)movement.GetType().GetProperty("IsReversing").GetValue(movement), Is.False,
+                "Selecting reverse while still moving forward must not flash the reverse light.");
+            Drive("S");
+            Assert.That((bool)movement.GetType().GetProperty("IsReverseGear").GetValue(movement), Is.True,
+                "S should select reverse without a separate gear toggle.");
+
+            Drive("W", "A");
             float leftTurn = Mathf.DeltaAngle(0f, riderObject.transform.eulerAngles.y);
             Assert.That(leftTurn, Is.LessThan(0f));
-            Assert.That(riderObject.transform.position, Is.EqualTo(start), "Turning must take priority over reverse.");
 
-            Press("E");
-            handleMovement.Invoke(movement, new[] { vehicle });
-            Assert.That(Mathf.DeltaAngle(leftTurn, riderObject.transform.eulerAngles.y), Is.GreaterThan(0f));
-            Assert.That(riderObject.transform.position, Is.EqualTo(start), "Turning must stay in place.");
+            Drive("W", "D");
+            Assert.That(Mathf.DeltaAngle(leftTurn, riderObject.transform.eulerAngles.y), Is.GreaterThan(0f),
+                "D should steer right.");
 
-            riderObject.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
-            Press("X");
-            handleMovement.Invoke(movement, new[] { vehicle });
-            Assert.That(riderObject.transform.position.x, Is.LessThan(start.x),
-                "X must reverse opposite the vehicle's facing direction.");
-            Assert.That(Quaternion.Angle(riderObject.transform.rotation, Quaternion.Euler(0f, 90f, 0f)), Is.LessThan(0.01f));
+            Drive("S");
+            Vector3 reverseStart = riderObject.transform.position;
+            for (int i = 0; i < 150; i++)
+            {
+                inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+                handleMovement.Invoke(movement, new[] { vehicle });
+            }
+            Assert.That((float)vehicleSpeedField.GetValue(movement), Is.LessThan(0f),
+                "Holding S should drive backward.");
+            Assert.That((bool)movement.GetType().GetProperty("IsReversing").GetValue(movement), Is.True);
+            Assert.That(Vector3.Dot(riderObject.transform.position - reverseStart, riderObject.transform.forward),
+                Is.LessThan(0f), "Holding S should move the vehicle backward.");
+            float maximumReverseSpeed = (float)movement.GetType()
+                .GetField("moveSpeed", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(movement)
+                * (float)movement.GetType()
+                    .GetField("vehicleSpeedMultiplier", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(movement)
+                * ((float)vehicleType.GetProperty("EngineSpeedMultiplier").GetValue(vehicle)) * 0.5f;
+            Assert.That(Mathf.Abs((float)vehicleSpeedField.GetValue(movement)),
+                Is.EqualTo(maximumReverseSpeed).Within(0.5f), "Reverse speed should cap at half forward speed.");
 
-            Vector3 afterReverse = riderObject.transform.position;
+            float reverseYaw = riderObject.transform.eulerAngles.y;
+            Drive("S", "A");
+            Assert.That(Mathf.DeltaAngle(reverseYaw, riderObject.transform.eulerAngles.y), Is.GreaterThan(0f),
+                "A should steer while reversing.");
+            reverseYaw = riderObject.transform.eulerAngles.y;
+            Drive("S", "D");
+            Assert.That(Mathf.DeltaAngle(reverseYaw, riderObject.transform.eulerAngles.y), Is.LessThan(0f),
+                "D should steer while reversing.");
+
             SetNetworkValue(vehicle, "poweredOn", false);
-            Press("E", "X");
+            Press("W", "A");
             handleMovement.Invoke(movement, new[] { vehicle });
-            Assert.That(riderObject.transform.position, Is.EqualTo(afterReverse));
-            Assert.That(Quaternion.Angle(riderObject.transform.rotation, Quaternion.Euler(0f, 90f, 0f)), Is.LessThan(0.01f));
+            Assert.That((float)vehicleSpeedField.GetValue(movement), Is.EqualTo(0f),
+                "A powered-off vehicle must not move.");
+            Assert.That((bool)movement.GetType().GetProperty("IsBraking").GetValue(movement), Is.False);
+            Assert.That((bool)movement.GetType().GetProperty("IsReversing").GetValue(movement), Is.False);
 
             riderObject.transform.rotation = Quaternion.identity;
-            Press("Q", "W");
+            Vector3 onFootStart = riderObject.transform.position;
+            Press("Q");
             handleMovement.Invoke(movement, new object[] { null });
             float onFootLeft = Mathf.DeltaAngle(0f, riderObject.transform.eulerAngles.y);
             Assert.That(onFootLeft, Is.LessThan(0f), "Q should rotate the player left on foot.");
-            Assert.That(riderObject.transform.position, Is.EqualTo(afterReverse), "The player should rotate in place.");
+            Assert.That(riderObject.transform.position, Is.EqualTo(onFootStart), "The player should rotate in place.");
 
             Press("E");
             handleMovement.Invoke(movement, new object[] { null });
             Assert.That(Mathf.DeltaAngle(onFootLeft, riderObject.transform.eulerAngles.y), Is.GreaterThan(0f),
                 "E should rotate the player right on foot.");
-            Assert.That(riderObject.transform.position, Is.EqualTo(afterReverse));
+            Assert.That(riderObject.transform.position, Is.EqualTo(onFootStart));
         }
         finally
         {

@@ -11,6 +11,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private PlayerInventory inventory;
     private PlayerInteraction playerInteraction;
     private PlayerChat playerChat;
+    private PlayerMovement playerMovement;
     private Vehicle selectedVehicle;
     private bool menuOpen;
     private bool inventoryOpen;
@@ -21,6 +22,9 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private Vector2 playerScrollPosition;
     private Vector2 cargoScrollPosition;
     private bool visualRaised;
+    private ulong lastDrivingVehicleId = Vehicle.NoRider;
+    private bool lastBraking;
+    private bool lastReversing;
 
     public bool IsRidingVehicle => mountedVehicleId.Value != Vehicle.NoRider;
     public bool IsVehicleMenuOpen => menuOpen || inventoryOpen;
@@ -35,13 +39,46 @@ public sealed class VehicleInteraction : NetworkBehaviour
         inventory = GetComponent<PlayerInventory>();
         playerInteraction = GetComponent<PlayerInteraction>();
         playerChat = GetComponent<PlayerChat>();
+        playerMovement = GetComponent<PlayerMovement>();
+    }
+
+    public override void OnNetworkSpawn()
+    {
+        mountedVehicleId.OnValueChanged += OnMountedVehicleChanged;
     }
 
     public override void OnNetworkDespawn()
     {
+        mountedVehicleId.OnValueChanged -= OnMountedVehicleChanged;
+        lastDrivingVehicleId = Vehicle.NoRider;
         if (IsServer && TryGetVehicle(mountedVehicleId.Value, out Vehicle vehicle))
             vehicle.Dismount(playerInteraction);
         if (visualRaised) playerInteraction.SetVehicleRiderHeight(0f);
+    }
+
+    private void OnMountedVehicleChanged(ulong previous, ulong current)
+    {
+        lastDrivingVehicleId = Vehicle.NoRider;
+    }
+
+    internal void ReportDrivingState(Vehicle vehicle, bool braking, bool reversing)
+    {
+        if (!IsSpawned || !IsOwner || vehicle == null || !IsRiding(vehicle)) return;
+        ulong id = vehicle.NetworkObjectId;
+        if (id == lastDrivingVehicleId && braking == lastBraking && reversing == lastReversing) return;
+        lastDrivingVehicleId = id;
+        lastBraking = braking;
+        lastReversing = reversing;
+        SetDrivingStateServerRpc(id, braking, reversing);
+    }
+
+    [ServerRpc]
+    private void SetDrivingStateServerRpc(ulong id, bool braking, bool reversing,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || mountedVehicleId.Value != id
+            || !TryGetVehicle(id, out Vehicle vehicle)) return;
+        vehicle.SetDrivingState(NetworkObjectId, braking, reversing);
     }
 
     private void Update()
@@ -117,10 +154,10 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (IsRidingVehicle && TryGetRiddenVehicle(out Vehicle riddenVehicle))
         {
             GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
-                riddenVehicle.IsOn ? "Riding: WASD drive, X reverse, Q/E turn, I inventory, T power, L lights, F dismount"
+                riddenVehicle.IsOn ? "Driving: W forward, S reverse, A/D steer, I inventory, T power, L lights, F dismount"
                     : "Vehicle off: I inventory, T power, L lights, F dismount");
-            if (riddenVehicle.IsOn)
-                GUI.Label(new Rect(12f, Screen.height - 46f, 650f, 24f), "Hold Q/E to rotate in place.");
+            GUI.Box(new Rect(670f, Screen.height - 72f, 50f, 28f),
+                playerMovement != null && playerMovement.IsReverseGear ? "REV" : "FWD");
         }
         if (Time.unscaledTime < statusUntil)
             GUI.Label(new Rect(12f, Screen.height - 105f, 600f, 28f), status);
@@ -381,6 +418,21 @@ public sealed class VehicleInteraction : NetworkBehaviour
         mountedVehicleId.Value = Vehicle.NoRider;
         TeleportClientRpc(position, vehicle.GetMountRotation().eulerAngles.y, OwnerRpcParams());
         if (!saved) ShowStatusClientRpc("Vehicle position could not be saved; check the host log.", OwnerRpcParams());
+    }
+
+    internal bool IsRiding(Vehicle vehicle)
+    {
+        return vehicle != null && mountedVehicleId.Value == vehicle.NetworkObjectId;
+    }
+
+    internal void DismountForDestroyedVehicle(Vehicle vehicle, Vector3 position)
+    {
+        if (!IsServer || !IsRiding(vehicle))
+            throw new System.InvalidOperationException("The vehicle's rider cannot be safely dismounted.");
+        Quaternion rotation = vehicle.GetMountRotation();
+        Teleport(position, rotation);
+        mountedVehicleId.Value = Vehicle.NoRider;
+        TeleportClientRpc(position, rotation.eulerAngles.y, OwnerRpcParams());
     }
 
     [ClientRpc]

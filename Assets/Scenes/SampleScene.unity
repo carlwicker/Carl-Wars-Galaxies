@@ -873,6 +873,7 @@ MonoBehaviour:
   vehicleName: Bike
   dimensions: {x: 1, y: 1, z: 4}
   cargoSlotCount: 4
+  maximumChassisIntegrity: 400
   color: {r: 0.08, g: 0.28, b: 0.38, a: 1}
 --- !u!1 &2100000011
 GameObject:
@@ -951,6 +952,7 @@ MonoBehaviour:
   vehicleName: Airspeeder
   dimensions: {x: 3, y: 1, z: 5}
   cargoSlotCount: 4
+  maximumChassisIntegrity: 600
   color: {r: 0.55, g: 0.18, b: 0.12, a: 1}
 --- !u!1 &2100000021
 GameObject:
@@ -1029,8 +1031,9 @@ MonoBehaviour:
   vehicleName: HT-77
   dimensions: {x: 5, y: 5, z: 5}
   cargoSlotCount: 4
+  maximumChassisIntegrity: 1000
   powerSlotCount: 8
-  color: {r: 0.32, g: 0.36, b: 0.39, a: 1}
+  color: {r: 0.32, g: 0.32, b: 0.32, a: 1}
   canTowBarge: 1
 --- !u!1 &2100000041
 GameObject:
@@ -1108,7 +1111,8 @@ MonoBehaviour:
   vehicleName: HM-77 Freight Barge
   dimensions: {x: 5, y: 5, z: 15}
   cargoSlotCount: 32
-  color: {r: 0, g: 0, b: 0, a: 1}
+  maximumChassisIntegrity: 1000
+  color: {r: 0.32, g: 0.32, b: 0.32, a: 1}
   hoverRiseSpeed: 1.5
   hoverDropSpeed: 1.5
   isFreightBarge: 1
@@ -1189,6 +1193,7 @@ MonoBehaviour:
   vehicleName: M86
   dimensions: {x: 5, y: 15, z: 5}
   cargoSlotCount: 32
+  maximumChassisIntegrity: 1500
   color: {r: 0.25, g: 0.25, b: 0.28, a: 1}
 --- !u!114 &4500000000000000000
 MonoBehaviour:
