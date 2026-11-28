@@ -48,7 +48,7 @@ Carl Wars Galaxies/
 VehicleAssetLoader.ApplyAssetToVehicle(vehicleComponent, "hover_bike");
 
 // Or use the spawner example
-VehicleSpawnerExample.SpawnVehicleByAssetId("hover_car");
+VehicleSpawnerExample.SpawnVehicleByAssetId("hover_airspeeder");
 ```
 
 ## 📋 Included Vehicles
@@ -56,7 +56,7 @@ VehicleSpawnerExample.SpawnVehicleByAssetId("hover_car");
 | ID | Name | Size | Slots | Role |
 |----|------|------|-------|------|
 | `hover_bike` | Hover Bike | 1×1×4 | 4 | Fast personal transport |
-| `hover_car` | Hover Car | 1×3×5 | 14 | Utility/multi-passenger |
+| `hover_airspeeder` | Airspeeder | 1×3×5 | 14 | Utility/multi-passenger |
 | `scout_speeder` | Scout Speeder | 1×2×3 | 6 | Exploration |
 | `cargo_hauler` | Cargo Hauler | 2×2×6 | 24 | Heavy transport |
 | `big_droid` | HT-77 | 5×5×5 | 32 | Combat/mobile platform |

@@ -8,7 +8,7 @@ using UnityEngine;
 public class VehicleSpawnerExample : MonoBehaviour
 {
     [SerializeField] private GameObject vehiclePrefab;
-    [SerializeField] private string[] vehicleAssetIds = new[] { "hover_bike", "hover_car", "big_droid" };
+    [SerializeField] private string[] vehicleAssetIds = new[] { "hover_bike", "hover_airspeeder", "big_droid" };
     [SerializeField] private Vector3 spawnOffset = Vector3.zero;
 
     private void Start()
@@ -123,8 +123,8 @@ public class VehicleSpawnerExample : MonoBehaviour
         if (GUILayout.Button("Spawn Hover Bike"))
             SpawnVehicleByAssetId("hover_bike");
 
-        if (GUILayout.Button("Spawn Hover Car"))
-            SpawnVehicleByAssetId("hover_car");
+        if (GUILayout.Button("Spawn Airspeeder"))
+            SpawnVehicleByAssetId("hover_airspeeder");
 
         if (GUILayout.Button("Spawn HT-77"))
             SpawnVehicleByAssetId("big_droid");

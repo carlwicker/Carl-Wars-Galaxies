@@ -98,7 +98,7 @@ Result: Vehicle hovers above ground, slight gap prevents clipping
 Vehicle A Position       Vehicle B Position
     at (0,0,0)              at (3,0,0)
    
-   W=1×1×4 (bike)        W=1×3×5 (car)
+   W=1×1×4 (bike)        W=1×3×5 (Airspeeder)
    
    BoxCollider A         BoxCollider B
    ├─ X: -0.5 to 0.5     ├─ X: 2.5 to 3.5

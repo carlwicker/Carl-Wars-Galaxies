@@ -1,7 +1,7 @@
 Vehicle Prototype
 =================
 
-The sample scene contains a bike, car and large droid made from unit cubes.
+The sample scene contains a bike, Airspeeder and large droid made from unit cubes.
 Dimensions are width x height x length (X x Y x Z): 1 x 1 x 4, 1 x 3 x 5
 and 5 x 15 x 5.
 Orange engine cubes and blue power cubes are scattered around the terrain.
@@ -14,7 +14,7 @@ Left-click a cube to select it, then left-click it again within the capsule's
 action circle and choose Pick up. Select and click a vehicle the same way, then
 choose Inventory. Select a player item, then click a vehicle slot to transfer
 one item. Click a filled vehicle slot with no player item selected to take one.
-The bike has 4 cargo slots, the car has 16 and the large droid has 24, in
+The bike has 4 cargo slots, the Airspeeder has 16 and the large droid has 24, in
 addition to one engine slot and one power slot each.
 
 Enter an unoccupied vehicle whether it is on or off, even with empty cube

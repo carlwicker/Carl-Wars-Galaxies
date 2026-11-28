@@ -9,7 +9,7 @@ You now have a **complete JSON-based vehicle asset system** that makes it easy t
    - Central repository for all vehicle definitions
    - Contains 5 pre-defined archetypes:
      - `hover_bike` (1×1×4) - Personal, fast
-     - `hover_car` (1×3×5) - Utility, multi-passenger
+     - `hover_airspeeder` (1×3×5) - Utility, multi-passenger
      - `big_droid` (5×5×5) - Heavy platform
      - `scout_speeder` (1×2×3) - Exploration
      - `cargo_hauler` (2×2×6) - Transport

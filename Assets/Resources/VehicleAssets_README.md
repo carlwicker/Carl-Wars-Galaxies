@@ -216,7 +216,7 @@ Then extend `VehicleAssetData` and `Vehicle.cs` to support these new fields.
 - **Keep IDs lowercase with underscores** for consistency (e.g., `hover_bike`, not `Hover Bike`).
 - **Use descriptive tags** to group vehicles by role (combat, transport, scout, etc.).
 - **Comment your JSON** where non-obvious (use a separate `.jsonc` file or comments in your design docs).
-- **Test new vehicles** with the included archetypes (hover_bike, hover_car, big_droid) first.
+- **Test new vehicles** with the included archetypes (hover_bike, hover_airspeeder, big_droid) first.
 - **Version your assets** in source control so changes can be reviewed and reverted.
 
 ## Troubleshooting

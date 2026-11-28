@@ -28,8 +28,8 @@
       "cost": 50000
     },
     {
-      "id": "hover_car",
-      "name": "Hover Car",
+      "id": "hover_airspeeder",
+      "name": "Airspeeder",
       "description": "Multi-passenger/utility transport and resource hauling",
       "dimensions": {
         "width": 1,

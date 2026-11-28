@@ -18,8 +18,8 @@
 
 ---
 
-### 🚙 Hover Car
-- **ID:** `hover_car`
+### 🚀 Airspeeder
+- **ID:** `hover_airspeeder`
 - **Size:** 1×3×5 cubes
 - **Cargo Slots:** 14
 - **Role:** Multi-passenger, utility transport
@@ -103,7 +103,7 @@ The vehicle energy bar shows the percentage of total slot capacity, including em
 | Vehicle | Color | Hex |
 |---------|-------|-----|
 | Hover Bike | (0.08, 0.28, 0.38) | #142C61 |
-| Hover Car | (0.12, 0.35, 0.42) | #1F596B |
+| Airspeeder | (0.12, 0.35, 0.42) | #1F596B |
 | HT-77 | (0.25, 0.25, 0.28) | #404047 |
 | Scout Speeder | (0.1, 0.5, 0.3) | #198047 |
 | Cargo Hauler | (0.4, 0.3, 0.1) | #664C1A |

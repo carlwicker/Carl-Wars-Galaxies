@@ -117,7 +117,7 @@ Ready to use out-of-the-box:
 | ID | Name | Size | Slots | Role |
 |----|------|------|-------|------|
 | `hover_bike` | Hover Bike | 1×1×4 | 4 | Fast personal |
-| `hover_car` | Hover Car | 1×3×5 | 14 | Utility |
+| `hover_airspeeder` | Airspeeder | 1×3×5 | 14 | Utility |
 | `scout_speeder` | Scout Speeder | 1×2×3 | 6 | Exploration |
 | `cargo_hauler` | Cargo Hauler | 2×2×6 | 24 | Transport |
 | `big_droid` | HT-77 | 5×5×5 | 32 | Combat/Platform |
@@ -274,7 +274,7 @@ VehicleAssetLoader.LoadAssets();
 VehicleAssetLoader.ApplyAssetToVehicle(vehicleComponent, "hover_bike");
 
 // Get asset data
-if (VehicleAssetLoader.TryGetVehicleAsset("hover_car", out var asset))
+if (VehicleAssetLoader.TryGetVehicleAsset("hover_airspeeder", out var asset))
 {
     Debug.Log($"Name: {asset.name}");
 }

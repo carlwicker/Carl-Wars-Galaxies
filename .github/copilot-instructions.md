@@ -37,7 +37,7 @@ RideableBike.cs → Refactor
 
 BikeInventory.cs → Refactor
 
-Primitive cube vehicles (1x1x4 bike, 1x3x5 car, 5x15x5 big droid) with dedicated Engine Cube and Power Cube slots, cargo slots, and active hover physics when turned ON or ridden.	Link Engine/Power Cube stats to craftable resource quality (speed, hover height, battery drain, cargo capacity).
+Primitive cube vehicles (1x1x4 bike, 1x3x5 Airspeeder, 5x15x5 big droid) with dedicated Engine Cube and Power Cube slots, cargo slots, and active hover physics when turned ON or ridden.	Link Engine/Power Cube stats to craftable resource quality (speed, hover height, battery drain, cargo capacity).
 World & Spawning	
 SampleScene.unity
 
@@ -63,7 +63,7 @@ Hover Bike	1 x 1 x 4
 1x Power Cube
 
 4	Fast personal reconnaissance and light courier transport.
-Hover Car / Speeder	1 x 3 x 5	
+Airspeeder	1 x 3 x 5	
 1x Engine Cube
 
 
