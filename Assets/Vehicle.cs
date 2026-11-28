@@ -25,6 +25,8 @@ public sealed class Vehicle : NetworkBehaviour
     [SerializeField] private Color color = new Color(0.08f, 0.28f, 0.38f);
     [SerializeField, Min(0.1f)] private float hoverRiseSpeed = 3f;
     [SerializeField, Min(0.1f)] private float hoverDropSpeed = 2f;
+    [SerializeField] private bool canTowBarge;
+    [SerializeField] private bool isFreightBarge;
 
     private readonly NetworkVariable<bool> ready = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> engineInstalled = new NetworkVariable<bool>();
@@ -40,6 +42,8 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<ulong> riderId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkVariable<Vector3> parkedPosition = new NetworkVariable<Vector3>();
     private readonly NetworkVariable<float> parkedYaw = new NetworkVariable<float>();
+    private readonly NetworkVariable<ulong> towedBargeId = new NetworkVariable<ulong>(NoRider);
+    private readonly NetworkVariable<ulong> towingVehicleId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkList<InventorySlot> cargo = new NetworkList<InventorySlot>();
     private readonly NetworkList<InventorySlot> extraPowerSlots = new NetworkList<InventorySlot>();
     private Transform geometry;
@@ -58,6 +62,7 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly RaycastHit[] dustGroundHits = new RaycastHit[32];
     private float dustEmissionRemainder;
     private Material material;
+    private Material hitchMaterial;
     private float nextPositionSave;
     private Vector3 lastSavedPosition;
     private float lastSavedYaw;
@@ -67,6 +72,7 @@ public sealed class Vehicle : NetworkBehaviour
     private bool energySavePending;
     private bool hasRiderSample;
     private Vector3 previousRiderPosition;
+    private ulong recentlyDetachedBargeId = NoRider;
 
     public string VehicleName => vehicleName;
     public bool IsReady => ready.Value;
@@ -97,6 +103,9 @@ public sealed class Vehicle : NetworkBehaviour
     public bool IsOn => poweredOn.Value;
     public bool HeadlightsOn => headlightsOn.Value;
     public bool IsOccupied => riderId.Value != NoRider;
+    public bool IsFreightBarge => isFreightBarge;
+    public bool CanTowBarge => canTowBarge;
+    public bool HasTowedBarge => towedBargeId.Value != NoRider;
     public float RiderHeight => dimensions.y + currentHoverHeight;
     public int CargoSlotCount => cargoSlotCount;
     public int PowerSlotCount => IsSpawned && networkPowerSlotCount.Value > 0
@@ -187,6 +196,8 @@ public sealed class Vehicle : NetworkBehaviour
         color = assetColor;
         hoverRiseSpeed = assetHoverRiseSpeed;
         hoverDropSpeed = assetHoverDropSpeed;
+        canTowBarge = id == "big_droid";
+        isFreightBarge = id == "hm77";
 
         if (visuals == null || bodyCollider == null || material == null || nameplate == null)
         {
@@ -226,13 +237,28 @@ public sealed class Vehicle : NetworkBehaviour
         nameplateStyle.Refresh();
         nameplate.transform.localPosition = new Vector3(0f, dimensions.y + 1.5f, 0f);
         nameplate.transform.localScale = Vector3.one * 0.1f;
+        if (canTowBarge || isFreightBarge)
+        {
+            if (hitchMaterial == null)
+                hitchMaterial = new Material(material.shader) { color = new Color(0.7f, 0.7f, 0.7f) };
+            GameObject hitch = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            hitch.name = "Hitch Point";
+            hitch.transform.SetParent(visuals, false);
+            hitch.transform.localPosition = new Vector3(0f, 0.5f,
+                (isFreightBarge ? 1f : -1f) * (dimensions.z * 0.5f + 0.3f));
+            hitch.transform.localScale = new Vector3(0.6f, 0.4f, 0.6f);
+            Collider hitchCollider = hitch.GetComponent<Collider>();
+            hitchCollider.enabled = false;
+            Destroy(hitchCollider);
+            hitch.GetComponent<Renderer>().sharedMaterial = hitchMaterial;
+        }
     }
 
     public override void OnNetworkSpawn()
     {
         riderId.OnValueChanged += OnRiderChanged;
         RefreshRiderCollision();
-        if (IsClient)
+        if (IsClient && !isFreightBarge)
         {
             CreateHeadlights();
             headlightsOn.OnValueChanged += OnHeadlightsChanged;
@@ -306,6 +332,7 @@ public sealed class Vehicle : NetworkBehaviour
             }
             lastSavedPosition = parkedPosition.Value;
             lastSavedYaw = parkedYaw.Value;
+            transform.SetPositionAndRotation(parkedPosition.Value, Quaternion.Euler(0f, parkedYaw.Value, 0f));
             ready.Value = true;
         }
         catch (IOException exception) { ReportSaveError("load", exception); }
@@ -316,6 +343,18 @@ public sealed class Vehicle : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        if (IsServer)
+        {
+            if (isFreightBarge && towingVehicleId.Value != NoRider && ready.Value)
+                TrySave(CreateSave());
+            if (TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge))
+            {
+                barge.TrySave(barge.CreateSave());
+                barge.towingVehicleId.Value = NoRider;
+            }
+            if (TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
+                tractor.towedBargeId.Value = NoRider;
+        }
         if (IsServer && ready.Value && energySavePending)
             TrySave(CreateSave());
         riderId.OnValueChanged -= OnRiderChanged;
@@ -376,11 +415,24 @@ public sealed class Vehicle : NetworkBehaviour
         else
         {
             hasRiderSample = false;
-            transform.SetPositionAndRotation(parkedPosition.Value, Quaternion.Euler(0f, parkedYaw.Value, 0f));
+            if (IsServer && isFreightBarge && TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
+            {
+                if (TryCalculateBargePose(tractor.transform.position, tractor.transform.rotation,
+                    out Vector3 position, out Quaternion rotation))
+                {
+                    transform.SetPositionAndRotation(position, rotation);
+                    parkedPosition.Value = position;
+                    parkedYaw.Value = rotation.eulerAngles.y;
+                    SaveMovedPosition();
+                }
+            }
+            else
+                transform.SetPositionAndRotation(parkedPosition.Value, Quaternion.Euler(0f, parkedYaw.Value, 0f));
         }
 
         if (IsServer)
         {
+            if (canTowBarge && !HasTowedBarge) TryAttachNearbyBarge();
             if (poweredOn.Value)
             {
                 ConsumeEnergy(Time.deltaTime, distanceTravelled);
@@ -392,8 +444,15 @@ public sealed class Vehicle : NetworkBehaviour
             }
         }
 
-        float targetHoverHeight = poweredOn.Value ? HoverHeight : 0f;
-        if (Mathf.Abs(currentHoverHeight - targetHoverHeight) > 0.001f)
+        Vehicle towingVehicle = null;
+        bool hasTractor = isFreightBarge && TryGetLinkedVehicle(towingVehicleId.Value, out towingVehicle);
+        bool hovering = poweredOn.Value || (hasTractor && towingVehicle.IsOn);
+        float targetHoverHeight = hovering ? HoverHeight : 0f;
+        if (hasTractor)
+        {
+            currentHoverHeight = towingVehicle.currentHoverHeight;
+        }
+        else if (Mathf.Abs(currentHoverHeight - targetHoverHeight) > 0.001f)
         {
             float speed = targetHoverHeight > currentHoverHeight ? hoverRiseSpeed : hoverDropSpeed;
             currentHoverHeight = Mathf.MoveTowards(currentHoverHeight, targetHoverHeight, speed * Time.deltaTime);
@@ -404,7 +463,7 @@ public sealed class Vehicle : NetworkBehaviour
         }
 
         geometry.localPosition = Vector3.up * currentHoverHeight;
-        hoverEffectAmount = Mathf.MoveTowards(hoverEffectAmount, poweredOn.Value ? 1f : 0f, 2f * Time.deltaTime);
+        hoverEffectAmount = Mathf.MoveTowards(hoverEffectAmount, hovering ? 1f : 0f, 2f * Time.deltaTime);
         float swayAmount = hoverEffectAmount * Mathf.Clamp01(currentHoverHeight / HoverHeight);
         visuals.localPosition = new Vector3(
             Mathf.Sin(Time.time * 1.2f) * 0.04f * swayAmount,
@@ -446,7 +505,7 @@ public sealed class Vehicle : NetworkBehaviour
 
     private void OnGUI()
     {
-        if (!IsSpawned || !ready.Value) return;
+        if (!IsSpawned || !ready.Value || isFreightBarge) return;
         Camera hudCamera = Camera.main;
         if (hudCamera == null) return;
         Vector3 screenPosition = hudCamera.WorldToScreenPoint(
@@ -730,7 +789,7 @@ public sealed class Vehicle : NetworkBehaviour
 
     public bool TrySetPower(bool value, ulong requesterId)
     {
-        if (!IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)
+        if (isFreightBarge || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)
             || (value && (!HasEngine || !HasPower || EnergyRemaining <= 0f))) return false;
         HostInventoryStore.SavedVehicle state = CreateSave();
         state.isOn = value;
@@ -742,14 +801,14 @@ public sealed class Vehicle : NetworkBehaviour
 
     public bool TryToggleHeadlights(ulong requesterId)
     {
-        if (!IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
+        if (isFreightBarge || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
         headlightsOn.Value = !headlightsOn.Value;
         return true;
     }
 
     public bool TryMount(PlayerInteraction player)
     {
-        if (!IsServer || !IsReady || IsOccupied) return false;
+        if (isFreightBarge || !IsServer || !IsReady || IsOccupied) return false;
         riderId.Value = player.NetworkObjectId;
         return true;
     }
@@ -808,6 +867,164 @@ public sealed class Vehicle : NetworkBehaviour
         ignoredRiderColliders = null;
     }
 
+    private bool TryGetLinkedVehicle(ulong id, out Vehicle vehicle)
+    {
+        vehicle = null;
+        return id != NoRider && NetworkManager != null
+            && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(id, out NetworkObject obj)
+            && obj != null && obj.TryGetComponent(out vehicle) && vehicle.IsReady;
+    }
+
+    private Vector3 HitchPosition(Vector3 position, Quaternion rotation, bool front)
+    {
+        return position + rotation * new Vector3(0f, 0f,
+            (front ? 1f : -1f) * (dimensions.z * 0.5f + 0.3f));
+    }
+
+    private void TryAttachNearbyBarge()
+    {
+        Vector3 rear = HitchPosition(transform.position, transform.rotation, false);
+        if (recentlyDetachedBargeId != NoRider)
+        {
+            if (TryGetLinkedVehicle(recentlyDetachedBargeId, out Vehicle detached))
+            {
+                Vector3 separation = detached.HitchPosition(detached.transform.position, detached.transform.rotation, true) - rear;
+                separation.y = 0f;
+                if (separation.sqrMagnitude <= 1.5f * 1.5f) return;
+            }
+            recentlyDetachedBargeId = NoRider;
+        }
+        foreach (NetworkObject obj in NetworkManager.SpawnManager.SpawnedObjects.Values)
+        {
+            if (obj == null || !obj.TryGetComponent(out Vehicle barge) || !barge.isFreightBarge
+                || !barge.IsReady || barge.towingVehicleId.Value != NoRider) continue;
+            if (!IsBargeInHitchRange(barge)) continue;
+            if (!barge.TryCalculateBargePose(transform.position, transform.rotation, out Vector3 position,
+                    out Quaternion rotation, this)
+                || !barge.IsBargePoseClear(position, rotation, this)) continue;
+            if (Physics.ComputePenetration(barge.bodyCollider, position + Vector3.up * barge.currentHoverHeight, rotation,
+                    bodyCollider, geometry.position, transform.rotation, out _, out _)) continue;
+            barge.towingVehicleId.Value = NetworkObjectId;
+            towedBargeId.Value = barge.NetworkObjectId;
+            break;
+        }
+    }
+
+    private bool IsBargeInHitchRange(Vehicle barge)
+    {
+        Vector3 rear = HitchPosition(transform.position, transform.rotation, false);
+        Vector3 difference = barge.HitchPosition(barge.transform.position, barge.transform.rotation, true) - rear;
+        if (Mathf.Abs(difference.y) > 2f) return false;
+        difference.y = 0f;
+        return difference.sqrMagnitude <= 0.75f * 0.75f
+            && Vector3.Dot(transform.forward, barge.transform.forward) >= 0.94f;
+    }
+
+    public bool TryDetachBarge(ulong requesterId)
+    {
+        if (!IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)
+            || !TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge)) return false;
+        if (!barge.TrySave(barge.CreateSave())) return false;
+        recentlyDetachedBargeId = barge.NetworkObjectId;
+        barge.towingVehicleId.Value = NoRider;
+        towedBargeId.Value = NoRider;
+        return true;
+    }
+
+    private bool TryCalculateBargePose(Vector3 tractorPosition, Quaternion tractorRotation,
+        out Vector3 position, out Quaternion rotation, Vehicle tractor = null)
+    {
+        position = transform.position;
+        rotation = transform.rotation;
+        if (tractor == null && !TryGetLinkedVehicle(towingVehicleId.Value, out tractor)) return false;
+        Vector3 hitch = tractor.HitchPosition(tractorPosition, tractorRotation, false);
+        Vector3 direction = hitch - transform.position;
+        direction.y = 0f;
+        if (direction.sqrMagnitude < 0.0001f) return false;
+        direction.Normalize();
+        rotation = Quaternion.LookRotation(direction, Vector3.up);
+        position = hitch - direction * (dimensions.z * 0.5f + 0.3f);
+        if (!TryGetBargeGroundHeight(position, out float height)) return false;
+        position.y = height;
+        return true;
+    }
+
+    private bool TryGetBargeGroundHeight(Vector3 position, out float height)
+    {
+        height = float.NegativeInfinity;
+        foreach (RaycastHit hit in Physics.RaycastAll(position + Vector3.up * 100f, Vector3.down, 200f,
+                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+        {
+            if ((hit.collider.GetComponent<GroundGrid>() != null || hit.collider is TerrainCollider)
+                && hit.point.y > height)
+                height = hit.point.y;
+        }
+        return height != float.NegativeInfinity || TryGetGroundHeight(position, out height);
+    }
+
+    private bool IsBargePoseClear(Vector3 position, Quaternion rotation, Vehicle tractor)
+    {
+        Vector3 oldGeometryPosition = geometry.position;
+        Vector3 newGeometryPosition = position + Vector3.up * currentHoverHeight;
+        Vector3 halfExtents = Vector3.Scale(bodyCollider.size, geometry.lossyScale) * 0.5f;
+        Vector3 center = newGeometryPosition + rotation * Vector3.Scale(bodyCollider.center, geometry.lossyScale);
+        Collider[] overlaps = Physics.OverlapBox(center, halfExtents, rotation, ~0, QueryTriggerInteraction.Ignore);
+        foreach (Collider obstacle in overlaps)
+        {
+            if (obstacle == null || obstacle.transform.IsChildOf(transform)
+                || obstacle.transform.IsChildOf(tractor.transform)
+                || obstacle.GetComponent<GroundGrid>() != null || obstacle is TerrainCollider) continue;
+            if (Physics.ComputePenetration(bodyCollider, newGeometryPosition, rotation,
+                    obstacle, obstacle.transform.position, obstacle.transform.rotation, out _, out float newDepth)
+                && (!Physics.ComputePenetration(bodyCollider, oldGeometryPosition, transform.rotation,
+                        obstacle, obstacle.transform.position, obstacle.transform.rotation, out _, out float oldDepth)
+                    || newDepth > oldDepth + 0.001f))
+                return false;
+        }
+        Vector3 displacement = newGeometryPosition - oldGeometryPosition;
+        float distance = displacement.magnitude;
+        if (distance > 0.001f)
+        {
+            Vector3 oldCenter = oldGeometryPosition + transform.rotation * Vector3.Scale(bodyCollider.center, geometry.lossyScale);
+            foreach (RaycastHit hit in Physics.BoxCastAll(oldCenter, halfExtents, displacement / distance,
+                         transform.rotation, distance, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.collider == null || hit.collider.transform.IsChildOf(transform)
+                    || hit.collider.transform.IsChildOf(tractor.transform)
+                    || hit.collider.GetComponent<GroundGrid>() != null || hit.collider is TerrainCollider
+                    || hit.distance <= 0.001f)
+                    continue;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private bool IsBargeMovementClear(Vector3 tractorPosition, Quaternion tractorRotation)
+    {
+        if (!TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge)) return true;
+        if (!barge.TryCalculateBargePose(tractorPosition, tractorRotation, out Vector3 position,
+                out Quaternion rotation, this) || !barge.IsBargePoseClear(position, rotation, this))
+            return false;
+        Vector3 bargeGeometryPosition = position + Vector3.up * barge.currentHoverHeight;
+        Vector3 tractorGeometryPosition = tractorPosition + Vector3.up * currentHoverHeight;
+        return !Physics.ComputePenetration(barge.bodyCollider, bargeGeometryPosition, rotation,
+            bodyCollider, tractorGeometryPosition, tractorRotation, out _, out _);
+    }
+
+    private void SaveMovedPosition()
+    {
+        if (Time.time < nextPositionSave
+            || ((parkedPosition.Value - lastSavedPosition).sqrMagnitude <= 0.01f
+                && Mathf.Abs(Mathf.DeltaAngle(lastSavedYaw, parkedYaw.Value)) <= 1f)) return;
+        nextPositionSave = Time.time + 1f;
+        if (TrySave(CreateSave()))
+        {
+            lastSavedPosition = parkedPosition.Value;
+            lastSavedYaw = parkedYaw.Value;
+        }
+    }
+
     public Quaternion ConstrainRiderRotation(CharacterController rider, Quaternion desiredRotation)
     {
         Physics.SyncTransforms();
@@ -820,6 +1037,9 @@ public sealed class Vehicle : NetworkBehaviour
         for (int i = 1; i <= steps; i++)
         {
             Quaternion candidate = Quaternion.Euler(0f, current.eulerAngles.y + angle * i / steps, 0f);
+            Vector3 tractorPosition = position - Vector3.up * currentHoverHeight;
+            if (!IsBargeMovementClear(tractorPosition, candidate))
+                return Quaternion.Euler(0f, current.eulerAngles.y + angle * (i - 1) / steps, 0f);
             Vector3 center = position + candidate * Vector3.Scale(bodyCollider.center, geometry.lossyScale);
             Collider[] overlaps = Physics.OverlapBox(center, halfExtents, candidate,
                 ~0, QueryTriggerInteraction.Ignore);
@@ -869,6 +1089,19 @@ public sealed class Vehicle : NetworkBehaviour
             }
             distance = Mathf.Min(distance, Mathf.Max(0f, hit.distance - clearance));
         }
+        if (TryGetLinkedVehicle(towedBargeId.Value, out _))
+        {
+            float allowed = 0f;
+            int steps = Mathf.CeilToInt(distance / 0.1f);
+            Vector3 tractorPosition = position - Vector3.up * currentHoverHeight;
+            for (int i = 1; i <= steps; i++)
+            {
+                float candidate = distance * i / steps;
+                if (!IsBargeMovementClear(tractorPosition + direction * candidate, rotation)) break;
+                allowed = candidate;
+            }
+            distance = allowed;
+        }
         return direction * distance;
     }
 
@@ -876,6 +1109,7 @@ public sealed class Vehicle : NetworkBehaviour
     {
         Quaternion rotation = Quaternion.Euler(0f, rider.transform.eulerAngles.y, 0f);
         Vector3 position = RiderGeometryPosition(rider);
+        if (!IsBargeMovementClear(position - Vector3.up * currentHoverHeight, rotation)) return false;
         Vector3 previousGeometryPosition = position + previousPosition - rider.transform.position;
         Vector3 halfExtents = Vector3.Scale(bodyCollider.size, geometry.lossyScale) * 0.5f;
         Vector3 center = position + rotation * Vector3.Scale(bodyCollider.center, geometry.lossyScale);
@@ -907,6 +1141,8 @@ public sealed class Vehicle : NetworkBehaviour
         return obstacle != null && obstacle != bodyCollider
             && !obstacle.transform.IsChildOf(transform)
             && !obstacle.transform.IsChildOf(rider.transform)
+            && !(TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge)
+                && obstacle.transform.IsChildOf(barge.transform))
             && !Physics.GetIgnoreLayerCollision(bodyCollider.gameObject.layer, obstacle.gameObject.layer)
             && !Physics.GetIgnoreCollision(bodyCollider, obstacle);
     }
@@ -983,6 +1219,7 @@ public sealed class Vehicle : NetworkBehaviour
         cargo.Dispose();
         extraPowerSlots.Dispose();
         if (material != null) Destroy(material);
+        if (hitchMaterial != null) Destroy(hitchMaterial);
         base.OnDestroy();
     }
 }

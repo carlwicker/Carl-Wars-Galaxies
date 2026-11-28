@@ -14,6 +14,7 @@ public class VehicleCollisionTests
     private Component vehicle;
     private Component manager;
     private GameObject mountedPlayer;
+    private GameObject bargeObject;
     private Scene testScene;
     private Scene emptyScene;
     private CharacterController rider;
@@ -42,6 +43,7 @@ public class VehicleCollisionTests
         if (manager != null)
             manager.GetType().GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(manager, new object[] { false });
         UnityEngine.Object.Destroy(mountedPlayer);
+        UnityEngine.Object.Destroy(bargeObject);
         UnityEngine.Object.Destroy(obstacle);
         UnityEngine.Object.Destroy(riderObject);
         UnityEngine.Object.Destroy(vehicleObject);
@@ -89,7 +91,8 @@ public class VehicleCollisionTests
         foreach (UnityEngine.Object candidate in UnityEngine.Object.FindObjectsByType(vehicleType))
         {
             Component component = (Component)candidate;
-            if ((bool)vehicleType.GetProperty("IsReady").GetValue(component))
+            if ((bool)vehicleType.GetProperty("IsReady").GetValue(component)
+                && !(bool)vehicleType.GetProperty("IsFreightBarge").GetValue(component))
             {
                 sceneVehicle = component;
                 break;
@@ -197,7 +200,8 @@ public class VehicleCollisionTests
         foreach (UnityEngine.Object candidate in UnityEngine.Object.FindObjectsByType(vehicleType))
         {
             Component component = (Component)candidate;
-            if (!(bool)vehicleType.GetProperty("IsReady").GetValue(component)) continue;
+            if (!(bool)vehicleType.GetProperty("IsReady").GetValue(component)
+                || (bool)vehicleType.GetProperty("IsFreightBarge").GetValue(component)) continue;
             if (sceneVehicle == null) sceneVehicle = component;
             else { otherVehicle = component; break; }
         }
@@ -417,6 +421,85 @@ public class VehicleCollisionTests
         Assert.That((int)vehicleType.GetProperty("PowerSlotCount").GetValue(vehicle), Is.EqualTo(8));
         apply.Invoke(null, new object[] { vehicle, "m86" });
         Assert.That((int)vehicleType.GetProperty("PowerSlotCount").GetValue(vehicle), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void FreightBargeAssetIsUnpoweredCargoWithFrontHitch()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "hm77" });
+        Assert.That((bool)vehicleType.GetProperty("IsFreightBarge").GetValue(vehicle), Is.True);
+        Assert.That((int)vehicleType.GetProperty("CargoSlotCount").GetValue(vehicle), Is.EqualTo(32));
+        BoxCollider body = vehicleObject.GetComponentInChildren<BoxCollider>();
+        Assert.That(body.size, Is.EqualTo(new Vector3(5f, 5f, 15f)));
+        Transform hitch = vehicleObject.transform.Find("Vehicle Geometry/Vehicle Visuals/Hitch Point");
+        Assert.That(hitch, Is.Not.Null);
+        Assert.That(hitch.localPosition.z, Is.GreaterThan(body.size.z * 0.5f));
+        Assert.That((bool)vehicleType.GetMethod("TryMount").Invoke(vehicle, new object[] { null }), Is.False);
+        Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(vehicle, new object[] { true, 0UL }), Is.False);
+    }
+
+    [Test]
+    public void AutomaticHitchRequiresCloseAlignedConnectionPoints()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo apply = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        apply.Invoke(null, new object[] { vehicle, "big_droid" });
+        bargeObject = new GameObject("Test Barge");
+        Component barge = bargeObject.AddComponent(vehicleType);
+        apply.Invoke(null, new object[] { barge, "hm77" });
+        MethodInfo inRange = vehicleType.GetMethod("IsBargeInHitchRange", BindingFlags.Instance | BindingFlags.NonPublic);
+        bargeObject.transform.position = origin + Vector3.back * 10.6f;
+        Assert.That((bool)inRange.Invoke(vehicle, new object[] { barge }), Is.True);
+        bargeObject.transform.position += Vector3.back;
+        Assert.That((bool)inRange.Invoke(vehicle, new object[] { barge }), Is.False);
+        bargeObject.transform.position = origin + Vector3.forward * 5f;
+        bargeObject.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+        Assert.That((bool)inRange.Invoke(vehicle, new object[] { barge }), Is.False);
+    }
+
+    [Test]
+    public void BargeFollowsHitchAndArticulatesOnTurns()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo apply = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        apply.Invoke(null, new object[] { vehicle, "big_droid" });
+        bargeObject = new GameObject("Test Barge");
+        bargeObject.transform.position = origin;
+        Component barge = bargeObject.AddComponent(vehicleType);
+        apply.Invoke(null, new object[] { barge, "hm77" });
+        obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        obstacle.transform.position = origin + Vector3.down * 0.5f;
+        obstacle.transform.localScale = new Vector3(50f, 1f, 50f);
+        Physics.SyncTransforms();
+
+        MethodInfo pose = vehicleType.GetMethod("TryCalculateBargePose", BindingFlags.Instance | BindingFlags.NonPublic);
+        Vector3 tractorPosition = origin + new Vector3(2f, 0f, 11.2f);
+        object[] args = { tractorPosition, Quaternion.identity, Vector3.zero, Quaternion.identity, vehicle };
+        Assert.That((bool)pose.Invoke(barge, args), Is.True);
+        Vector3 position = (Vector3)args[2];
+        Quaternion rotation = (Quaternion)args[3];
+        Vector3 rearHitch = tractorPosition + Vector3.back * 2.8f;
+        Vector3 frontHitch = position + rotation * Vector3.forward * 7.8f;
+        Assert.That(Vector3.Distance(frontHitch, rearHitch), Is.LessThan(0.001f));
+        Assert.That(Quaternion.Angle(rotation, Quaternion.identity), Is.GreaterThan(1f));
+        Assert.That(position.y, Is.EqualTo(origin.y).Within(0.001f));
+
+        GameObject wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        try
+        {
+            wall.transform.position = origin + new Vector3(0f, 1f, 9f);
+            wall.transform.localScale = new Vector3(8f, 2f, 0.25f);
+            Physics.SyncTransforms();
+            MethodInfo clear = vehicleType.GetMethod("IsBargePoseClear", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That((bool)clear.Invoke(barge, new object[] { origin + Vector3.forward * 2f, Quaternion.identity, vehicle }),
+                Is.False, "The trailer must not move through a wall.");
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(wall);
+        }
     }
 
     [Test]

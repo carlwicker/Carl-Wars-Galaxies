@@ -115,9 +115,13 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (menuOpen && selectedVehicle != null) DrawMenu();
         if (inventoryOpen && selectedVehicle != null) DrawInventory();
         if (IsRidingVehicle && TryGetRiddenVehicle(out Vehicle riddenVehicle))
+        {
             GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
                 riddenVehicle.IsOn ? "Riding vehicle: WASD to drive, I for inventory, T for power, L for headlights, E to dismount"
                     : "Vehicle is off: I for inventory, T for power, L for headlights, E to dismount");
+            if (riddenVehicle.CanTowBarge && riddenVehicle.IsOn)
+                GUI.Label(new Rect(12f, Screen.height - 46f, 650f, 24f), "Hold Left Shift with movement to reverse toward the barge.");
+        }
         if (Time.unscaledTime < statusUntil)
             GUI.Label(new Rect(12f, Screen.height - 105f, 600f, 28f), status);
     }
@@ -126,20 +130,27 @@ public sealed class VehicleInteraction : NetworkBehaviour
     {
         Rect panel = new Rect(
             Mathf.Clamp(menuPosition.x, 0f, Mathf.Max(0f, Screen.width - 200f)),
-            Mathf.Clamp(menuPosition.y, 0f, Mathf.Max(0f, Screen.height - 190f)),
-            200f, 190f);
+            Mathf.Clamp(menuPosition.y, 0f, Mathf.Max(0f, Screen.height - 225f)),
+            200f, 225f);
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label(selectedVehicle.VehicleName);
-        if ((!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
+        if (!selectedVehicle.IsFreightBarge && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
             && GUILayout.Button(selectedVehicle.IsOn ? "Turn off" : "Turn on"))
         {
             SetPowerServerRpc(selectedVehicle.NetworkObjectId, !selectedVehicle.IsOn);
             menuOpen = false;
         }
-        if ((!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
+        if (!selectedVehicle.IsFreightBarge && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
             && GUILayout.Button(selectedVehicle.HeadlightsOn ? "Turn lights off" : "Turn lights on"))
         {
             ToggleSelectedHeadlights();
+        }
+        if (selectedVehicle.HasTowedBarge
+            && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
+            && GUILayout.Button("Disconnect barge"))
+        {
+            DetachBargeServerRpc(selectedVehicle.NetworkObjectId);
+            menuOpen = false;
         }
         if (IsRidingVehicle)
         {
@@ -147,7 +158,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         }
         else
         {
-            if (GUILayout.Button("Enter Transport"))
+            if (!selectedVehicle.IsFreightBarge && GUILayout.Button("Enter Transport"))
             {
                 MountServerRpc(selectedVehicle.NetworkObjectId);
                 menuOpen = false;
@@ -212,24 +223,27 @@ public sealed class VehicleInteraction : NetworkBehaviour
         GUI.EndScrollView();
 
         Rect cargoViewport = new Rect(panel.x + 420f, panel.y + 58f, 350f, height - 108f);
-        int dedicatedRows = (selectedVehicle.PowerSlotCount + 2) / 2;
+        int dedicatedRows = selectedVehicle.IsFreightBarge ? 0 : (selectedVehicle.PowerSlotCount + 2) / 2;
         float cargoHeaderY = 26f + dedicatedRows * 92f;
         int cargoRows = (selectedVehicle.CargoSlotCount + 2) / 3;
         Rect cargoContent = new Rect(0f, 0f, 318f, cargoHeaderY + 25f + cargoRows * 92f);
         cargoScrollPosition = GUI.BeginScrollView(cargoViewport, cargoScrollPosition, cargoContent);
-        GUI.Label(new Rect(0f, 0f, 318f, 24f), "Dedicated slots");
-        DrawVehicleSlot(new Rect(0f, 26f, 150f, 86f), 0,
-            selectedVehicle.HasEngine ? $"Engine Cube\n{selectedVehicle.EngineSpeedMultiplier * 100f:0}% speed" : "Engine (empty)",
-            selectedVehicle.HasEngine ? "engine_cube" : null);
-        for (int i = 0; i < selectedVehicle.PowerSlotCount; i++)
+        if (!selectedVehicle.IsFreightBarge)
         {
-            InventorySlot power = selectedVehicle.GetPowerSlot(i);
-            int position = i + 1;
-            string label = power.Count > 0
-                ? $"Power Cube {i + 1}\nQ{power.Quality}\n{Mathf.Max(0f, Vehicle.MaximumEnergy - power.EnergyUsed):0}% energy"
-                : $"Power {i + 1} (empty)";
-            DrawVehicleSlot(new Rect((position % 2) * 160f, 26f + (position / 2) * 92f, 150f, 86f),
-                i + 1, label, power.Count > 0 ? "power_cube" : null);
+            GUI.Label(new Rect(0f, 0f, 318f, 24f), "Dedicated slots");
+            DrawVehicleSlot(new Rect(0f, 26f, 150f, 86f), 0,
+                selectedVehicle.HasEngine ? $"Engine Cube\n{selectedVehicle.EngineSpeedMultiplier * 100f:0}% speed" : "Engine (empty)",
+                selectedVehicle.HasEngine ? "engine_cube" : null);
+            for (int i = 0; i < selectedVehicle.PowerSlotCount; i++)
+            {
+                InventorySlot power = selectedVehicle.GetPowerSlot(i);
+                int position = i + 1;
+                string label = power.Count > 0
+                    ? $"Power Cube {i + 1}\nQ{power.Quality}\n{Mathf.Max(0f, Vehicle.MaximumEnergy - power.EnergyUsed):0}% energy"
+                    : $"Power {i + 1} (empty)";
+                DrawVehicleSlot(new Rect((position % 2) * 160f, 26f + (position / 2) * 92f, 150f, 86f),
+                    i + 1, label, power.Count > 0 ? "power_cube" : null);
+            }
         }
         GUI.Label(new Rect(0f, cargoHeaderY, 318f, 24f), "Cargo");
         for (int i = 0; i < selectedVehicle.CargoSlotCount; i++)
@@ -268,6 +282,16 @@ public sealed class VehicleInteraction : NetworkBehaviour
             TransferServerRpc(selectedVehicle.NetworkObjectId, -1, slot, false, new FixedString32Bytes(itemId));
         }
         selectedPlayerSlot = -1;
+    }
+
+    [ServerRpc]
+    private void DetachBargeServerRpc(ulong id, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+        if (!TryGetVehicle(id, out Vehicle vehicle)
+            || (mountedVehicleId.Value != id && !vehicle.IsWithinRange(transform.position, InteractionRange))
+            || !vehicle.TryDetachBarge(NetworkObjectId))
+            ShowStatusClientRpc("Cannot disconnect the barge. Check the distance, occupancy, and host log.", OwnerRpcParams());
     }
 
     [ServerRpc]
@@ -380,7 +404,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
         foreach (NetworkObject networkObject in NetworkManager.SpawnManager.SpawnedObjects.Values)
         {
             if (networkObject == null || !networkObject.TryGetComponent(out Vehicle candidate)
-                || !candidate.isActiveAndEnabled || !candidate.IsWithinRange(playerPosition, InteractionRange))
+                || candidate.IsFreightBarge || !candidate.isActiveAndEnabled
+                || !candidate.IsWithinRange(playerPosition, InteractionRange))
                 continue;
 
             float distance = (candidate.transform.position - playerPosition).sqrMagnitude;

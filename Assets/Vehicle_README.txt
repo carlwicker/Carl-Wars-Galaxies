@@ -39,6 +39,15 @@ Powered vehicles also kick up fast-moving cube dust beneath and around them;
 the cubes grow and fade as they disperse.
 The dust is visual only, appears for each client, and stops when power is lost.
 
+The HM-77 Freight Barge is a black 5 x 5 x 15 unpowered trailer with 32 cargo
+slots. Its front hitch connects automatically to the rear of the HT-77 when
+the hitches are close and both vehicles face approximately the same direction.
+Hold Left Shift with a movement key to reverse the HT-77 toward the barge.
+The barge follows and pivots behind the HT-77, hovering while it is powered on.
+Select the HT-77 and choose Disconnect barge to release it; move away before
+reconnecting. Select the barge to access its cargo. The host saves its cargo
+and position; hitch links are rebuilt from proximity after a restart.
+
 The host saves vehicle position, direction, power state, dedicated slots and
 cargo in its existing host-inventory.json. Cube energy follows the cube through
 inventory, cargo, and dropped pickups. Energy is saved at least every five

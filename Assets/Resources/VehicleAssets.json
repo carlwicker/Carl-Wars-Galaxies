@@ -82,6 +82,33 @@
       "cost": 450000
     },
     {
+      "id": "hm77",
+      "name": "HM-77 Freight Barge",
+      "description": "Unpowered cargo trailer for the HT-77",
+      "dimensions": {
+        "width": 5,
+        "height": 5,
+        "length": 15
+      },
+      "cargoSlots": 32,
+      "color": {
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "a": 1.0
+      },
+      "physics": {
+        "hoverRiseSpeed": 1.5,
+        "hoverDropSpeed": 1.5
+      },
+      "dedicatedSlots": {
+        "engine": 1,
+        "power": 1
+      },
+      "tags": ["freight", "trailer"],
+      "cost": 0
+    },
+    {
       "id": "m86",
       "name": "M86",
       "description": "Heavy droid platform",

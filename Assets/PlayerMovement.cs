@@ -96,7 +96,11 @@ public class PlayerMovement : NetworkBehaviour
             Quaternion rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
             float speedMultiplier = vehicle != null ? vehicleSpeedMultiplier * vehicle.EngineSpeedMultiplier : 1f;
             Vector3 movement = moveDirection * moveSpeed * speedMultiplier * Time.deltaTime;
-            if (vehicle != null) transform.rotation = vehicle.ConstrainRiderRotation(controller, rotation);
+            bool reversing = vehicle != null && vehicle.CanTowBarge && Keyboard.current.leftShiftKey.isPressed;
+            if (reversing)
+                movement = -transform.forward * moveSpeed * speedMultiplier * Time.deltaTime;
+            else if (vehicle != null)
+                transform.rotation = vehicle.ConstrainRiderRotation(controller, rotation);
             Move(movement, vehicle);
             if (vehicle == null) transform.rotation = rotation;
         }
