@@ -336,10 +336,11 @@ public sealed class VehicleInteraction : NetworkBehaviour
             return;
         }
         Vector3 position = vehicle.GetMountPosition();
-        Teleport(position);
+        Quaternion rotation = vehicle.GetMountRotation();
+        Teleport(position, rotation);
         vehicle.RefreshRiderCollision();
         mountedVehicleId.Value = id;
-        TeleportClientRpc(position, OwnerRpcParams());
+        TeleportClientRpc(position, rotation.eulerAngles.y, OwnerRpcParams());
     }
 
     [ServerRpc]
@@ -355,22 +356,28 @@ public sealed class VehicleInteraction : NetworkBehaviour
         Vector3 position = vehicle.GetExitPosition();
         Teleport(position);
         mountedVehicleId.Value = Vehicle.NoRider;
-        TeleportClientRpc(position, OwnerRpcParams());
+        TeleportClientRpc(position, vehicle.GetMountRotation().eulerAngles.y, OwnerRpcParams());
         if (!saved) ShowStatusClientRpc("Vehicle position could not be saved; check the host log.", OwnerRpcParams());
     }
 
     [ClientRpc]
-    private void TeleportClientRpc(Vector3 position, ClientRpcParams clientRpcParams = default)
+    private void TeleportClientRpc(Vector3 position, float yaw, ClientRpcParams clientRpcParams = default)
     {
-        Teleport(position);
+        Teleport(position, Quaternion.Euler(0f, yaw, 0f));
     }
 
     private void Teleport(Vector3 position)
+    {
+        Teleport(position, transform.rotation);
+    }
+
+    private void Teleport(Vector3 position, Quaternion rotation)
     {
         CharacterController controller = GetComponent<CharacterController>();
         bool wasEnabled = controller.enabled;
         controller.enabled = false;
         transform.position = position;
+        transform.rotation = Quaternion.Euler(0f, rotation.eulerAngles.y, 0f);
         controller.enabled = wasEnabled;
     }
 

@@ -62,6 +62,10 @@ public sealed class Vehicle : NetworkBehaviour
     private ParticleSystem hoverDust;
     private readonly RaycastHit[] dustGroundHits = new RaycastHit[32];
     private float dustEmissionRemainder;
+    private AudioSource engineAudio;
+    private AudioClip engineAudioClip;
+    private float engineAudioVolume;
+    private float engineAudioPitch = 0.75f;
     private Material material;
     private Material hitchMaterial;
     private float nextPositionSave;
@@ -259,7 +263,10 @@ public sealed class Vehicle : NetworkBehaviour
     public override void OnNetworkSpawn()
     {
         riderId.OnValueChanged += OnRiderChanged;
+        poweredOn.OnValueChanged += OnPoweredChanged;
         RefreshRiderCollision();
+        CreateEngineAudio();
+        ApplyEngineAudioState(poweredOn.Value);
         if (IsClient && !isFreightBarge)
         {
             CreateHeadlights();
@@ -348,7 +355,19 @@ public sealed class Vehicle : NetworkBehaviour
         if (IsServer && ready.Value && energySavePending)
             TrySave(CreateSave());
         riderId.OnValueChanged -= OnRiderChanged;
+        poweredOn.OnValueChanged -= OnPoweredChanged;
         headlightsOn.OnValueChanged -= OnHeadlightsChanged;
+        if (engineAudio != null)
+        {
+            engineAudio.Stop();
+            engineAudio.clip = null;
+        }
+        if (engineAudioClip != null)
+        {
+            Destroy(engineAudioClip);
+            engineAudioClip = null;
+        }
+        engineAudio = null;
         if (headlights != null) Destroy(headlights);
         if (headlightMaterial != null) Destroy(headlightMaterial);
         headlights = null;
@@ -456,6 +475,77 @@ public sealed class Vehicle : NetworkBehaviour
 
         geometry.localPosition = Vector3.up * currentHoverHeight;
         UpdateHoverEffects(hovering);
+        UpdateEngineAudio();
+    }
+
+    private void OnPoweredChanged(bool previousValue, bool newValue)
+    {
+        if (engineAudio == null) CreateEngineAudio();
+        ApplyEngineAudioState(newValue);
+    }
+
+    private void CreateEngineAudio()
+    {
+        if (engineAudio != null) return;
+
+        engineAudio = gameObject.AddComponent<AudioSource>();
+        engineAudio.loop = true;
+        engineAudio.playOnAwake = false;
+        engineAudio.spatialBlend = 1f;
+        engineAudio.rolloffMode = AudioRolloffMode.Linear;
+        engineAudio.minDistance = 2f;
+        engineAudio.maxDistance = 35f;
+        engineAudio.dopplerLevel = 0f;
+
+        const int sampleRate = 44100;
+        const int sampleCount = sampleRate * 2;
+        float[] samples = new float[sampleCount];
+        System.Random random = new System.Random(vehicleId != null
+            ? StringComparer.Ordinal.GetHashCode(vehicleId) : 12345);
+        float filteredNoise = 0f;
+
+        for (int i = 0; i < sampleCount; i++)
+        {
+            float time = (float)i / sampleRate;
+            float white = (float)(random.NextDouble() * 2d - 1d);
+            filteredNoise = Mathf.Clamp(filteredNoise * 0.985f + white * 0.015f, -1f, 1f);
+            float hum = Mathf.Sin(Mathf.PI * 2f * 55f * time) * 0.18f
+                + Mathf.Sin(Mathf.PI * 2f * 110f * time) * 0.065f
+                + Mathf.Sin(Mathf.PI * 2f * 220f * time) * 0.025f;
+            float mechanicalPulse = Mathf.Sin(Mathf.PI * 2f * 8f * time) * 0.035f;
+            samples[i] = Mathf.Clamp(hum + filteredNoise * 0.32f + mechanicalPulse, -1f, 1f);
+        }
+
+        engineAudioClip = AudioClip.Create("Procedural Vehicle Engine", sampleCount, 1, sampleRate, false);
+        engineAudioClip.SetData(samples, 0);
+        engineAudio.clip = engineAudioClip;
+        engineAudio.volume = 0f;
+        engineAudio.pitch = engineAudioPitch;
+    }
+
+    private void ApplyEngineAudioState(bool powered)
+    {
+        if (engineAudio == null) return;
+        if (powered && !engineAudio.isPlaying)
+        {
+            engineAudioPitch = 0.55f;
+            engineAudio.pitch = engineAudioPitch;
+            engineAudio.Play();
+        }
+    }
+
+    private void UpdateEngineAudio()
+    {
+        if (engineAudio == null) return;
+
+        bool powered = poweredOn.Value;
+        engineAudioVolume = Mathf.MoveTowards(engineAudioVolume, powered ? 0.5f : 0f, Time.deltaTime * 0.5f);
+        engineAudioPitch = Mathf.MoveTowards(engineAudioPitch, powered ? 1f : 0.35f, Time.deltaTime * 0.325f);
+        engineAudio.volume = engineAudioVolume;
+        engineAudio.pitch = engineAudioPitch;
+
+        if (!powered && engineAudioVolume <= 0f && engineAudio.isPlaying)
+            engineAudio.Stop();
     }
 
     private void UpdateHoverEffects(bool hovering)
@@ -1180,6 +1270,11 @@ public sealed class Vehicle : NetworkBehaviour
         Vector3 position = parkedPosition.Value;
         if (TryGetGroundHeight(position, out float groundHeight)) position.y = groundHeight;
         return position + Vector3.up;
+    }
+
+    public Quaternion GetMountRotation()
+    {
+        return Quaternion.Euler(0f, parkedYaw.Value, 0f);
     }
 
     public Vector3 GetExitPosition()

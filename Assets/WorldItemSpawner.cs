@@ -146,12 +146,21 @@ public sealed class WorldItemSpawner : MonoBehaviour
         DateTime utcDate = DateTime.UtcNow.Date;
         string dateId = utcDate.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
         int seed = utcDate.Year * 1000 + utcDate.DayOfYear;
-        ResourceConcentrationGrid.Generate(seed, new Vector2(-22f, -14f), new Vector2(22f, 34f), 3);
+        ResourceConcentrationGrid.Generate(seed, new Vector2(-420f, -420f), new Vector2(420f, 420f), 20);
 
         for (int hotspotIndex = 0; hotspotIndex < ResourceConcentrationGrid.Hotspots.Count; hotspotIndex++)
         {
             ResourceConcentrationGrid.Hotspot hotspot = ResourceConcentrationGrid.Hotspots[hotspotIndex];
-            Vector2[] nodeOffsets = { new Vector2(-0.55f, 0f), new Vector2(0.55f, 0f) };
+            Vector2[] nodeOffsets = hotspot.ResourceId == "radioactive"
+                ? new[]
+                {
+                    new Vector2(-1.1f, -1.1f),
+                    new Vector2(1.1f, -1.1f),
+                    new Vector2(-1.1f, 1.1f),
+                    new Vector2(1.1f, 1.1f),
+                    new Vector2(0f, 0f)
+                }
+                : new[] { new Vector2(-0.55f, 0f), new Vector2(0.55f, 0f) };
 
             for (int nodeIndex = 0; nodeIndex < nodeOffsets.Length; nodeIndex++)
             {
@@ -186,7 +195,7 @@ public sealed class WorldItemSpawner : MonoBehaviour
 
     private static void AddRadioactiveGlow(Renderer cubeRenderer)
     {
-        Color glowColor = new Color(0.15f, 3.5f, 0.05f, 1f);
+        Color glowColor = new Color(0.35f, 12f, 0.08f, 1f);
         Material material = cubeRenderer.material;
         if (material.HasProperty("_EmissionColor"))
         {
@@ -196,9 +205,10 @@ public sealed class WorldItemSpawner : MonoBehaviour
 
         Light glow = cubeRenderer.gameObject.AddComponent<Light>();
         glow.type = LightType.Point;
-        glow.color = new Color(0.2f, 1f, 0.1f);
-        glow.intensity = 4f;
-        glow.range = 2f;
+        glow.color = new Color(0.25f, 1f, 0.05f);
+        glow.intensity = 14f;
+        glow.range = 5f;
+        glow.shadows = LightShadows.None;
     }
 
     private static void AddRadioactiveParticles(Transform cubeTransform)
@@ -211,12 +221,12 @@ public sealed class WorldItemSpawner : MonoBehaviour
         main.simulationSpace = ParticleSystemSimulationSpace.World;
         main.startLifetime = new ParticleSystem.MinMaxCurve(1.5f, 2.5f);
         main.startSpeed = new ParticleSystem.MinMaxCurve(0.2f, 0.6f);
-        main.startSize = new ParticleSystem.MinMaxCurve(0.07f, 0.14f);
-        main.startColor = new Color(0.2f, 4f, 0.05f, 1f);
-        main.maxParticles = 48;
+        main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.24f);
+        main.startColor = new Color(0.25f, 12f, 0.05f, 1f);
+        main.maxParticles = 96;
 
         ParticleSystem.EmissionModule emission = particles.emission;
-        emission.rateOverTime = 8f;
+        emission.rateOverTime = 24f;
 
         ParticleSystem.ShapeModule shape = particles.shape;
         shape.shapeType = ParticleSystemShapeType.Sphere;
