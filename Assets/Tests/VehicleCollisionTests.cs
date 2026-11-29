@@ -1586,7 +1586,18 @@ public class VehicleCollisionTests
         Transform warningLamps = destroyer.transform.Find("Vehicle Geometry/Vehicle Visuals/Warning Lights");
         Assert.That(warningLamps, Is.Not.Null);
         Light[] warningLights = warningLamps.GetComponentsInChildren<Light>();
-        Assert.That(warningLights.Length, Is.EqualTo(10));
+        Assert.That(warningLights.Length, Is.EqualTo(16));
+        Transform[] warningLampTransforms = warningLamps.GetComponentsInChildren<Transform>();
+        bool hasFrontWarning = false;
+        bool hasBottomWarning = false;
+        foreach (Transform lamp in warningLampTransforms)
+        {
+            if (lamp == warningLamps) continue;
+            if (lamp.localPosition.z > 40f) hasFrontWarning = true;
+            if (lamp.localPosition.y < 0.5f) hasBottomWarning = true;
+        }
+        Assert.That(hasFrontWarning, Is.True, "Destroyers must have warning lights at the front.");
+        Assert.That(hasBottomWarning, Is.True, "Destroyers must have warning lights on the underside.");
         foreach (Light light in warningLights)
         {
             Assert.That(light.color, Is.EqualTo(Color.white));

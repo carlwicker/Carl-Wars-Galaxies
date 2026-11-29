@@ -1398,6 +1398,22 @@ public sealed class Vehicle : NetworkBehaviour
             new Vector3(side, bodyHeight, -dimensions.z * 0.32f),
             new Vector3(side, bodyHeight, dimensions.z * 0.32f)
         };
+        if (isDestroyer)
+        {
+            Vector3[] destroyerPositions =
+            {
+                new Vector3(-dimensions.x * 0.32f, bodyHeight, end),
+                new Vector3(dimensions.x * 0.32f, bodyHeight, end),
+                new Vector3(-dimensions.x * 0.38f, 0.04f, -dimensions.z * 0.38f),
+                new Vector3(dimensions.x * 0.38f, 0.04f, -dimensions.z * 0.38f),
+                new Vector3(-dimensions.x * 0.38f, 0.04f, dimensions.z * 0.38f),
+                new Vector3(dimensions.x * 0.38f, 0.04f, dimensions.z * 0.38f)
+            };
+            Vector3[] allPositions = new Vector3[positions.Length + destroyerPositions.Length];
+            positions.CopyTo(allPositions, 0);
+            destroyerPositions.CopyTo(allPositions, positions.Length);
+            positions = allPositions;
+        }
         warningLampLights = new Light[positions.Length];
 
         for (int i = 0; i < positions.Length; i++)
