@@ -21,6 +21,7 @@ public sealed class Vehicle : NetworkBehaviour
     private const float IdleEnergyPerSecond = 0.00625f;
     private const float EnergyPerMeter = 0.000625f;
     private const float EnergySaveInterval = 5f;
+    private const float StarshipAudioMaxDistance = 500f;
     private const float HitchExtension = 2.5f;
     private const float WarningFlashDuration = 0.15f;
     private const float WarningFlashGap = 0.15f;
@@ -96,6 +97,8 @@ public sealed class Vehicle : NetworkBehaviour
     private float starshipDustSizeMultiplier;
     private ParticleSystem[] starshipExhaust;
     private ParticleSystem[] starshipFlames;
+    private Light[] starshipThrusterLights;
+    private bool starshipFlamesInOrbit;
     private Material thrusterMaterial;
     private Material exhaustMaterial;
     private float[] thrusterDustRemainders = Array.Empty<float>();
@@ -114,6 +117,11 @@ public sealed class Vehicle : NetworkBehaviour
     private AudioClip engineAudioClip;
     private float engineAudioVolume;
     private float engineAudioPitch = 0.75f;
+    private float starshipEngineSpool;
+    private AudioSource thrusterAudio;
+    private AudioClip thrusterAudioClip;
+    private AudioSource touchdownAudio;
+    private AudioClip touchdownAudioClip;
     private Material material;
     private Material hitchMaterial;
     private float nextPositionSave;
@@ -381,6 +389,7 @@ public sealed class Vehicle : NetworkBehaviour
         vehicleRigidbody.mass = Mass;
         starshipExhaust = null;
         starshipFlames = null;
+        starshipThrusterLights = null;
         thrusterDustRemainders = new float[isStarship ? engineSlotCount : 0];
         starshipDustContactArmed = false;
         hasFlightVisualSample = false;
@@ -480,8 +489,11 @@ public sealed class Vehicle : NetworkBehaviour
         riderId.OnValueChanged += OnRiderChanged;
         poweredOn.OnValueChanged += OnPoweredChanged;
         RefreshRiderCollision();
-        CreateEngineAudio();
-        ApplyEngineAudioState(poweredOn.Value);
+        if (IsClient)
+        {
+            CreateEngineAudio();
+            ApplyEngineAudioState(poweredOn.Value);
+        }
         if (IsClient && !isFreightBarge)
         {
             CreateHeadlights();
@@ -626,6 +638,7 @@ public sealed class Vehicle : NetworkBehaviour
         {
             engineAudio.Stop();
             engineAudio.clip = null;
+            Destroy(engineAudio);
         }
         if (engineAudioClip != null)
         {
@@ -633,6 +646,27 @@ public sealed class Vehicle : NetworkBehaviour
             engineAudioClip = null;
         }
         engineAudio = null;
+        engineAudioVolume = 0f;
+        engineAudioPitch = 0.75f;
+        starshipEngineSpool = 0f;
+        if (thrusterAudio != null)
+        {
+            thrusterAudio.Stop();
+            thrusterAudio.clip = null;
+            Destroy(thrusterAudio);
+        }
+        if (thrusterAudioClip != null) Destroy(thrusterAudioClip);
+        thrusterAudio = null;
+        thrusterAudioClip = null;
+        if (touchdownAudio != null)
+        {
+            touchdownAudio.Stop();
+            touchdownAudio.clip = null;
+            Destroy(touchdownAudio);
+        }
+        if (touchdownAudioClip != null) Destroy(touchdownAudioClip);
+        touchdownAudio = null;
+        touchdownAudioClip = null;
         if (headlights != null) Destroy(headlights);
         if (headlightMaterial != null) Destroy(headlightMaterial);
         headlights = null;
@@ -663,6 +697,9 @@ public sealed class Vehicle : NetworkBehaviour
         if (starshipFlames != null)
             foreach (ParticleSystem flame in starshipFlames)
                 if (flame != null) flame.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        if (starshipThrusterLights != null)
+            foreach (Light light in starshipThrusterLights)
+                if (light != null) light.enabled = false;
         if (damageSmoke != null) damageSmoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         nextDamageSparkTime = 0f;
         dustEmissionRemainder = 0f;
@@ -831,8 +868,11 @@ public sealed class Vehicle : NetworkBehaviour
             braking.Value = false;
             reversing.Value = false;
         }
-        if (engineAudio == null) CreateEngineAudio();
-        ApplyEngineAudioState(newValue);
+        if (IsClient)
+        {
+            if (engineAudio == null) CreateEngineAudio();
+            ApplyEngineAudioState(newValue);
+        }
     }
 
     private void CreateEngineAudio()
@@ -847,6 +887,11 @@ public sealed class Vehicle : NetworkBehaviour
         engineAudio.minDistance = 2f;
         engineAudio.maxDistance = 35f;
         engineAudio.dopplerLevel = 0f;
+        if (isStarship)
+        {
+            engineAudio.minDistance = dimensions.magnitude * 0.5f + 5f;
+            engineAudio.maxDistance = StarshipAudioMaxDistance;
+        }
 
         const int sampleRate = 44100;
         const int sampleCount = sampleRate * 2;
@@ -858,6 +903,16 @@ public sealed class Vehicle : NetworkBehaviour
         for (int i = 0; i < sampleCount; i++)
         {
             float time = (float)i / sampleRate;
+            if (isStarship)
+            {
+                float phase = Mathf.PI * 2f * 52f * time;
+                float turbine = Mathf.Sin(phase * 4f) * 0.12f
+                    + Mathf.Sin(phase * 6f) * 0.08f
+                    + Mathf.Sin(phase * 9f) * 0.04f;
+                float pulse = 0.85f + 0.15f * Mathf.Sin(Mathf.PI * 2f * 4f * time);
+                samples[i] = (Mathf.Sin(phase) * 0.2f + Mathf.Sin(phase * 2f) * 0.1f + turbine) * pulse;
+                continue;
+            }
             float white = (float)(random.NextDouble() * 2d - 1d);
             filteredNoise = Mathf.Clamp(filteredNoise * 0.985f + white * 0.015f, -1f, 1f);
             float hum = Mathf.Sin(Mathf.PI * 2f * 55f * time) * 0.18f
@@ -867,11 +922,95 @@ public sealed class Vehicle : NetworkBehaviour
             samples[i] = Mathf.Clamp(hum + filteredNoise * 0.32f + mechanicalPulse, -1f, 1f);
         }
 
-        engineAudioClip = AudioClip.Create("Procedural Vehicle Engine", sampleCount, 1, sampleRate, false);
+        engineAudioClip = AudioClip.Create(isStarship ? "Procedural Starship Engine" : "Procedural Vehicle Engine",
+            sampleCount, 1, sampleRate, false);
         engineAudioClip.SetData(samples, 0);
         engineAudio.clip = engineAudioClip;
         engineAudio.volume = 0f;
         engineAudio.pitch = engineAudioPitch;
+        if (isStarship) CreateThrusterAudio();
+    }
+
+    private void CreateTouchdownAudio()
+    {
+        touchdownAudio = gameObject.AddComponent<AudioSource>();
+        touchdownAudio.playOnAwake = false;
+        touchdownAudio.spatialBlend = 1f;
+        touchdownAudio.rolloffMode = AudioRolloffMode.Linear;
+        touchdownAudio.minDistance = dimensions.magnitude * 0.5f + 5f;
+        touchdownAudio.maxDistance = StarshipAudioMaxDistance;
+        touchdownAudio.dopplerLevel = 0f;
+        touchdownAudio.volume = 0.9f;
+
+        const int sampleRate = 44100;
+        const int sampleCount = sampleRate * 3 / 4;
+        float[] samples = new float[sampleCount];
+        System.Random random = new System.Random(23456);
+        float filteredNoise = 0f;
+        for (int i = 0; i < sampleCount; i++)
+        {
+            float time = (float)i / sampleRate;
+            filteredNoise = filteredNoise * 0.94f + (float)(random.NextDouble() * 2d - 1d) * 0.06f;
+            float attack = Mathf.Clamp01(time / 0.005f);
+            float lowThud = Mathf.Sin(2f * Mathf.PI * (85f * time - 30f * time * time))
+                * Mathf.Exp(-time * 9f);
+            float impact = filteredNoise * Mathf.Exp(-time * 18f);
+            samples[i] = attack * (lowThud * 0.8f + impact * 0.6f);
+        }
+        touchdownAudioClip = AudioClip.Create("Procedural Starship Touchdown", sampleCount, 1, sampleRate, false);
+        touchdownAudioClip.SetData(samples, 0);
+        touchdownAudio.clip = touchdownAudioClip;
+    }
+
+    private void CreateThrusterAudio()
+    {
+        thrusterAudio = gameObject.AddComponent<AudioSource>();
+        thrusterAudio.loop = true;
+        thrusterAudio.playOnAwake = false;
+        thrusterAudio.spatialBlend = 1f;
+        thrusterAudio.rolloffMode = engineAudio.rolloffMode;
+        thrusterAudio.minDistance = engineAudio.minDistance;
+        thrusterAudio.maxDistance = engineAudio.maxDistance;
+        thrusterAudio.dopplerLevel = 0f;
+        thrusterAudio.volume = 0f;
+
+        const int sampleRate = 44100;
+        const int sampleCount = sampleRate * 2;
+        float[] samples = new float[sampleCount];
+        System.Random random = new System.Random(vehicleId != null
+            ? StringComparer.Ordinal.GetHashCode(vehicleId) : 12345);
+        for (int i = 0; i < sampleCount; i++)
+            samples[i] = (float)(random.NextDouble() * 2d - 1d);
+
+        // Warm the filter around the loop so its boundary has no reset discontinuity.
+        float filteredNoise = 0f;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < sampleCount; i++)
+            {
+                filteredNoise = filteredNoise * 0.9f + samples[i] * 0.1f;
+                if (pass == 1)
+                {
+                    float time = (float)i / sampleRate;
+                    float pulse = 0.85f + 0.15f * Mathf.Sin(Mathf.PI * 2f * 3f * time);
+                    samples[i] = (filteredNoise * 0.8f
+                        + Mathf.Sin(Mathf.PI * 2f * 78f * time) * 0.15f) * pulse;
+                }
+            }
+        }
+        thrusterAudioClip = AudioClip.Create("Procedural Starship Thruster", sampleCount, 1, sampleRate, false);
+        thrusterAudioClip.SetData(samples, 0);
+        thrusterAudio.clip = thrusterAudioClip;
+    }
+
+    private void UpdateThrusterAudio(bool firing, float deltaTime)
+    {
+        if (thrusterAudio == null) return;
+        if (firing && !thrusterAudio.isPlaying) thrusterAudio.Play();
+        thrusterAudio.volume = Mathf.MoveTowards(thrusterAudio.volume, firing ? 0.7f : 0f,
+            deltaTime * (firing ? 3.5f : 2.8f));
+        if (!firing && thrusterAudio.volume <= 0f && thrusterAudio.isPlaying)
+            thrusterAudio.Stop();
     }
 
     private void ApplyEngineAudioState(bool powered)
@@ -879,7 +1018,7 @@ public sealed class Vehicle : NetworkBehaviour
         if (engineAudio == null) return;
         if (powered && !engineAudio.isPlaying)
         {
-            engineAudioPitch = 0.55f;
+            engineAudioPitch = isStarship ? Mathf.Lerp(0.4f, 1f, starshipEngineSpool) : 0.55f;
             engineAudio.pitch = engineAudioPitch;
             engineAudio.Play();
         }
@@ -890,12 +1029,27 @@ public sealed class Vehicle : NetworkBehaviour
         if (engineAudio == null) return;
 
         bool powered = poweredOn.Value;
+        if (isStarship)
+        {
+            UpdateStarshipEngineAudio(powered, Time.deltaTime);
+            return;
+        }
         engineAudioVolume = Mathf.MoveTowards(engineAudioVolume, powered ? 0.5f : 0f, Time.deltaTime * 0.5f);
         engineAudioPitch = Mathf.MoveTowards(engineAudioPitch, powered ? 1f : 0.35f, Time.deltaTime * 0.325f);
         engineAudio.volume = engineAudioVolume;
         engineAudio.pitch = engineAudioPitch;
 
         if (!powered && engineAudioVolume <= 0f && engineAudio.isPlaying)
+            engineAudio.Stop();
+    }
+
+    private void UpdateStarshipEngineAudio(bool powered, float deltaTime)
+    {
+        starshipEngineSpool = Mathf.MoveTowards(starshipEngineSpool, powered ? 1f : 0f,
+            deltaTime / (powered ? 3f : 2.5f));
+        engineAudio.volume = 0.55f * starshipEngineSpool;
+        engineAudio.pitch = Mathf.Lerp(0.4f, 1f, starshipEngineSpool);
+        if (!powered && starshipEngineSpool <= 0f && engineAudio.isPlaying)
             engineAudio.Stop();
     }
 
@@ -1590,11 +1744,19 @@ public sealed class Vehicle : NetworkBehaviour
         ParticleSystemRenderer dustRenderer = hoverDust.GetComponent<ParticleSystemRenderer>();
         if (exhaustMaterial == null)
         {
-            exhaustMaterial = new Material(dustRenderer.sharedMaterial);
-            exhaustMaterial.color = Color.white;
+            Shader glowShader = Resources.Load<Shader>("StarshipThrusterGlow");
+            if (glowShader == null)
+            {
+                Debug.LogError("Could not load the starship thruster glow shader.", this);
+                return;
+            }
+            exhaustMaterial = new Material(glowShader);
+            exhaustMaterial.SetColor("_Color", new Color(4f, 4f, 4f, 1f));
         }
         starshipExhaust = new ParticleSystem[engineSlotCount];
         starshipFlames = new ParticleSystem[engineSlotCount];
+        starshipThrusterLights = new Light[engineSlotCount];
+        starshipFlamesInOrbit = false;
         for (int i = 0; i < starshipExhaust.Length; i++)
         {
             GameObject exhaustObject = new GameObject($"Thruster Exhaust {i + 1}");
@@ -1650,6 +1812,18 @@ public sealed class Vehicle : NetworkBehaviour
             flameMain.startSpeed = new ParticleSystem.MinMaxCurve(5f, 9f);
             flameMain.startSize = new ParticleSystem.MinMaxCurve(ThrusterWidth() * 0.3f, ThrusterWidth() * 0.6f);
             starshipFlames[i] = flame;
+
+            GameObject lightObject = new GameObject($"Thruster Light {i + 1}");
+            lightObject.transform.SetParent(visuals, false);
+            lightObject.transform.localPosition = ThrusterPosition(i) + Vector3.up * 0.4f;
+            lightObject.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            Light light = lightObject.AddComponent<Light>();
+            light.type = LightType.Spot;
+            light.range = 15f;
+            light.spotAngle = 120f;
+            light.shadows = LightShadows.None;
+            light.enabled = false;
+            starshipThrusterLights[i] = light;
         }
     }
 
@@ -1673,10 +1847,28 @@ public sealed class Vehicle : NetworkBehaviour
         previousFlightVisualHeight = height;
         hasFlightVisualSample = true;
         bool ascending = powered && Time.time - lastAscentTime < 0.15f;
+        bool inOrbit = IsInOrbit;
+        bool flameColorChanged = inOrbit != starshipFlamesInOrbit;
+        starshipFlamesInOrbit = inOrbit;
+        UpdateThrusterAudio(ascending, Time.deltaTime);
         for (int i = 0; i < starshipExhaust.Length; i++)
         {
             ParticleSystem exhaust = starshipExhaust[i];
             ParticleSystem flame = starshipFlames[i];
+            Light light = starshipThrusterLights[i];
+            light.enabled = powered;
+            light.color = ascending && !inOrbit ? new Color(1f, 0.35f, 0.05f) : new Color(0.1f, 0.55f, 1f);
+            light.intensity = ascending ? 8f : 5f;
+            if (flameColorChanged)
+            {
+                ParticleSystem.MainModule main = flame.main;
+                main.startColor = inOrbit
+                    ? new ParticleSystem.MinMaxGradient(new Color(0.05f, 0.35f, 1f, 0.9f),
+                        new Color(0.25f, 0.8f, 1f, 0.9f))
+                    : new ParticleSystem.MinMaxGradient(new Color(1f, 0.08f, 0.01f, 0.9f),
+                        new Color(1f, 0.9f, 0.02f, 0.9f));
+                flame.Clear();
+            }
             if (powered)
             {
                 if (!exhaust.isEmitting) exhaust.Play();
@@ -1780,6 +1972,8 @@ public sealed class Vehicle : NetworkBehaviour
         else if (landed && starshipDustContactArmed)
         {
             starshipDustContactArmed = false;
+            if (IsClient && touchdownAudio == null) CreateTouchdownAudio();
+            if (touchdownAudio != null) touchdownAudio.Play();
             if (!hoverDust.isPlaying) hoverDust.Play();
             for (int i = 0; i < thrusterDustRemainders.Length; i++)
             {

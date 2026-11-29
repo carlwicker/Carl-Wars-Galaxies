@@ -204,11 +204,22 @@ public class VehicleHoverDustTests
             .GetField("starshipExhaust", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
         ParticleSystem[] flames = (ParticleSystem[])vehicleType
             .GetField("starshipFlames", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        Light[] thrusterLights = (Light[])vehicleType
+            .GetField("starshipThrusterLights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
         Assert.That(exhaust.Length, Is.EqualTo(8));
         Assert.That(flames.Length, Is.EqualTo(8));
+        Assert.That(thrusterLights.Length, Is.EqualTo(8));
         Invoke("UpdateStarshipExhaust", true);
         foreach (ParticleSystem jet in exhaust) Assert.That(jet.isEmitting, Is.True);
         foreach (ParticleSystem flame in flames) Assert.That(flame.isEmitting, Is.False);
+        foreach (Light light in thrusterLights)
+        {
+            Assert.That(light.enabled, Is.True);
+            Assert.That(light.type, Is.EqualTo(LightType.Spot));
+            Assert.That(light.range, Is.GreaterThan(0f));
+            Assert.That(Vector3.Dot(light.transform.forward, Vector3.down), Is.GreaterThan(0.99f));
+            Assert.That(light.color.b, Is.GreaterThan(light.color.r));
+        }
         vehicleObject.transform.position += Vector3.up;
         Invoke("UpdateStarshipExhaust", true);
         foreach (ParticleSystem jet in exhaust)
@@ -217,12 +228,20 @@ public class VehicleHoverDustTests
             Assert.That(Vector3.Dot(jet.transform.forward, Vector3.down), Is.GreaterThan(0.99f));
             Color color = jet.main.startColor.color;
             Assert.That(color.b, Is.GreaterThan(color.r).And.GreaterThan(color.g));
+            Material glow = jet.GetComponent<ParticleSystemRenderer>().sharedMaterial;
+            Assert.That(glow.shader.name, Is.EqualTo("Carl Wars Galaxies/Starship Thruster Glow"));
+            Assert.That(glow.GetColor("_Color").r, Is.GreaterThan(1f));
         }
         foreach (ParticleSystem flame in flames)
         {
             Assert.That(flame.isEmitting, Is.True);
             Assert.That(flame.main.startColor.colorMin.r, Is.GreaterThan(flame.main.startColor.colorMin.g));
             Assert.That(flame.main.startColor.colorMax.g, Is.GreaterThan(flame.main.startColor.colorMax.b));
+        }
+        foreach (Light light in thrusterLights)
+        {
+            Assert.That(light.color.r, Is.GreaterThan(light.color.b));
+            Assert.That(light.intensity, Is.GreaterThan(5f));
         }
         yield return new WaitForSeconds(0.1f);
         foreach (ParticleSystem jet in exhaust) Assert.That(jet.particleCount, Is.GreaterThan(0));
@@ -242,9 +261,83 @@ public class VehicleHoverDustTests
             Assert.That(jet.particleCount, Is.Zero);
         }
         foreach (ParticleSystem flame in flames) Assert.That(flame.particleCount, Is.Zero);
+        foreach (Light light in thrusterLights) Assert.That(light.enabled, Is.False);
         Invoke("UpdateStarshipExhaust", true);
         foreach (ParticleSystem jet in exhaust) Assert.That(jet.isEmitting, Is.True);
         foreach (ParticleSystem flame in flames) Assert.That(flame.isEmitting, Is.False);
+        foreach (Light light in thrusterLights)
+        {
+            Assert.That(light.enabled, Is.True);
+            Assert.That(light.color.b, Is.GreaterThan(light.color.r));
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StarshipAscentFlamesTurnBlueInOrbitAndRestoreBelowIt()
+    {
+        ground = new GameObject("Elevated terrain");
+        ground.SetActive(false);
+        ground.transform.position = origin + Vector3.up * 20f;
+        ground.transform.localScale = new Vector3(10f, 1f, 10f);
+        Component terrain = ground.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
+        terrain.GetType().GetField("heightAmplitude", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(terrain, 0f);
+        ground.SetActive(true);
+        Physics.SyncTransforms();
+
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        foreach (string id in new[] { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" })
+        {
+            loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+                .Invoke(null, new object[] { vehicle, id });
+            vehicleObject.transform.position = origin + Vector3.up * 69f;
+            yield return null;
+            Invoke("CreateStarshipExhaust");
+            ParticleSystem[] flames = (ParticleSystem[])vehicleType
+                .GetField("starshipFlames", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            Light[] thrusterLights = (Light[])vehicleType
+                .GetField("starshipThrusterLights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            Invoke("UpdateStarshipExhaust", true);
+            vehicleObject.transform.position = origin + Vector3.up * 70f;
+            Invoke("UpdateStarshipExhaust", true);
+            foreach (ParticleSystem flame in flames)
+            {
+                Assert.That(flame.isEmitting, Is.True, id);
+                Assert.That(flame.main.startColor.colorMin.r, Is.GreaterThan(flame.main.startColor.colorMin.b), id);
+                flame.Emit(1);
+                Assert.That(flame.particleCount, Is.GreaterThan(0), id);
+            }
+            foreach (Light light in thrusterLights)
+                Assert.That(light.color.r, Is.GreaterThan(light.color.b), id);
+
+            vehicleObject.transform.position = origin + Vector3.up * 70.5f;
+            Invoke("UpdateStarshipExhaust", true);
+            foreach (ParticleSystem flame in flames)
+            {
+                Assert.That(flame.isEmitting, Is.True, id);
+                Assert.That(flame.particleCount, Is.Zero, id);
+                Assert.That(flame.main.startColor.colorMin.b, Is.GreaterThan(flame.main.startColor.colorMin.r), id);
+                Assert.That(flame.main.startColor.colorMax.b, Is.GreaterThan(flame.main.startColor.colorMax.r), id);
+                flame.Emit(1);
+                ParticleSystem.Particle[] particles = new ParticleSystem.Particle[1];
+                Assert.That(flame.GetParticles(particles), Is.EqualTo(1), id);
+                Assert.That(particles[0].startColor.b, Is.GreaterThan(particles[0].startColor.r), id);
+            }
+            foreach (Light light in thrusterLights)
+            {
+                Assert.That(light.enabled, Is.True, id);
+                Assert.That(light.color.b, Is.GreaterThan(light.color.r), id);
+            }
+
+            vehicleObject.transform.position = origin + Vector3.up * 69.5f;
+            Invoke("UpdateStarshipExhaust", true);
+            foreach (ParticleSystem flame in flames)
+            {
+                Assert.That(flame.isEmitting, Is.False, id);
+                Assert.That(flame.particleCount, Is.Zero, id);
+                Assert.That(flame.main.startColor.colorMin.r, Is.GreaterThan(flame.main.startColor.colorMin.b), id);
+            }
+        }
     }
 
     [UnityTest]
@@ -423,6 +516,56 @@ public class VehicleHoverDustTests
     }
 
     [UnityTest]
+    public IEnumerator StarshipTouchdownThudsOnceForEachLanding()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        UnityEngine.Object.DestroyImmediate(dust.gameObject);
+        Invoke("CreateHoverDust");
+        dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+        Invoke("CreateTouchdownAudio");
+        AudioSource audio = (AudioSource)vehicleType
+            .GetField("touchdownAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        AudioClip clip = audio.clip;
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(100f, 1f, 100f);
+        yield return null;
+        try
+        {
+            Assert.That(audio.spatialBlend, Is.EqualTo(1f));
+            Assert.That(audio.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
+            Assert.That(audio.maxDistance, Is.EqualTo(500f));
+            vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+            Physics.SyncTransforms();
+            Invoke("UpdateHoverDust", false);
+            Assert.That(audio.isPlaying, Is.False, "Spawning on the ground is not a landing.");
+
+            foreach (bool powered in new[] { false, true })
+            {
+                vehicleObject.transform.position = origin + Vector3.up * 4f;
+                Physics.SyncTransforms();
+                Invoke("UpdateHoverDust", powered);
+                Assert.That(audio.isPlaying, Is.False);
+                vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+                Physics.SyncTransforms();
+                Invoke("UpdateHoverDust", powered);
+                Assert.That(audio.isPlaying, Is.True, "Touchdown should play the thud.");
+                audio.Stop();
+                Invoke("UpdateHoverDust", powered);
+                Assert.That(audio.isPlaying, Is.False, "Remaining on the ground must not replay it.");
+            }
+        }
+        finally
+        {
+            audio.Stop();
+            audio.clip = null;
+            UnityEngine.Object.Destroy(clip);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator TouchdownCloudIncludesUnsupportedEnginesAndDoesNotTriggerOnSpawn()
     {
         Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
@@ -548,6 +691,99 @@ public class VehicleHoverDustTests
         dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         Invoke("UpdateHoverDust", false);
         Assert.That(dust.particleCount, Is.Zero);
+    }
+
+    [UnityTest]
+    public IEnumerator StarshipEngineSpoolsWithPowerAndReversesSmoothly()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        Invoke("CreateEngineAudio");
+        AudioSource audio = vehicleObject.GetComponent<AudioSource>();
+        AudioClip clip = audio.clip;
+        try
+        {
+            Assert.That(clip.name, Is.EqualTo("Procedural Starship Engine"));
+            Assert.That(audio.spatialBlend, Is.EqualTo(1f));
+            Assert.That(audio.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
+            Assert.That(audio.maxDistance, Is.EqualTo(500f));
+            Invoke("ApplyEngineAudioState", true);
+            Invoke("UpdateStarshipEngineAudio", true, 1.5f);
+            Assert.That(audio.volume, Is.EqualTo(0.275f).Within(0.001f));
+            Assert.That(audio.pitch, Is.EqualTo(0.7f).Within(0.001f));
+
+            Invoke("UpdateStarshipEngineAudio", false, 0.5f);
+            Assert.That(audio.volume, Is.EqualTo(0.165f).Within(0.001f));
+            Assert.That(audio.pitch, Is.EqualTo(0.58f).Within(0.001f));
+            Invoke("ApplyEngineAudioState", true);
+            Assert.That(audio.pitch, Is.EqualTo(0.58f).Within(0.001f));
+            Invoke("UpdateStarshipEngineAudio", true, 3f);
+            Assert.That(audio.volume, Is.EqualTo(0.55f).Within(0.001f));
+            Assert.That(audio.pitch, Is.EqualTo(1f).Within(0.001f));
+
+            Invoke("UpdateStarshipEngineAudio", false, 2.5f);
+            Assert.That(audio.volume, Is.Zero);
+            Assert.That(audio.pitch, Is.EqualTo(0.4f).Within(0.001f));
+        }
+        finally
+        {
+            audio.Stop();
+            audio.clip = null;
+            UnityEngine.Object.Destroy(clip);
+            AudioSource thruster = (AudioSource)vehicleType
+                .GetField("thrusterAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            UnityEngine.Object.Destroy(thruster.clip);
+            thruster.clip = null;
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator StarshipThrusterSoundFollowsFlamesAndPower()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        Invoke("CreateEngineAudio");
+        Invoke("CreateStarshipExhaust");
+        AudioSource engine = (AudioSource)vehicleType
+            .GetField("engineAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        AudioSource thruster = (AudioSource)vehicleType
+            .GetField("thrusterAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        AudioClip engineClip = engine.clip;
+        AudioClip thrusterClip = thruster.clip;
+        try
+        {
+            Assert.That(thrusterClip.name, Is.EqualTo("Procedural Starship Thruster"));
+            Assert.That(thruster.spatialBlend, Is.EqualTo(1f));
+            Assert.That(thruster.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
+            Assert.That(thruster.maxDistance, Is.EqualTo(500f));
+            Invoke("UpdateStarshipExhaust", true);
+            Assert.That(thruster.volume, Is.Zero);
+            vehicleObject.transform.position += Vector3.up;
+            Invoke("UpdateStarshipExhaust", true);
+            Assert.That(thruster.volume, Is.GreaterThan(0f));
+            Invoke("UpdateThrusterAudio", true, 1f);
+            Assert.That(thruster.volume, Is.EqualTo(0.7f).Within(0.001f));
+
+            Invoke("UpdateStarshipExhaust", false);
+            Assert.That(thruster.volume, Is.LessThan(0.7f));
+            Invoke("UpdateThrusterAudio", false, 1f);
+            Assert.That(thruster.volume, Is.Zero);
+            Invoke("UpdateStarshipExhaust", true);
+            Assert.That(thruster.volume, Is.Zero);
+        }
+        finally
+        {
+            engine.Stop();
+            thruster.Stop();
+            engine.clip = null;
+            thruster.clip = null;
+            UnityEngine.Object.Destroy(engineClip);
+            UnityEngine.Object.Destroy(thrusterClip);
+        }
+        yield return null;
     }
 
     private void EmitDust()
