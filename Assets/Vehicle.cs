@@ -11,11 +11,13 @@ public sealed class Vehicle : NetworkBehaviour
 {
     public const ulong NoRider = ulong.MaxValue;
     public const float HoverHeight = 1.5f;
+    public const float StarshipOrbitAltitude = 50f;
     public const float MaximumEnergy = 100f;
     public const int FreightBargeMaximumCargoCapacity = 1000;
     public const int FreightBargeMaximumStackSize = 250;
     private const float ReferenceMass = 4f;
     private const float EnergyConsumptionMultiplier = 0.2f;
+    private const float OrbitTravelEnergyMultiplier = 0.2f;
     private const float IdleEnergyPerSecond = 0.00625f;
     private const float EnergyPerMeter = 0.000625f;
     private const float EnergySaveInterval = 5f;
@@ -158,7 +160,11 @@ public sealed class Vehicle : NetworkBehaviour
     public float TowingSpeedMultiplier => 1f / TowingLoadMultiplier;
     private float EnergyMassMultiplier => Mass / ReferenceMass * TowingLoadMultiplier;
     public float IdleEnergyConsumptionPerSecond => IdleEnergyPerSecond * EnergyMassMultiplier * EnergyConsumptionMultiplier;
-    public float TravelEnergyConsumptionPerMeter => EnergyPerMeter * EnergyMassMultiplier * EnergyConsumptionMultiplier;
+    public float TravelEnergyConsumptionPerMeter => EnergyPerMeter * EnergyMassMultiplier
+        * EnergyConsumptionMultiplier * (IsInOrbit ? OrbitTravelEnergyMultiplier : 1f);
+    private bool IsInOrbit => isStarship
+        && TryGetFlightGroundHeight(transform.position, out float groundHeight)
+        && transform.position.y - groundHeight > StarshipOrbitAltitude;
     public float MaximumChassisIntegrity => maximumChassisIntegrity;
     public float ChassisIntegrity => Mathf.Max(0f, maximumChassisIntegrity - chassisDamage.Value);
     public float EnergyRemaining

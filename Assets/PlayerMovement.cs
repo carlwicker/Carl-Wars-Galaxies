@@ -238,12 +238,30 @@ public class PlayerMovement : NetworkBehaviour
 
     private void HandleStarshipAltitude(Vehicle vehicle)
     {
-        velocity.y = 0f;
         Keyboard keyboard = Keyboard.current;
-        if (keyboard == null) return;
-        float input = (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed ? 1f : 0f)
-            - (keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed ? 1f : 0f);
-        if (input == 0f) return;
+        float input = keyboard != null
+            ? (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed ? 1f : 0f)
+                - (keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed ? 1f : 0f)
+            : 0f;
+        if (input == 0f)
+        {
+            bool stationary = Mathf.Abs(vehicleSpeed) <= 0.01f
+                && (keyboard == null || (!keyboard.wKey.isPressed && !keyboard.sKey.isPressed));
+            if (stationary && vehicle.TryGetFlightGroundHeight(transform.position, out float groundHeight))
+            {
+                float footOffset = controller.height * 0.5f - controller.center.y;
+                float altitude = transform.position.y - footOffset - groundHeight;
+                if (altitude < Vehicle.StarshipOrbitAltitude)
+                {
+                    ApplyGravity(vehicle);
+                    return;
+                }
+            }
+            velocity.y = 0f;
+            return;
+        }
+
+        velocity.y = 0f;
         float distance = input * 6f * Time.deltaTime;
         if (distance < 0f)
         {

@@ -728,6 +728,45 @@ public class VehicleCollisionTests
     }
 
     [Test]
+    public void StarshipTravelPowerUseIsReducedInOrbitButIdleUseIsUnchanged()
+    {
+        obstacle = new GameObject("Test ground");
+        obstacle.transform.position = origin;
+        obstacle.transform.localScale = new Vector3(100f, 1f, 100f);
+        obstacle.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        vehicleObject.transform.position = origin + Vector3.up * 10f;
+        Physics.SyncTransforms();
+
+        object[] groundResult = { vehicleObject.transform.position, 0f };
+        Assert.That((bool)vehicleType.GetMethod("TryGetFlightGroundHeight")
+            .Invoke(vehicle, groundResult), Is.True);
+
+        SetNetworkValue(vehicle, "powerInstalled", true);
+        SetNetworkValue(vehicle, "poweredOn", true);
+        MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
+        PropertyInfo energyRemaining = vehicleType.GetProperty("EnergyRemaining");
+        float fullEnergy = (float)energyRemaining.GetValue(vehicle);
+        consume.Invoke(vehicle, new object[] { 0f, 100f, false });
+        float surfaceTravelUse = fullEnergy - (float)energyRemaining.GetValue(vehicle);
+
+        SetNetworkValue(vehicle, "powerEnergyUsed", 0f);
+        vehicleObject.transform.position = origin + Vector3.up * 60f;
+        Physics.SyncTransforms();
+        consume.Invoke(vehicle, new object[] { 0f, 100f, false });
+        float orbitTravelUse = fullEnergy - (float)energyRemaining.GetValue(vehicle);
+        Assert.That(orbitTravelUse, Is.EqualTo(surfaceTravelUse * 0.2f).Within(0.0001f));
+
+        SetNetworkValue(vehicle, "powerEnergyUsed", 0f);
+        consume.Invoke(vehicle, new object[] { 10f, 0f, false });
+        float orbitIdleUse = fullEnergy - (float)energyRemaining.GetValue(vehicle);
+        Assert.That(orbitIdleUse, Is.EqualTo((float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond")
+            .GetValue(vehicle) * 10f / (int)vehicleType.GetProperty("PowerSlotCount").GetValue(vehicle)).Within(0.0001f));
+    }
+
+    [Test]
     public void LargerVehicleHasMoreMassAndConsumesEnergyFaster()
     {
         bool configured = (bool)vehicleType.GetMethod("ConfigureFromAsset").Invoke(vehicle,
@@ -1445,6 +1484,7 @@ public class VehicleCollisionTests
             Component movement = riderObject.AddComponent(Type.GetType("PlayerMovement, Assembly-CSharp"));
             MethodInfo altitude = movement.GetType().GetMethod("HandleStarshipAltitude",
                 BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo speed = movement.GetType().GetField("vehicleSpeed", BindingFlags.Instance | BindingFlags.NonPublic);
             apply.Invoke(null, new object[] { vehicle, "starship_destroyer" });
             vehicleObject.transform.position = hit.point;
             riderObject.transform.position = hit.point + Vector3.up;
@@ -1474,11 +1514,28 @@ public class VehicleCollisionTests
                 updateInput.Invoke(null, null);
                 float before = riderObject.transform.position.y;
                 altitude.Invoke(movement, new[] { vehicle });
+                if (key == null)
+                    for (int i = 0; i < 19; i++) altitude.Invoke(movement, new[] { vehicle });
                 float after = riderObject.transform.position.y;
                 if (key == "LeftShift") Assert.That(after, Is.GreaterThan(before));
                 else if (key == "LeftCtrl") Assert.That(after, Is.LessThan(before));
-                else Assert.That(after, Is.EqualTo(before).Within(0.0001f));
+                else Assert.That(after, Is.LessThan(before), "A stationary starship below 50m should fall.");
             }
+
+            riderObject.transform.position = hit.point + Vector3.up * 51f;
+            Physics.SyncTransforms();
+            float aboveThreshold = riderObject.transform.position.y;
+            for (int i = 0; i < 20; i++) altitude.Invoke(movement, new[] { vehicle });
+            Assert.That(riderObject.transform.position.y, Is.EqualTo(aboveThreshold).Within(0.0001f),
+                "A stationary starship at or above 50m should not be pulled down.");
+
+            riderObject.transform.position = hit.point + Vector3.up * 20f;
+            speed.SetValue(movement, 1f);
+            Physics.SyncTransforms();
+            float whileMoving = riderObject.transform.position.y;
+            for (int i = 0; i < 20; i++) altitude.Invoke(movement, new[] { vehicle });
+            Assert.That(riderObject.transform.position.y, Is.EqualTo(whileMoving).Within(0.0001f),
+                "A moving starship should not be pulled down by the stationary gravity rule.");
         }
         finally
         {
