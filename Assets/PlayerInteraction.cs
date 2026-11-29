@@ -55,7 +55,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private int selectedMetal = -1;
     private int selectedPetrochemicals = -1;
     private int selectedPrototype = -1;
-    private string surveyMessage = "Ready - press V or select Survey.";
+    private string surveyMessage = "Ready - select Survey.";
     private Vector2 craftingScroll;
     private bool radialMenuOpen;
     private bool isDraggingItem;
@@ -354,11 +354,6 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 }
             }
 
-            if (keyboard.vKey.wasPressedThisFrame)
-            {
-                if (inventory != null && inventory.IsSurveyingToolActive)
-                    SurveyResources();
-            }
         }
 
         Mouse mouse = Mouse.current;

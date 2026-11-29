@@ -15,6 +15,7 @@ public sealed class Vehicle : NetworkBehaviour
     public const int FreightBargeMaximumCargoCapacity = 1000;
     public const int FreightBargeMaximumStackSize = 250;
     private const float ReferenceMass = 4f;
+    private const float EnergyConsumptionMultiplier = 0.2f;
     private const float IdleEnergyPerSecond = 0.00625f;
     private const float EnergyPerMeter = 0.000625f;
     private const float EnergySaveInterval = 5f;
@@ -155,8 +156,8 @@ public sealed class Vehicle : NetworkBehaviour
         ? 1f + barge.Mass / FreightBargeMaximumCargoCapacity : 1f;
     public float TowingSpeedMultiplier => 1f / TowingLoadMultiplier;
     private float EnergyMassMultiplier => Mass / ReferenceMass * TowingLoadMultiplier;
-    public float IdleEnergyConsumptionPerSecond => IdleEnergyPerSecond * EnergyMassMultiplier;
-    public float TravelEnergyConsumptionPerMeter => EnergyPerMeter * EnergyMassMultiplier;
+    public float IdleEnergyConsumptionPerSecond => IdleEnergyPerSecond * EnergyMassMultiplier * EnergyConsumptionMultiplier;
+    public float TravelEnergyConsumptionPerMeter => EnergyPerMeter * EnergyMassMultiplier * EnergyConsumptionMultiplier;
     public float MaximumChassisIntegrity => maximumChassisIntegrity;
     public float ChassisIntegrity => Mathf.Max(0f, maximumChassisIntegrity - chassisDamage.Value);
     public float EnergyRemaining
@@ -171,7 +172,7 @@ public sealed class Vehicle : NetworkBehaviour
     }
     public bool IsOn => poweredOn.Value;
     public bool HeadlightsOn => headlightsOn.Value;
-    public bool CanToggleWarningLights => canTowBarge || isDestroyer;
+    public bool CanToggleWarningLights => canTowBarge || isStarship;
     public bool WarningLightsOn => warningLightsOn.Value;
     public bool IsOccupied => riderId.Value != NoRider;
     public bool CanTransferItems(ulong requesterId) => !IsOccupied || riderId.Value == requesterId;
@@ -1379,7 +1380,8 @@ public sealed class Vehicle : NetworkBehaviour
             { color = isDestroyer ? Color.white : new Color(1f, 0.24f, 0.01f) };
         warningLightMaterial.EnableKeyword("_EMISSION");
         warningLightMaterial.SetColor("_EmissionColor", Color.black);
-        warningLights = new GameObject("Warning Lights");
+        string lightName = isStarship ? "Navigation Light" : "Warning Light";
+        warningLights = new GameObject(isStarship ? "Navigation Lights" : "Warning Lights");
         warningLights.transform.SetParent(visuals, false);
 
         float side = dimensions.x * 0.5f + 0.04f;
@@ -1419,7 +1421,7 @@ public sealed class Vehicle : NetworkBehaviour
         for (int i = 0; i < positions.Length; i++)
         {
             GameObject lamp = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            lamp.name = $"Warning Light {i + 1}";
+            lamp.name = $"{lightName} {i + 1}";
             lamp.transform.SetParent(warningLights.transform, false);
             lamp.transform.localPosition = positions[i];
             lamp.transform.localScale = Vector3.one * (isDestroyer ? 0.8f : 0.32f);

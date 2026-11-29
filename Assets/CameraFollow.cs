@@ -25,28 +25,49 @@ public class CameraFollow : MonoBehaviour
     [Header("Ground Clearance")]
     [SerializeField] private float foregroundClearance = 1.5f;
 
+    [Header("First-Person Settings")]
+    [SerializeField] private float firstPersonHeight = 1.6f;
+    [SerializeField, Range(20f, 120f)] private float firstPersonFieldOfView = 60f;
+    [SerializeField] private float firstPersonLookSensitivity = 0.15f;
+    [SerializeField, Range(-89f, 89f)] private float firstPersonMinPitch = -89f;
+    [SerializeField, Range(-89f, 89f)] private float firstPersonMaxPitch = 89f;
+
     private Camera cam;
     private float targetZoom;
     private float yaw;
     private float pitch;
+    private float firstPersonYaw;
+    private float firstPersonPitch;
     private float startingZoom;
     private float startingYaw;
     private float startingPitch;
     private float rightButtonMovement;
     private Vector3 startingCameraLocalPosition;
+    private bool startingCameraOrthographic;
+    private float startingFieldOfView;
+    private float startingNearClipPlane;
+    private bool isFirstPerson;
     private GUIStyle compassLabelStyle;
     private GUIStyle compassMissionStyle;
     private PlayerInventory targetInventory;
+    private VehicleInteraction targetVehicleInteraction;
+
+    public bool IsFirstPerson => isFirstPerson;
 
     public void SetTarget(Transform newTarget)
     {
         target = newTarget;
         targetInventory = target != null ? target.GetComponent<PlayerInventory>() : null;
+        targetVehicleInteraction = target != null ? target.GetComponent<VehicleInteraction>() : null;
     }
 
     private void Start()
     {
-        if (target != null) targetInventory = target.GetComponent<PlayerInventory>();
+        if (target != null)
+        {
+            targetInventory = target.GetComponent<PlayerInventory>();
+            targetVehicleInteraction = target.GetComponent<VehicleInteraction>();
+        }
         cam = GetComponentInChildren<Camera>();
         Vector3 angles = transform.eulerAngles;
         yaw = angles.y;
@@ -59,12 +80,31 @@ public class CameraFollow : MonoBehaviour
             targetZoom = cam.orthographicSize;
             startingZoom = targetZoom;
             startingCameraLocalPosition = cam.transform.localPosition;
+            startingCameraOrthographic = cam.orthographic;
+            startingFieldOfView = cam.fieldOfView;
+            startingNearClipPlane = cam.nearClipPlane;
         }
     }
 
     private void LateUpdate()
     {
         if (target == null) return;
+
+        bool ridingVehicle = targetVehicleInteraction != null && targetVehicleInteraction.IsRidingVehicle;
+        if (ridingVehicle)
+        {
+            if (isFirstPerson) ToggleCameraMode();
+        }
+        else if (Keyboard.current != null && Keyboard.current.vKey.wasPressedThisFrame)
+        {
+            ToggleCameraMode();
+        }
+
+        if (isFirstPerson)
+        {
+            UpdateFirstPerson();
+            return;
+        }
 
         Vector3 desiredPosition = target.position;
         transform.position = Vector3.Lerp(transform.position, desiredPosition, smoothSpeed * Time.deltaTime);
@@ -139,6 +179,77 @@ public class CameraFollow : MonoBehaviour
         pitch = startingPitch;
         targetZoom = startingZoom;
         transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
+    }
+
+    public void ToggleCameraMode()
+    {
+        if (!isFirstPerson && targetVehicleInteraction != null && targetVehicleInteraction.IsRidingVehicle)
+            return;
+
+        isFirstPerson = !isFirstPerson;
+
+        if (cam == null)
+        {
+            cam = GetComponentInChildren<Camera>();
+        }
+
+        if (isFirstPerson)
+        {
+            firstPersonYaw = transform.eulerAngles.y;
+            firstPersonPitch = 0f;
+
+            if (cam != null)
+            {
+                cam.orthographic = false;
+                cam.fieldOfView = firstPersonFieldOfView;
+                cam.transform.localPosition = Vector3.zero;
+                cam.nearClipPlane = Mathf.Min(cam.nearClipPlane, 0.01f);
+            }
+        }
+        else
+        {
+            yaw = transform.eulerAngles.y;
+            pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+            transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
+
+            if (cam != null)
+            {
+                cam.orthographic = startingCameraOrthographic;
+                cam.fieldOfView = startingFieldOfView;
+                cam.transform.localPosition = startingCameraLocalPosition;
+                cam.nearClipPlane = startingNearClipPlane;
+            }
+        }
+
+        rightButtonMovement = 0f;
+    }
+
+    private void UpdateFirstPerson()
+    {
+        if (target == null) return;
+
+        transform.position = target.position + Vector3.up * firstPersonHeight;
+
+        if (Mouse.current != null && Mouse.current.rightButton.isPressed)
+        {
+            Vector2 dragDelta = Mouse.current.delta.ReadValue();
+            if (dragDelta.sqrMagnitude > 0f)
+            {
+                firstPersonYaw += dragDelta.x * firstPersonLookSensitivity;
+                firstPersonPitch = Mathf.Clamp(
+                    firstPersonPitch - dragDelta.y * firstPersonLookSensitivity,
+                    firstPersonMinPitch,
+                    firstPersonMaxPitch);
+            }
+        }
+
+        transform.rotation = Quaternion.Euler(firstPersonPitch, firstPersonYaw, 0f);
+        if (cam != null)
+        {
+            cam.transform.localPosition = Vector3.zero;
+            cam.orthographic = false;
+            cam.fieldOfView = firstPersonFieldOfView;
+        }
     }
 
     private void OnGUI()

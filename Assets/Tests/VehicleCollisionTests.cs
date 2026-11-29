@@ -720,11 +720,11 @@ public class VehicleCollisionTests
 
         SetNetworkValue(vehicle, "poweredOn", true);
         consume.Invoke(vehicle, new object[] { 10f, 0f, false });
-        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.9375f).Within(0.001f));
+        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.9875f).Within(0.001f));
         consume.Invoke(vehicle, new object[] { 10f, 100f, false });
-        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.8125f).Within(0.001f));
-        Assert.That((float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond").GetValue(vehicle), Is.EqualTo(0.00625f).Within(0.000001f));
-        Assert.That((float)vehicleType.GetProperty("TravelEnergyConsumptionPerMeter").GetValue(vehicle), Is.EqualTo(0.000625f).Within(0.000001f));
+        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.975f).Within(0.001f));
+        Assert.That((float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond").GetValue(vehicle), Is.EqualTo(0.00125f).Within(0.000001f));
+        Assert.That((float)vehicleType.GetProperty("TravelEnergyConsumptionPerMeter").GetValue(vehicle), Is.EqualTo(0.000125f).Within(0.000001f));
     }
 
     [Test]
@@ -741,11 +741,11 @@ public class VehicleCollisionTests
         vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(vehicle, new object[] { 10f, 100f, false });
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle),
-            Is.EqualTo(99.53125f).Within(0.001f));
+            Is.EqualTo(99.90625f).Within(0.001f));
         Assert.That((float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond").GetValue(vehicle),
-            Is.EqualTo(0.0234375f).Within(0.000001f));
+            Is.EqualTo(0.0046875f).Within(0.000001f));
         Assert.That((float)vehicleType.GetProperty("TravelEnergyConsumptionPerMeter").GetValue(vehicle),
-            Is.EqualTo(0.00234375f).Within(0.000001f));
+            Is.EqualTo(0.00046875f).Within(0.000001f));
     }
 
     [Test]
@@ -755,7 +755,7 @@ public class VehicleCollisionTests
         SetNetworkValue(vehicle, "powerEnergyUsed", 99.9f);
         SetNetworkValue(vehicle, "poweredOn", true);
         vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic)
-            .Invoke(vehicle, new object[] { 40f, 0f, false });
+            .Invoke(vehicle, new object[] { 100f, 0f, false });
         Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
         Assert.That((bool)vehicleType.GetProperty("HasPower").GetValue(vehicle), Is.True);
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.Zero);
@@ -786,7 +786,7 @@ public class VehicleCollisionTests
         vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { state });
         MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
         MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
-        consume.Invoke(vehicle, new object[] { 40f, 0f, false });
+        consume.Invoke(vehicle, new object[] { 200f, 0f, false });
 
         object first = getSlot.Invoke(vehicle, new object[] { 0 });
         object second = getSlot.Invoke(vehicle, new object[] { 1 });
@@ -800,7 +800,7 @@ public class VehicleCollisionTests
         object last = getSlot.Invoke(vehicle, new object[] { 7 });
         Assert.That((int)last.GetType().GetField("Quality").GetValue(last), Is.EqualTo(800));
         Assert.That((float)last.GetType().GetField("EnergyUsed").GetValue(last), Is.EqualTo(100f));
-        consume.Invoke(vehicle, new object[] { 160f, 0f, false });
+        consume.Invoke(vehicle, new object[] { 800f, 0f, false });
         Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.Zero);
 
@@ -833,7 +833,7 @@ public class VehicleCollisionTests
         object regular = getSlot.Invoke(vehicle, new object[] { 1 });
         object last = getSlot.Invoke(vehicle, new object[] { 2 });
         Assert.That((float)first.GetType().GetField("EnergyUsed").GetValue(first), Is.EqualTo(50f).Within(0.001f));
-        Assert.That((float)regular.GetType().GetField("EnergyUsed").GetValue(regular), Is.EqualTo(40.0625f).Within(0.001f));
+        Assert.That((float)regular.GetType().GetField("EnergyUsed").GetValue(regular), Is.EqualTo(40.0125f).Within(0.001f));
         Assert.That((float)last.GetType().GetField("EnergyUsed").GetValue(last), Is.EqualTo(30f).Within(0.001f));
         object saved = vehicleType.GetMethod("CreateSave").Invoke(vehicle, null);
         object restored = JsonUtility.FromJson(JsonUtility.ToJson(saved), saveType);
@@ -935,7 +935,7 @@ public class VehicleCollisionTests
             vehicleObject.transform.position = origin + Vector3.right * 49f;
             Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.False);
             consume.Invoke(vehicle, new object[] { 10f, 100f, false });
-            Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(88f).Within(0.001f));
+            Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(89.6f).Within(0.001f));
             vehicleObject.transform.position = origin + Vector3.up * 3f;
             Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.False);
 
@@ -1321,6 +1321,40 @@ public class VehicleCollisionTests
         }
     }
 
+    [Test]
+    public void AllStarshipsCreateNavigationLights()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo applyAsset = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        MethodInfo createLights = vehicleType.GetMethod("CreateWarningLights",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        foreach (string assetId in new[]
+            { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" })
+        {
+            GameObject shipObject = new GameObject(assetId);
+            try
+            {
+                Component ship = shipObject.AddComponent(vehicleType);
+                applyAsset.Invoke(null, new object[] { ship, assetId });
+                Assert.That((bool)vehicleType.GetProperty("IsStarship").GetValue(ship), Is.True, assetId);
+                Assert.That((bool)vehicleType.GetProperty("CanToggleWarningLights").GetValue(ship), Is.True, assetId);
+                createLights.Invoke(ship, null);
+
+                Transform lights = ship.transform.Find("Vehicle Geometry/Vehicle Visuals/Navigation Lights");
+                Assert.That(lights, Is.Not.Null, assetId);
+                Assert.That(ship.transform.Find("Vehicle Geometry/Vehicle Visuals/Warning Lights"), Is.Null, assetId);
+                Assert.That(lights.GetComponentsInChildren<Light>().Length,
+                    Is.EqualTo(assetId == "starship_destroyer" ? 16 : 10), assetId);
+                foreach (Transform light in lights)
+                    Assert.That(light.name, Does.StartWith("Navigation Light"), assetId);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(shipObject);
+            }
+        }
+    }
+
     [UnityTest]
     public IEnumerator StarportProvidesShipsAndGroundOnlyLanding()
     {
@@ -1366,7 +1400,7 @@ public class VehicleCollisionTests
             apply.Invoke(null, new object[] { vehicle, ship });
             Assert.That((bool)vehicleType.GetProperty("IsStarship").GetValue(vehicle), Is.True);
             Assert.That((bool)vehicleType.GetProperty("CanToggleWarningLights").GetValue(vehicle),
-                Is.EqualTo(ship == "starship_destroyer"), ship);
+                Is.True, ship);
         }
         Assert.That(vehicleObject.GetComponentInChildren<BoxCollider>().size, Is.EqualTo(new Vector3(20f, 10f, 80f)));
         Assert.That((int)vehicleType.GetProperty("EngineSlotCount").GetValue(vehicle), Is.EqualTo(8));
@@ -1583,7 +1617,7 @@ public class VehicleCollisionTests
         Assert.That((bool)vehicleType.GetProperty("WarningLightsOn").GetValue(destroyer), Is.True,
             "Warning lights work independently of ship power.");
         Assert.That((bool)toggleVehicleWarning.Invoke(destroyer, new object[] { 0UL }), Is.True);
-        Transform warningLamps = destroyer.transform.Find("Vehicle Geometry/Vehicle Visuals/Warning Lights");
+        Transform warningLamps = destroyer.transform.Find("Vehicle Geometry/Vehicle Visuals/Navigation Lights");
         Assert.That(warningLamps, Is.Not.Null);
         Light[] warningLights = warningLamps.GetComponentsInChildren<Light>();
         Assert.That(warningLights.Length, Is.EqualTo(16));
@@ -1596,8 +1630,8 @@ public class VehicleCollisionTests
             if (lamp.localPosition.z > 40f) hasFrontWarning = true;
             if (lamp.localPosition.y < 0.5f) hasBottomWarning = true;
         }
-        Assert.That(hasFrontWarning, Is.True, "Destroyers must have warning lights at the front.");
-        Assert.That(hasBottomWarning, Is.True, "Destroyers must have warning lights on the underside.");
+        Assert.That(hasFrontWarning, Is.True, "Destroyers must have navigation lights at the front.");
+        Assert.That(hasBottomWarning, Is.True, "Destroyers must have navigation lights on the underside.");
         foreach (Light light in warningLights)
         {
             Assert.That(light.color, Is.EqualTo(Color.white));
@@ -1642,10 +1676,10 @@ public class VehicleCollisionTests
         Vector3 outsidePosition = mountedPlayer.transform.position;
         mountedPlayer.transform.position += Vector3.right * 200f;
         toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
-        Assert.That(warningOn.GetValue(destroyer), Is.False, "A distant player cannot toggle warning lights.");
+        Assert.That(warningOn.GetValue(destroyer), Is.False, "A distant player cannot toggle navigation lights.");
         mountedPlayer.transform.position = outsidePosition;
         toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
-        Assert.That(warningOn.GetValue(destroyer), Is.True, "A nearby player can turn on warning lights.");
+        Assert.That(warningOn.GetValue(destroyer), Is.True, "A nearby player can turn on navigation lights.");
         Material warningMaterial = (Material)vehicleType.GetField("warningLightMaterial", BindingFlags.Instance | BindingFlags.NonPublic)
             .GetValue(destroyer);
         MethodInfo updateWarning = vehicleType.GetMethod("UpdateWarningLights", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -1720,9 +1754,9 @@ public class VehicleCollisionTests
         Assert.That((bool)interactionType.GetMethod("IsPointerOverRiderControls", BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(interaction, new object[] { warningButton.center }), Is.True);
         Assert.That((bool)vehicleType.GetMethod("TryToggleWarningLights").Invoke(destroyer, new object[] { ulong.MaxValue }), Is.False,
-            "A different player cannot change an occupied ship's warning lights.");
+            "A different player cannot change an occupied ship's navigation lights.");
         toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
-        Assert.That(warningOn.GetValue(destroyer), Is.True, "The rider can turn on the destroyer's warning lights.");
+        Assert.That(warningOn.GetValue(destroyer), Is.True, "The rider can turn on the destroyer's navigation lights.");
         toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
         Assert.That(warningOn.GetValue(destroyer), Is.False);
 
@@ -2077,7 +2111,7 @@ public class VehicleCollisionTests
             consume.Invoke(tractor, new object[] { 1f, 10f, false });
             object powerSlot = vehicleType.GetMethod("GetPowerSlot").Invoke(tractor, new object[] { 0 });
             float energyUsed = (float)powerSlot.GetType().GetField("EnergyUsed").GetValue(powerSlot);
-            Assert.That(energyUsed, Is.EqualTo(0.390625f * 2.375f).Within(0.001f));
+            Assert.That(energyUsed, Is.EqualTo(0.078125f * 2.375f).Within(0.001f));
             float idleRate = (float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond").GetValue(tractor);
             float travelRate = (float)vehicleType.GetProperty("TravelEnergyConsumptionPerMeter").GetValue(tractor);
             Assert.That(idleRate + 10f * travelRate, Is.EqualTo(energyUsed).Within(0.001f));

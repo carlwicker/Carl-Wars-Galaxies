@@ -178,8 +178,10 @@ public sealed class VehicleInteraction : NetworkBehaviour
             {
                 if (GUI.Button(RiderInventoryButton, "Player inventory")) OpenPlayerInventory();
                 if (GUI.Button(RiderTransferButton, "Transfer items")) OpenVehicleInventory(riddenVehicle);
+                string lightLabel = riddenVehicle.IsStarship ? "Navigation lights" : "Warning lights";
                 if (riddenVehicle.CanToggleWarningLights
-                    && GUI.Button(RiderWarningButton, riddenVehicle.WarningLightsOn ? "Warning lights off" : "Warning lights on"))
+                    && GUI.Button(RiderWarningButton,
+                        $"{lightLabel} {(riddenVehicle.WarningLightsOn ? "off" : "on")}"))
                     ToggleWarningLightsServerRpc(riddenVehicle.NetworkObjectId);
             }
             GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
@@ -239,9 +241,10 @@ public sealed class VehicleInteraction : NetworkBehaviour
         {
             ToggleSelectedHeadlights();
         }
+        string lightLabel = selectedVehicle.IsStarship ? "navigation lights" : "warning lights";
         if (selectedVehicle.CanToggleWarningLights
             && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
-            && GUILayout.Button(selectedVehicle.WarningLightsOn ? "Turn warning lights off" : "Turn warning lights on"))
+            && GUILayout.Button($"Turn {lightLabel} {(selectedVehicle.WarningLightsOn ? "off" : "on")}"))
         {
             ToggleSelectedWarningLights();
         }
@@ -502,7 +505,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.isActiveAndEnabled
             || (mountedVehicleId.Value != id && !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))
             || !vehicle.TryToggleWarningLights(NetworkObjectId))
-            ShowStatusClientRpc("Cannot toggle warning lights: the vehicle must support them and be available and nearby.", OwnerRpcParams());
+            ShowStatusClientRpc("Cannot toggle vehicle lights: the vehicle must support them and be available and nearby.", OwnerRpcParams());
     }
 
     [ServerRpc]
