@@ -1772,13 +1772,8 @@ public sealed class DeliveryTileVisual : MonoBehaviour
             triangles[index++] = a; triangles[index++] = b; triangles[index++] = a + 1;
             triangles[index++] = a + 1; triangles[index++] = b; triangles[index++] = b + 1;
         }
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-        if (shader == null) shader = Shader.Find("Standard");
-        if (shader == null)
-        {
-            Debug.LogError("Cannot display delivery tile: no suitable shader.");
-            return null;
-        }
+        Material material = RuntimeGlowMaterial.Create(color, Color.black);
+        if (material == null) return null;
         GameObject tile = new GameObject(label + " delivery tile");
         tile.layer = 2;
         tile.transform.position = center;
@@ -1788,9 +1783,7 @@ public sealed class DeliveryTileVisual : MonoBehaviour
         visual.tileMesh.triangles = triangles;
         visual.tileMesh.RecalculateNormals();
         tile.AddComponent<MeshFilter>().sharedMesh = visual.tileMesh;
-        visual.tileMaterial = new Material(shader) { color = color * 0.3f };
-        visual.tileMaterial.EnableKeyword("_EMISSION");
-        visual.tileMaterial.SetColor("_EmissionColor", color * 2f);
+        visual.tileMaterial = material;
         tile.AddComponent<MeshRenderer>().sharedMaterial = visual.tileMaterial;
 
         GameObject labelObject = new GameObject(label + " marker");

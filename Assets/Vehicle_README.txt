@@ -68,15 +68,20 @@ The glow and sway fade as the vehicle powers on or off.
 Powered vehicles also kick up fast-moving cube dust beneath and around them;
 the cubes grow and fade as they disperse.
 The dust is visual only, appears for each client, and stops when power is lost.
-Starship engines produce a spatial turbine sound that spools up when powered on
-and winds down when switched off or power is lost. Nearby players hear it too.
+Vehicle and starship engines produce spatial sounds with different tones for
+different sizes. They spool up when powered on and wind down when switched off
+or power is lost; nearby players hear them too. After landing, each engine
+releases a spatial steam hiss once, independently, 2–5 seconds later, whether
+the engine is on or off. The unpowered HM-77 has no engine or steam sounds.
 While a powered starship ascends, its thruster flames are accompanied by a
 separate spatial roar that fades when the flames stop.
 Above 50 meters over the terrain, starship ascent flames turn blue; they return
 to orange and red at or below that height.
 Thruster particles glow and cast matching light on nearby surfaces while powered.
-Starships make a spatial thud on touchdown, whether powered on or off. The
-engine, thruster and touchdown sounds fade over a maximum range of 500 meters.
+Starships make a spatial thud on touchdown, whether powered on or off. Ground
+vehicles and the towed barge thud when their hover settles onto the ground.
+Starship engine, steam, thruster and touchdown sounds fade over a maximum range
+of 500 meters; ground vehicle sounds fade over 35 meters.
 
 The HM-77 Freight Barge is a black 5 x 5 x 15 unpowered trailer with 32 cargo
 slots and a maximum of 1,000 items across all stacks. Incompatible or

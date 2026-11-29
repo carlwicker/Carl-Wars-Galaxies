@@ -184,14 +184,20 @@ public class VehicleCollisionTests
         MethodInfo toggleHeadlights = vehicleType.GetMethod("TryToggleHeadlights");
         Light[] beams = sceneVehicle.transform.Find("Vehicle Geometry/Vehicle Visuals/Headlights")
             .GetComponentsInChildren<Light>();
+        Material headlightMaterial = (Material)vehicleType
+            .GetField("headlightMaterial", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sceneVehicle);
         Assert.That(beams.Length, Is.EqualTo(2));
         foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
+        Assert.That(headlightMaterial.GetColor("_EmissionColor").maxColorComponent, Is.Zero);
         Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 1UL }), Is.False);
         foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
+        Assert.That(headlightMaterial.GetColor("_EmissionColor").maxColorComponent, Is.Zero);
         Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
         foreach (Light beam in beams) Assert.That(beam.enabled, Is.True);
+        Assert.That(headlightMaterial.GetColor("_EmissionColor").maxColorComponent, Is.GreaterThan(1f));
         Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
         foreach (Light beam in beams) Assert.That(beam.enabled, Is.False);
+        Assert.That(headlightMaterial.GetColor("_EmissionColor").maxColorComponent, Is.Zero);
         SetNetworkValue(sceneVehicle, "riderId", ulong.MaxValue);
         Assert.That((bool)toggleHeadlights.Invoke(sceneVehicle, new object[] { 0UL }), Is.True);
         foreach (Light beam in beams) Assert.That(beam.enabled, Is.True);

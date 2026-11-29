@@ -81,61 +81,15 @@ public sealed class GarageTerminal : NetworkBehaviour
         tileMesh.triangles = triangles;
         tileMesh.RecalculateNormals();
         filter.sharedMesh = tileMesh;
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-        if (shader == null) shader = Shader.Find("Standard");
-        if (shader == null)
+        Color tileColor = starport ? new Color(0.35f, 0.2f, 0.025f)
+            : repairGarage ? new Color(0.04f, 0.45f, 0.06f) : new Color(0.03f, 0.12f, 0.45f);
+        tileMaterial = RuntimeGlowMaterial.Create(tileColor, Color.black);
+        if (tileMaterial == null)
         {
-            Debug.LogError("Garage tile shader is unavailable.", this);
+            Destroy(tile);
             return;
         }
-        Color tileColor = starport ? new Color(0.12f, 0.08f, 0.01f)
-            : repairGarage ? new Color(0.01f, 0.12f, 0.02f) : new Color(0.01f, 0.04f, 0.12f);
-        Color glowColor = starport ? new Color(12f, 5f, 0.08f)
-            : repairGarage ? new Color(0.08f, 12f, 0.12f) : new Color(0.08f, 0.35f, 12f);
-        tileMaterial = new Material(shader) { color = tileColor };
-        tileMaterial.EnableKeyword("_EMISSION");
-        tileMaterial.SetColor("_EmissionColor", glowColor);
         renderer.sharedMaterial = tileMaterial;
-
-        ParticleSystem particles = WorldItemSpawner.CreateGlowParticles(tile.transform, "Garage radioactive particles", glowColor);
-        ParticleSystem.MainModule particleMain = particles.main;
-        particleMain.startLifetime = 2.5f;
-        particleMain.startSpeed = 0f;
-        particleMain.maxParticles = 300;
-        ParticleSystem.EmissionModule particleEmission = particles.emission;
-        particleEmission.rateOverTime = 120f;
-        ParticleSystem.ShapeModule particleShape = particles.shape;
-        particleShape.shapeType = ParticleSystemShapeType.MeshRenderer;
-        particleShape.meshRenderer = renderer;
-        ParticleSystem.VelocityOverLifetimeModule particleVelocity = particles.velocityOverLifetime;
-        particleVelocity.space = ParticleSystemSimulationSpace.World;
-        particleVelocity.x = new ParticleSystem.MinMaxCurve(0f, 0f);
-        particleVelocity.y = new ParticleSystem.MinMaxCurve(1.4f, 1.95f);
-        particleVelocity.z = new ParticleSystem.MinMaxCurve(0f, 0f);
-        particleVelocity.enabled = true;
-        ParticleSystem.ColorOverLifetimeModule particleFade = particles.colorOverLifetime;
-        particleFade.enabled = true;
-        Gradient fade = new Gradient();
-        fade.SetKeys(
-            new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-            new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
-        particleFade.color = new ParticleSystem.MinMaxGradient(fade);
-
-        for (int i = -1; i <= 1; i++)
-        {
-            GameObject glowObject = new GameObject(repairGarage ? "Garage green glow" : "Garage blue glow");
-            glowObject.transform.SetParent(transform, false);
-            int lightColumn = Mathf.RoundToInt((0.5f + i * 16f / Width) * columns);
-            glowObject.transform.position = transform.TransformPoint(vertices[rows / 2 * (columns + 1) + lightColumn])
-                + Vector3.up;
-            Light glow = glowObject.AddComponent<Light>();
-            glow.type = LightType.Point;
-            glow.color = starport ? new Color(1f, 0.6f, 0.1f)
-                : repairGarage ? new Color(0.1f, 1f, 0.15f) : new Color(0.05f, 0.35f, 1f);
-            glow.intensity = 14f;
-            glow.range = 10f;
-            glow.shadows = LightShadows.None;
-        }
 
         if (repairGarage) return;
 
@@ -147,7 +101,7 @@ public sealed class GarageTerminal : NetworkBehaviour
             terminalPosition.y = terminalHeight;
         body.transform.position = terminalPosition + Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        body.GetComponent<Renderer>().material.color = new Color(0.1f, 0.3f, 0.5f);
+        body.GetComponent<Renderer>().material.color = Color.gray;
         GameObject label = new GameObject("Garage terminal nameplate");
         label.transform.SetParent(body.transform, false);
         label.transform.localPosition = new Vector3(0f, 0.8f, 0f);
@@ -189,7 +143,7 @@ public sealed class GarageTerminal : NetworkBehaviour
             missionPosition.y = missionHeight;
         mission.transform.position = missionPosition + Vector3.up;
         mission.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        mission.GetComponent<Renderer>().material.color = new Color(0.65f, 0.4f, 0.08f);
+        mission.GetComponent<Renderer>().material.color = Color.gray;
         mission.AddComponent<MissionTerminalMarker>().Garage = this;
         GameObject missionLabel = new GameObject("Mission terminal nameplate");
         missionLabel.transform.SetParent(mission.transform, false);

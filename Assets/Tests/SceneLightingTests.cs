@@ -63,6 +63,12 @@ public class SceneLightingTests
                 .Invoke(vehicle, null);
             headlightMaterial = (Material)vehicleType.GetField("headlightMaterial",
                 BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            Assert.That(headlightMaterial.IsKeywordEnabled("_EMISSION"), Is.True);
+            Assert.That(headlightMaterial.GetColor("_EmissionColor").maxColorComponent, Is.GreaterThan(1f));
+            vehicleType.GetMethod("ApplyHeadlightState", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(vehicle, null);
+            Assert.That(headlightMaterial.GetColor("_EmissionColor").maxColorComponent, Is.Zero,
+                "Headlight cubes should not glow while the lights are off.");
             Light[] beams = vehicleObject.GetComponentsInChildren<Light>(true);
             Assert.That(beams.Length, Is.EqualTo(2));
 

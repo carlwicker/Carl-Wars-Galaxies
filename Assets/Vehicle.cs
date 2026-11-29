@@ -122,6 +122,10 @@ public sealed class Vehicle : NetworkBehaviour
     private AudioClip thrusterAudioClip;
     private AudioSource touchdownAudio;
     private AudioClip touchdownAudioClip;
+    private bool vehicleTouchdownArmed;
+    private AudioSource[] steamAudio;
+    private AudioClip steamAudioClip;
+    private float[] steamReleaseTimes;
     private Material material;
     private Material hitchMaterial;
     private float nextPositionSave;
@@ -667,6 +671,14 @@ public sealed class Vehicle : NetworkBehaviour
         if (touchdownAudioClip != null) Destroy(touchdownAudioClip);
         touchdownAudio = null;
         touchdownAudioClip = null;
+        vehicleTouchdownArmed = false;
+        if (steamAudio != null)
+            foreach (AudioSource source in steamAudio)
+                if (source != null) Destroy(source.gameObject);
+        if (steamAudioClip != null) Destroy(steamAudioClip);
+        steamAudio = null;
+        steamAudioClip = null;
+        steamReleaseTimes = null;
         if (headlights != null) Destroy(headlights);
         if (headlightMaterial != null) Destroy(headlightMaterial);
         headlights = null;
@@ -857,6 +869,11 @@ public sealed class Vehicle : NetworkBehaviour
         UpdateDamageSmoke();
         UpdateHoverEffects(hovering);
         UpdateEngineAudio();
+        if (IsClient)
+        {
+            if (!isStarship) UpdateVehicleTouchdown(currentHoverHeight);
+            UpdateSteamAudio(Time.time);
+        }
         UpdateWarningLights();
         UpdateRearLights();
     }
@@ -899,13 +916,17 @@ public sealed class Vehicle : NetworkBehaviour
         System.Random random = new System.Random(vehicleId != null
             ? StringComparer.Ordinal.GetHashCode(vehicleId) : 12345);
         float filteredNoise = 0f;
+        float baseFrequency = Mathf.Round(Mathf.Clamp(isStarship
+            ? 70f - dimensions.magnitude * 0.8f - dimensions.y * 1.2f - dimensions.x * 0.5f - dimensions.z * 0.15f
+            : 74f - dimensions.magnitude * 1.7f - dimensions.x * 0.7f - dimensions.y * 1.2f - dimensions.z * 0.5f,
+            24f, 72f));
 
         for (int i = 0; i < sampleCount; i++)
         {
             float time = (float)i / sampleRate;
             if (isStarship)
             {
-                float phase = Mathf.PI * 2f * 52f * time;
+                float phase = Mathf.PI * 2f * baseFrequency * time;
                 float turbine = Mathf.Sin(phase * 4f) * 0.12f
                     + Mathf.Sin(phase * 6f) * 0.08f
                     + Mathf.Sin(phase * 9f) * 0.04f;
@@ -915,9 +936,9 @@ public sealed class Vehicle : NetworkBehaviour
             }
             float white = (float)(random.NextDouble() * 2d - 1d);
             filteredNoise = Mathf.Clamp(filteredNoise * 0.985f + white * 0.015f, -1f, 1f);
-            float hum = Mathf.Sin(Mathf.PI * 2f * 55f * time) * 0.18f
-                + Mathf.Sin(Mathf.PI * 2f * 110f * time) * 0.065f
-                + Mathf.Sin(Mathf.PI * 2f * 220f * time) * 0.025f;
+            float hum = Mathf.Sin(Mathf.PI * 2f * baseFrequency * time) * 0.18f
+                + Mathf.Sin(Mathf.PI * 2f * baseFrequency * 2f * time) * 0.065f
+                + Mathf.Sin(Mathf.PI * 2f * baseFrequency * 4f * time) * 0.025f;
             float mechanicalPulse = Mathf.Sin(Mathf.PI * 2f * 8f * time) * 0.035f;
             samples[i] = Mathf.Clamp(hum + filteredNoise * 0.32f + mechanicalPulse, -1f, 1f);
         }
@@ -937,10 +958,11 @@ public sealed class Vehicle : NetworkBehaviour
         touchdownAudio.playOnAwake = false;
         touchdownAudio.spatialBlend = 1f;
         touchdownAudio.rolloffMode = AudioRolloffMode.Linear;
-        touchdownAudio.minDistance = dimensions.magnitude * 0.5f + 5f;
-        touchdownAudio.maxDistance = StarshipAudioMaxDistance;
+        touchdownAudio.minDistance = isStarship ? dimensions.magnitude * 0.5f + 5f : 2f;
+        touchdownAudio.maxDistance = isStarship ? StarshipAudioMaxDistance : 35f;
         touchdownAudio.dopplerLevel = 0f;
         touchdownAudio.volume = 0.9f;
+        touchdownAudio.pitch = Mathf.Clamp(1.2f - dimensions.magnitude * 0.01f, 0.55f, 1.2f);
 
         const int sampleRate = 44100;
         const int sampleCount = sampleRate * 3 / 4;
@@ -957,9 +979,86 @@ public sealed class Vehicle : NetworkBehaviour
             float impact = filteredNoise * Mathf.Exp(-time * 18f);
             samples[i] = attack * (lowThud * 0.8f + impact * 0.6f);
         }
-        touchdownAudioClip = AudioClip.Create("Procedural Starship Touchdown", sampleCount, 1, sampleRate, false);
+        touchdownAudioClip = AudioClip.Create(isStarship ? "Procedural Starship Touchdown" : "Procedural Vehicle Touchdown",
+            sampleCount, 1, sampleRate, false);
         touchdownAudioClip.SetData(samples, 0);
         touchdownAudio.clip = touchdownAudioClip;
+    }
+
+    private void UpdateVehicleTouchdown(float height)
+    {
+        if (height > 0.1f)
+            vehicleTouchdownArmed = true;
+        else if (height <= 0.001f && vehicleTouchdownArmed)
+        {
+            vehicleTouchdownArmed = false;
+            HandleTouchdown();
+        }
+    }
+
+    private void HandleTouchdown()
+    {
+        if (IsClient && touchdownAudio == null) CreateTouchdownAudio();
+        if (touchdownAudio != null) touchdownAudio.Play();
+        if (IsClient && !isFreightBarge) ScheduleSteamReleases(Time.time);
+    }
+
+    private void ScheduleSteamReleases(float now)
+    {
+        if (steamAudio == null) CreateSteamAudio();
+        for (int i = 0; i < steamReleaseTimes.Length; i++)
+            steamReleaseTimes[i] = now + UnityEngine.Random.Range(2f, 5f);
+    }
+
+    private void UpdateSteamAudio(float now)
+    {
+        if (steamAudio == null) return;
+        for (int i = 0; i < steamAudio.Length; i++)
+        {
+            if (now < steamReleaseTimes[i]) continue;
+            steamReleaseTimes[i] = float.PositiveInfinity;
+            steamAudio[i].Play();
+        }
+    }
+
+    private void CreateSteamAudio()
+    {
+        const int sampleRate = 44100;
+        const int sampleCount = sampleRate * 3 / 4;
+        float[] samples = new float[sampleCount];
+        System.Random random = new System.Random(4817);
+        float filteredNoise = 0f;
+        for (int i = 0; i < sampleCount; i++)
+        {
+            float time = (float)i / sampleRate;
+            float noise = (float)(random.NextDouble() * 2d - 1d);
+            filteredNoise = filteredNoise * 0.75f + noise * 0.25f;
+            float envelope = Mathf.Clamp01(time / 0.04f) * Mathf.Exp(-time * 4f)
+                * Mathf.Clamp01((0.75f - time) / 0.08f);
+            samples[i] = (noise - filteredNoise) * envelope * 0.65f;
+        }
+        steamAudioClip = AudioClip.Create("Procedural Engine Steam Release", sampleCount, 1, sampleRate, false);
+        steamAudioClip.SetData(samples, 0);
+        steamAudio = new AudioSource[engineSlotCount];
+        steamReleaseTimes = new float[engineSlotCount];
+        for (int i = 0; i < steamAudio.Length; i++)
+        {
+            GameObject vent = new GameObject($"Engine Steam Audio {i + 1}");
+            vent.transform.SetParent(geometry, false);
+            vent.transform.localPosition = isStarship ? ThrusterPosition(i)
+                : new Vector3(0f, dimensions.y * 0.5f, 0f);
+            AudioSource source = vent.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.spatialBlend = 1f;
+            source.rolloffMode = AudioRolloffMode.Linear;
+            source.minDistance = engineAudio.minDistance;
+            source.maxDistance = engineAudio.maxDistance;
+            source.dopplerLevel = 0f;
+            source.volume = 0.7f;
+            source.clip = steamAudioClip;
+            steamAudio[i] = source;
+            steamReleaseTimes[i] = float.PositiveInfinity;
+        }
     }
 
     private void CreateThrusterAudio()
@@ -1018,7 +1117,8 @@ public sealed class Vehicle : NetworkBehaviour
         if (engineAudio == null) return;
         if (powered && !engineAudio.isPlaying)
         {
-            engineAudioPitch = isStarship ? Mathf.Lerp(0.4f, 1f, starshipEngineSpool) : 0.55f;
+            engineAudioPitch = isStarship ? Mathf.Lerp(0.4f, 1f, starshipEngineSpool)
+                : Mathf.Lerp(0.35f, 1f, engineAudioVolume / 0.5f);
             engineAudio.pitch = engineAudioPitch;
             engineAudio.Play();
         }
@@ -1034,8 +1134,13 @@ public sealed class Vehicle : NetworkBehaviour
             UpdateStarshipEngineAudio(powered, Time.deltaTime);
             return;
         }
-        engineAudioVolume = Mathf.MoveTowards(engineAudioVolume, powered ? 0.5f : 0f, Time.deltaTime * 0.5f);
-        engineAudioPitch = Mathf.MoveTowards(engineAudioPitch, powered ? 1f : 0.35f, Time.deltaTime * 0.325f);
+        UpdateVehicleEngineAudio(powered, Time.deltaTime);
+    }
+
+    private void UpdateVehicleEngineAudio(bool powered, float deltaTime)
+    {
+        engineAudioVolume = Mathf.MoveTowards(engineAudioVolume, powered ? 0.5f : 0f, deltaTime * 0.5f);
+        engineAudioPitch = Mathf.MoveTowards(engineAudioPitch, powered ? 1f : 0.35f, deltaTime * 0.325f);
         engineAudio.volume = engineAudioVolume;
         engineAudio.pitch = engineAudioPitch;
 
@@ -1409,8 +1514,9 @@ public sealed class Vehicle : NetworkBehaviour
         headlights.transform.SetParent(visuals, false);
         headlights.transform.localPosition = new Vector3(0f, Mathf.Min(0.5f, dimensions.y * 0.5f),
             dimensions.z * 0.5f + 0.13f);
-        headlightMaterial = new Material(material.shader) { color = new Color(0.7f, 0.75f, 0.8f) };
-        headlightMaterial.EnableKeyword("_EMISSION");
+        headlightMaterial = RuntimeGlowMaterial.Create(
+            new Color(0.7f, 0.75f, 0.8f), new Color(3f, 2.85f, 2.4f));
+        if (headlightMaterial == null) return;
 
         for (int side = -1; side <= 1; side += 2)
         {
@@ -1447,10 +1553,10 @@ public sealed class Vehicle : NetworkBehaviour
     private void ApplyHeadlightState()
     {
         if (headlightMaterial == null) return;
-        foreach (Light beam in headlightBeams)
-            if (beam != null) beam.enabled = headlightsOn.Value;
         headlightMaterial.SetColor("_EmissionColor",
             headlightsOn.Value ? new Color(3f, 2.85f, 2.4f) : Color.black);
+        foreach (Light beam in headlightBeams)
+            if (beam != null) beam.enabled = headlightsOn.Value;
     }
 
     private void CreateRearLights()
@@ -1972,8 +2078,7 @@ public sealed class Vehicle : NetworkBehaviour
         else if (landed && starshipDustContactArmed)
         {
             starshipDustContactArmed = false;
-            if (IsClient && touchdownAudio == null) CreateTouchdownAudio();
-            if (touchdownAudio != null) touchdownAudio.Play();
+            HandleTouchdown();
             if (!hoverDust.isPlaying) hoverDust.Play();
             for (int i = 0; i < thrusterDustRemainders.Length; i++)
             {

@@ -39,6 +39,7 @@ public class PlayerMovement : NetworkBehaviour
     {
         if (IsOwner)
         {
+            PlaceAtGroundOnSpawn();
             cameraFollow = FindAnyObjectByType<CameraFollow>();
             if (cameraFollow != null)
             {
@@ -46,6 +47,36 @@ public class PlayerMovement : NetworkBehaviour
             }
         }
     }
+
+    private void PlaceAtGroundOnSpawn()
+    {
+        UnevenGround ground = FindAnyObjectByType<UnevenGround>();
+        Collider groundCollider = ground != null ? ground.GetComponent<Collider>() : null;
+        if (groundCollider == null || !groundCollider.enabled)
+        {
+            Debug.LogError("Cannot place player at spawn: active terrain collider was not found.", this);
+            return;
+        }
+
+        Bounds groundBounds = groundCollider.bounds;
+        float rayOriginHeight = groundBounds.max.y + controller.height + controller.skinWidth;
+        Vector3 rayOrigin = new Vector3(transform.position.x, rayOriginHeight, transform.position.z);
+        float rayDistance = rayOriginHeight - groundBounds.min.y + controller.height;
+        if (!groundCollider.Raycast(new Ray(rayOrigin, Vector3.down), out RaycastHit hit, rayDistance))
+        {
+            Debug.LogError("Cannot place player at spawn: no terrain is beneath the spawn position.", this);
+            return;
+        }
+
+        float footOffset = controller.height * 0.5f - controller.center.y;
+        Vector3 spawnPosition = transform.position;
+        spawnPosition.y = hit.point.y + footOffset + controller.skinWidth;
+        controller.enabled = false;
+        transform.position = spawnPosition;
+        controller.enabled = true;
+        velocity = Vector3.zero;
+    }
+
     private void Update()
     {
         if (!IsOwner) return;

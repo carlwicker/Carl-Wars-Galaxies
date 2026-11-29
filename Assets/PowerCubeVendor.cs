@@ -16,7 +16,7 @@ public sealed class PowerCubeVendor : MonoBehaviour
         body.transform.SetParent(transform, false);
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        body.GetComponent<Renderer>().material.color = new Color(0.16f, 0.25f, 0.32f);
+        body.GetComponent<Renderer>().material.color = Color.gray;
 
         GameObject display = GameObject.CreatePrimitive(PrimitiveType.Cube);
         display.name = "Power cube display";

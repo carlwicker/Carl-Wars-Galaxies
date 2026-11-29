@@ -786,6 +786,210 @@ public class VehicleHoverDustTests
         yield return null;
     }
 
+    [UnityTest]
+    public IEnumerator GroundVehicleEngineReversesSpoolWithoutJumping()
+    {
+        Invoke("CreateEngineAudio");
+        AudioSource audio = vehicleObject.GetComponent<AudioSource>();
+        AudioClip clip = audio.clip;
+        try
+        {
+            Invoke("ApplyEngineAudioState", true);
+            Invoke("UpdateVehicleEngineAudio", true, 0.5f);
+            Assert.That(audio.volume, Is.EqualTo(0.25f).Within(0.001f));
+            float pitch = audio.pitch;
+            Invoke("UpdateVehicleEngineAudio", false, 0.1f);
+            Assert.That(audio.pitch, Is.LessThan(pitch));
+            pitch = audio.pitch;
+            Invoke("ApplyEngineAudioState", true);
+            Assert.That(audio.pitch, Is.EqualTo(pitch).Within(0.001f));
+            Invoke("UpdateVehicleEngineAudio", true, 2f);
+            Assert.That(audio.volume, Is.EqualTo(0.5f).Within(0.001f));
+            Assert.That(audio.pitch, Is.EqualTo(1f).Within(0.001f));
+            Invoke("UpdateVehicleEngineAudio", false, 2f);
+            Assert.That(audio.volume, Is.Zero);
+            Assert.That(audio.isPlaying, Is.False);
+        }
+        finally
+        {
+            audio.Stop();
+            audio.clip = null;
+            UnityEngine.Object.Destroy(clip);
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator GroundVehicleThudsOnceWhenHoverEnds()
+    {
+        vehicleType.BaseType.GetProperty("IsClient").SetValue(vehicle, true);
+        Invoke("CreateEngineAudio");
+        AudioSource engine = (AudioSource)vehicleType
+            .GetField("engineAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        Invoke("UpdateVehicleTouchdown", 0f);
+        Assert.That(vehicleType.GetField("touchdownAudio", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(vehicle), Is.Null);
+        Assert.That(vehicleType.GetField("steamAudio", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(vehicle), Is.Null);
+        Invoke("UpdateVehicleTouchdown", 1.5f);
+        Invoke("UpdateVehicleTouchdown", 0.05f);
+        Assert.That(vehicleType.GetField("touchdownAudio", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(vehicle), Is.Null);
+        Invoke("UpdateVehicleTouchdown", 0f);
+        AudioSource audio = (AudioSource)vehicleType
+            .GetField("touchdownAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        AudioSource[] vents = (AudioSource[])vehicleType
+            .GetField("steamAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        float[] times = (float[])vehicleType
+            .GetField("steamReleaseTimes", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        AudioClip clip = audio.clip;
+        try
+        {
+            Assert.That(audio.spatialBlend, Is.EqualTo(1f));
+            Assert.That(audio.maxDistance, Is.EqualTo(35f));
+            Assert.That(audio.isPlaying, Is.True);
+            Assert.That(vents.Length, Is.EqualTo(1));
+            Assert.That(times[0] - Time.time, Is.InRange(2f, 5f));
+            audio.Stop();
+            float scheduled = times[0];
+            Invoke("UpdateVehicleTouchdown", 0f);
+            Assert.That(audio.isPlaying, Is.False);
+            Assert.That(times[0], Is.EqualTo(scheduled));
+            Invoke("UpdateVehicleTouchdown", 1.5f);
+            Invoke("UpdateVehicleTouchdown", 0f);
+            Assert.That(audio.isPlaying, Is.True);
+            Assert.That(times[0] - Time.time, Is.InRange(2f, 5f));
+        }
+        finally
+        {
+            audio.Stop();
+            audio.clip = null;
+            UnityEngine.Object.Destroy(clip);
+            UnityEngine.Object.Destroy(engine.clip);
+            engine.clip = null;
+            UnityEngine.Object.Destroy(vents[0].clip);
+            vents[0].clip = null;
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator BargeLandingDoesNotReleaseEngineSteam()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "hm77" });
+        vehicleType.BaseType.GetProperty("IsClient").SetValue(vehicle, true);
+        Invoke("UpdateVehicleTouchdown", 1.5f);
+        Invoke("UpdateVehicleTouchdown", 0f);
+        AudioSource touchdown = (AudioSource)vehicleType
+            .GetField("touchdownAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        try
+        {
+            Assert.That(touchdown.isPlaying, Is.True);
+            Assert.That(vehicleType.GetField("steamAudio", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(vehicle), Is.Null);
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(touchdown.clip);
+            touchdown.clip = null;
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator StarshipLandingSchedulesSteamRegardlessOfPowerChanges()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_freighter" });
+        UnityEngine.Object.DestroyImmediate(dust.gameObject);
+        Invoke("CreateHoverDust");
+        dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(100f, 1f, 100f);
+        vehicleType.BaseType.GetProperty("IsClient").SetValue(vehicle, true);
+        Invoke("CreateEngineAudio");
+        AudioSource engine = (AudioSource)vehicleType
+            .GetField("engineAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        AudioSource thruster = (AudioSource)vehicleType
+            .GetField("thrusterAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        AudioSource[] vents = null;
+        AudioSource touchdown = null;
+        try
+        {
+            Invoke("OnPoweredChanged", true, false);
+            Assert.That(vehicleType.GetField("steamAudio", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(vehicle), Is.Null, "Shutdown must not schedule a release.");
+            vehicleObject.transform.position = origin + Vector3.up * 4f;
+            Physics.SyncTransforms();
+            Invoke("UpdateHoverDust", false);
+            vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+            Physics.SyncTransforms();
+            Invoke("UpdateHoverDust", false);
+            vents = (AudioSource[])vehicleType
+                .GetField("steamAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            float[] times = (float[])vehicleType
+                .GetField("steamReleaseTimes", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            touchdown = (AudioSource)vehicleType
+                .GetField("touchdownAudio", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+            Assert.That(vents.Length, Is.EqualTo(4));
+            for (int i = 0; i < vents.Length; i++)
+            {
+                Assert.That(times[i] - Time.time, Is.InRange(2f, 5f));
+                Assert.That(vents[i].spatialBlend, Is.EqualTo(1f));
+                Assert.That(vents[i].maxDistance, Is.EqualTo(500f));
+                Assert.That(vents[i].transform.localPosition,
+                    Is.Not.EqualTo(vents[(i + 1) % vents.Length].transform.localPosition));
+                times[i] = 12f + i;
+            }
+            Invoke("OnPoweredChanged", false, true);
+            Invoke("OnPoweredChanged", true, false);
+            Assert.That(times[0], Is.EqualTo(12f), "Power changes must not cancel or reschedule releases.");
+            Invoke("UpdateHoverDust", false);
+            Assert.That(times[0], Is.EqualTo(12f), "Remaining landed must not reschedule releases.");
+            Invoke("UpdateSteamAudio", 11.99f);
+            Assert.That(vents[0].isPlaying, Is.False);
+            Invoke("UpdateSteamAudio", 12f);
+            Assert.That(vents[0].isPlaying, Is.True);
+            Assert.That(vents[1].isPlaying, Is.False);
+            vents[0].Stop();
+            Invoke("UpdateSteamAudio", 12.5f);
+            Assert.That(vents[0].isPlaying, Is.False);
+            Invoke("UpdateSteamAudio", 20f);
+            Assert.That(vents[0].isPlaying, Is.False);
+            for (int i = 1; i < vents.Length; i++) Assert.That(vents[i].isPlaying, Is.True);
+
+            vehicleObject.transform.position = origin + Vector3.up * 4f;
+            Physics.SyncTransforms();
+            Invoke("UpdateHoverDust", true);
+            vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+            Physics.SyncTransforms();
+            Invoke("UpdateHoverDust", true);
+            foreach (float time in times) Assert.That(time - Time.time, Is.InRange(2f, 5f));
+        }
+        finally
+        {
+            if (vents != null)
+            {
+                UnityEngine.Object.Destroy(vents[0].clip);
+                foreach (AudioSource vent in vents) vent.clip = null;
+            }
+            if (touchdown != null)
+            {
+                UnityEngine.Object.Destroy(touchdown.clip);
+                touchdown.clip = null;
+            }
+            UnityEngine.Object.Destroy(engine.clip);
+            UnityEngine.Object.Destroy(thruster.clip);
+            engine.clip = null;
+            thruster.clip = null;
+        }
+        yield return null;
+    }
+
     private void EmitDust()
     {
         vehicleType.GetField("dustEmissionRemainder", BindingFlags.Instance | BindingFlags.NonPublic)
