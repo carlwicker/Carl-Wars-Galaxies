@@ -349,9 +349,15 @@ public sealed class VehicleInteraction : NetworkBehaviour
         FixedString32Bytes itemId, ServerRpcParams rpcParams = default)
     {
         if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
-        if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.IsWithinRange(transform.position, InteractionRange)
-            || !inventory.TransferVehicleItem(vehicle, playerSlot, vehicleSlot, toVehicle, itemId.ToString()))
+        if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.IsWithinRange(transform.position, InteractionRange))
+        {
             ShowStatusClientRpc("Transfer failed. Check the slot, distance and inventory space.", OwnerRpcParams());
+            return;
+        }
+        if (!inventory.TransferVehicleItem(vehicle, playerSlot, vehicleSlot, toVehicle, itemId.ToString()))
+            ShowStatusClientRpc(toVehicle && !vehicle.CanAcceptCargoItem
+                ? "The HM-77 cargo capacity is full."
+                : "Transfer failed. Check the slot, distance and inventory space.", OwnerRpcParams());
     }
 
     [ServerRpc]

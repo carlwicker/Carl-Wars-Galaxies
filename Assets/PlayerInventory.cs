@@ -437,11 +437,13 @@ public sealed class PlayerInventory : NetworkBehaviour
             }
             else
             {
+                if (!vehicle.CanAcceptCargoItem) return false;
                 int index = vehicleSlot - 1 - vehicle.PowerSlotCount;
                 if (index < state.cargo.Count)
                 {
                     HostInventoryStore.SavedItem target = state.cargo[index];
-                    if (source.itemId == "engine_prototype" || !SameItem(target, source) || target.count >= MaximumStackSize) return false;
+                    if (source.itemId == "engine_prototype" || !SameItem(target, source)
+                        || target.count >= vehicle.MaximumCargoStackSize) return false;
                     target.count++;
                 }
                 else if (index == state.cargo.Count)

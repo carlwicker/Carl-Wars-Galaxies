@@ -12,6 +12,8 @@ public sealed class Vehicle : NetworkBehaviour
     public const ulong NoRider = ulong.MaxValue;
     public const float HoverHeight = 1.5f;
     public const float MaximumEnergy = 100f;
+    public const int FreightBargeMaximumCargoCapacity = 1000;
+    public const int FreightBargeMaximumStackSize = 250;
     private const float ReferenceMass = 4f;
     private const float IdleEnergyPerSecond = 0.05f;
     private const float EnergyPerMeter = 0.005f;
@@ -99,8 +101,8 @@ public sealed class Vehicle : NetworkBehaviour
     private float lastSavedYaw;
     private float currentHoverHeight;
     private float hoverEffectAmount;
-    private float nextEnergySave;
-    private bool energySavePending;
+    private float nextVehicleStateSave;
+    private bool vehicleStateSavePending;
     private bool hasRiderSample;
     private Vector3 previousRiderPosition;
     private ulong recentlyDetachedBargeId = NoRider;
@@ -122,7 +124,11 @@ public sealed class Vehicle : NetworkBehaviour
         }
     }
     public int PowerQuality => powerQuality.Value;
-    public float Mass => (float)dimensions.x * dimensions.y * dimensions.z;
+    public float Mass => (float)dimensions.x * dimensions.y * dimensions.z
+        + (isFreightBarge ? UsedCargoCapacity : 0);
+    public float TowingLoadMultiplier => TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge)
+        ? 1f + barge.Mass / FreightBargeMaximumCargoCapacity : 1f;
+    public float TowingSpeedMultiplier => 1f / TowingLoadMultiplier;
     public float MaximumChassisIntegrity => maximumChassisIntegrity;
     public float ChassisIntegrity => Mathf.Max(0f, maximumChassisIntegrity - chassisDamage.Value);
     public float EnergyRemaining
@@ -146,12 +152,21 @@ public sealed class Vehicle : NetworkBehaviour
     public bool HasTowedBarge => towedBargeId.Value != NoRider;
     public float RiderHeight => dimensions.y + currentHoverHeight;
     public int CargoSlotCount => cargoSlotCount;
+    public int MaximumCargoStackSize => IsFreightBarge ? FreightBargeMaximumStackSize : PlayerInventory.MaximumStackSize;
     public int PowerSlotCount => IsSpawned && networkPowerSlotCount.Value > 0
         ? networkPowerSlotCount.Value : powerSlotCount;
     public NetworkList<InventorySlot> Cargo => cargo;
-    public int UsedCargoCapacity => CargoSlotCount <= 0
-        ? 0
-        : Mathf.Min(Cargo.Count, CargoSlotCount);
+    public int UsedCargoCapacity
+    {
+        get
+        {
+            int total = 0;
+            foreach (InventorySlot slot in cargo)
+                total += slot.Count;
+            return total;
+        }
+    }
+    public bool CanAcceptCargoItem => !IsFreightBarge || UsedCargoCapacity < FreightBargeMaximumCargoCapacity;
 
     public InventorySlot GetPowerSlot(int index)
     {
@@ -190,6 +205,7 @@ public sealed class Vehicle : NetworkBehaviour
 
     private void Awake()
     {
+        cargo.OnListChanged += OnCargoChanged;
         GameObject geometryObject = new GameObject("Vehicle Geometry");
         geometry = geometryObject.transform;
         geometry.SetParent(transform, false);
@@ -333,6 +349,7 @@ public sealed class Vehicle : NetworkBehaviour
             material.color = color;
             RebuildGeometry();
         }
+        vehicleRigidbody.mass = Mass;
         riderId.OnValueChanged += OnRiderChanged;
         poweredOn.OnValueChanged += OnPoweredChanged;
         RefreshRiderCollision();
@@ -409,9 +426,7 @@ public sealed class Vehicle : NetworkBehaviour
                     throw new InvalidDataException("Vehicle cargo is invalid.");
                 foreach (HostInventoryStore.SavedItem item in saved.cargo)
                 {
-                    if (item == null || string.IsNullOrWhiteSpace(item.itemId)
-                        || string.IsNullOrWhiteSpace(item.itemName) || item.count <= 0
-                        || item.count > PlayerInventory.MaximumStackSize || !IsValidEnergyUsed(item.energyUsed))
+                    if (!IsValidCargoItem(item))
                         throw new InvalidDataException("Vehicle cargo contains an invalid item.");
                 }
 
@@ -430,6 +445,13 @@ public sealed class Vehicle : NetworkBehaviour
         catch (ArgumentException exception) { ReportSaveError("load", exception); }
     }
 
+    private bool IsValidCargoItem(HostInventoryStore.SavedItem item)
+    {
+        return item != null && !string.IsNullOrWhiteSpace(item.itemId)
+            && !string.IsNullOrWhiteSpace(item.itemName) && item.count > 0
+            && item.count <= MaximumCargoStackSize && IsValidEnergyUsed(item.energyUsed);
+    }
+
     public override void OnNetworkDespawn()
     {
         if (IsServer)
@@ -444,7 +466,7 @@ public sealed class Vehicle : NetworkBehaviour
             if (TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
                 tractor.towedBargeId.Value = NoRider;
         }
-        if (IsServer && !destroyed && ready.Value && energySavePending)
+        if (IsServer && !destroyed && ready.Value && vehicleStateSavePending)
             TrySave(CreateSave());
         riderId.OnValueChanged -= OnRiderChanged;
         poweredOn.OnValueChanged -= OnPoweredChanged;
@@ -560,13 +582,20 @@ public sealed class Vehicle : NetworkBehaviour
         {
             if (canTowBarge && !HasTowedBarge) TryAttachNearbyBarge();
             bool charging = false;
-            if ((powerInstalled.Value && powerRechargeable.Value) || HasExtraRechargeablePower())
+            bool repairing = false;
+            bool hasRechargeablePower = (powerInstalled.Value && powerRechargeable.Value)
+                || HasExtraRechargeablePower();
+            if (hasRechargeablePower || chassisDamage.Value > 0f)
             {
                 foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
                 {
                     if (!garage.ContainsVehicle(transform, dimensions)) continue;
-                    charging = true;
-                    break;
+                    if (garage.IsRepairGarage)
+                    {
+                        if (chassisDamage.Value > 0f) repairing = true;
+                    }
+                    else if (hasRechargeablePower) charging = true;
+                    if (charging && repairing) break;
                 }
             }
             if (poweredOn.Value)
@@ -574,10 +603,11 @@ public sealed class Vehicle : NetworkBehaviour
                 ConsumeEnergy(Time.deltaTime, distanceTravelled, charging);
             }
             if (charging) RechargePower(Time.deltaTime);
-            if (energySavePending && Time.time >= nextEnergySave)
+            if (repairing) RepairChassis(Time.deltaTime);
+            if (vehicleStateSavePending && Time.time >= nextVehicleStateSave)
             {
-                nextEnergySave = Time.time + EnergySaveInterval;
-                if (TrySave(CreateSave())) energySavePending = false;
+                nextVehicleStateSave = Time.time + EnergySaveInterval;
+                if (TrySave(CreateSave())) vehicleStateSavePending = false;
             }
         }
 
@@ -710,7 +740,7 @@ public sealed class Vehicle : NetworkBehaviour
     private void ConsumeEnergy(float elapsed, float distanceTravelled, bool charging)
     {
         if (!poweredOn.Value) return;
-        float massMultiplier = Mass / ReferenceMass;
+        float massMultiplier = Mass / ReferenceMass * TowingLoadMultiplier;
         float remaining = (IdleEnergyPerSecond * elapsed + EnergyPerMeter * distanceTravelled) * massMultiplier;
         if (powerInstalled.Value && !(charging && powerRechargeable.Value))
         {
@@ -729,11 +759,11 @@ public sealed class Vehicle : NetworkBehaviour
             remaining -= used;
             extraPowerSlots[i] = slot;
         }
-        energySavePending = true;
+        vehicleStateSavePending = true;
         if (EnergyRemaining <= 0f)
         {
             poweredOn.Value = false;
-            nextEnergySave = 0f;
+            nextVehicleStateSave = 0f;
         }
     }
 
@@ -755,7 +785,15 @@ public sealed class Vehicle : NetworkBehaviour
             extraPowerSlots[i] = slot;
             changed = true;
         }
-        if (changed) energySavePending = true;
+        if (changed) vehicleStateSavePending = true;
+    }
+
+    private void RepairChassis(float elapsed)
+    {
+        if (elapsed <= 0f || chassisDamage.Value <= 0f) return;
+        float repairAmount = maximumChassisIntegrity * elapsed / 120f;
+        chassisDamage.Value = Mathf.Max(0f, chassisDamage.Value - repairAmount);
+        vehicleStateSavePending = true;
     }
 
     public void ConfigureSpawn(string id, string assetId)
@@ -778,7 +816,8 @@ public sealed class Vehicle : NetworkBehaviour
         {
             PlayerHAM.DrawPool(screenPosition.x - 72f, Screen.height - screenPosition.y - 14f,
                 UsedCargoCapacity, new Color(0.15f, 0.75f, 0.9f),
-                $"Capacity {UsedCargoCapacity} / {CargoSlotCount}", Mathf.Max(1, CargoSlotCount));
+                $"Capacity {UsedCargoCapacity} / {FreightBargeMaximumCargoCapacity}",
+                FreightBargeMaximumCargoCapacity);
         }
         else
         {
@@ -1440,7 +1479,7 @@ public sealed class Vehicle : NetworkBehaviour
             cargo.Add(new InventorySlot(item.itemId, item.itemName, item.count, item.quality,
                 item.speed, item.experimentPoints, item.conductivity, item.energyUsed,
                 item.potentialEnergy, item.coldResistance, item.decayResistance, item.entangleResistance));
-        energySavePending = false;
+        vehicleStateSavePending = false;
     }
 
     private void InitializeExtraPowerSlots()
@@ -1479,7 +1518,7 @@ public sealed class Vehicle : NetworkBehaviour
         state.isOn = value;
         if (!TrySave(state)) return false;
         poweredOn.Value = value;
-        energySavePending = false;
+        vehicleStateSavePending = false;
         return true;
     }
 
@@ -1962,8 +2001,15 @@ public sealed class Vehicle : NetworkBehaviour
         Debug.LogError($"Could not {action} vehicle {vehicleId}: {exception.Message}", this);
     }
 
+    private void OnCargoChanged(NetworkListEvent<InventorySlot> change)
+    {
+        if (isFreightBarge && vehicleRigidbody != null)
+            vehicleRigidbody.mass = Mass;
+    }
+
     public override void OnDestroy()
     {
+        cargo.OnListChanged -= OnCargoChanged;
         cargo.Dispose();
         extraPowerSlots.Dispose();
         if (material != null) Destroy(material);

@@ -17,13 +17,20 @@ Choose Rechargeable at the same machine for a rechargeable power cube.
 The glowing blue 50 x 20 garage tile, with rising blue particles, is southeast
 of the starting area. Select and click the adjacent Vehicle Garage terminal to
 spawn a shared vehicle; clear the
-center of the tile first. New vehicles start empty and are saved by the host
-alongside the original scene vehicles. Install an engine and power cube as
-usual. Installed rechargeable cubes charge from empty to full in two minutes
+center of the tile first. New powered vehicles start with an engine cube and a
+fully charged rechargeable power cube in every power slot. The unpowered HM-77
+has no accessible engine or power slots and receives no cubes.
+Vehicles are saved by the host alongside the original scene vehicles; restored
+vehicles keep their saved power slots. Installed rechargeable cubes charge from empty to full in two minutes
 while the entire vehicle footprint is over the tile at ground/hover height.
 They charge even while the vehicle is on; the garage supplies their operating
 power while they charge. Regular power cubes do not recharge. Charge state and
 cube type persist through transfers and host saves.
+
+The glowing green 50 x 20 repair garage tile is southwest of the starting area.
+Vehicles on it are repaired at the same rate as rechargeable cubes charge:
+100% of maximum chassis integrity over two minutes. Repairs work while the
+vehicle is powered on or off, and repaired integrity is saved by the host.
 
 Left-click a cube to select it, then left-click it again within the capsule's
 action circle and choose Pick up. Select and click a vehicle the same way, then
@@ -63,13 +70,24 @@ the cubes grow and fade as they disperse.
 The dust is visual only, appears for each client, and stops when power is lost.
 
 The HM-77 Freight Barge is a black 5 x 5 x 15 unpowered trailer with 32 cargo
-slots. Its front hitch connects automatically to the rear of the HT-77 when
-the hitches are close and both vehicles face approximately the same direction.
+slots and a maximum of 1,000 items across all stacks. Incompatible or
+unstackable items can fill the slots before reaching that limit. Existing
+over-capacity cargo remains available for removal, but no items can be added
+until the total is below 1,000. Its front hitch connects automatically to the
+rear of the HT-77 when the hitches are close and both vehicles face
+approximately the same direction.
+HM-77 cargo stacks hold up to 250 items; player inventories and other vehicles
+retain their 99-item stack limit. Transfers still move one item at a time.
 Hold Left Shift with a movement key to reverse the HT-77 toward the barge.
 The barge follows and pivots behind the HT-77, hovering while it is powered on.
 Select the HT-77 and choose Disconnect barge to release it; move away before
 reconnecting. Select the barge to access its cargo. The host saves its cargo
 and position; hitch links are rebuilt from proximity after a restart.
+Each item adds one mass unit to the HM-77's 375-unit empty mass. While attached,
+the HT-77's speed and acceleration are divided by 1 plus the barge's total mass
+divided by 1,000, and its energy consumption is multiplied by the same factor.
+An empty barge therefore gives about 73% speed; a full barge gives about 42%.
+Removing cargo or disconnecting the barge immediately reduces the towing load.
 
 Glowing street-light cubes appear in Play mode around the starting area, the
 large building, each Northern Town building, the garage buildings and the

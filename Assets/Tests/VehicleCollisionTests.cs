@@ -809,6 +809,28 @@ public class VehicleCollisionTests
     }
 
     [Test]
+    public void RepairGarageRestoresChassisIntegrityAtRechargeRateAndPersistsIt()
+    {
+        Assert.That((bool)vehicleType.GetMethod("ConfigureChassisIntegrity").Invoke(vehicle, new object[] { 100f }), Is.True);
+        Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        object state = JsonUtility.FromJson("{\"chassisDamage\":100}", saveType);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { state });
+
+        vehicleType.GetMethod("RepairChassis", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(vehicle, new object[] { 60f });
+        Assert.That((float)vehicleType.GetProperty("ChassisIntegrity").GetValue(vehicle), Is.EqualTo(50f).Within(0.001f));
+
+        object saved = vehicleType.GetMethod("CreateSave").Invoke(vehicle, null);
+        object restored = JsonUtility.FromJson(JsonUtility.ToJson(saved), saveType);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { restored });
+        Assert.That((float)vehicleType.GetProperty("ChassisIntegrity").GetValue(vehicle), Is.EqualTo(50f).Within(0.001f));
+
+        vehicleType.GetMethod("RepairChassis", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(vehicle, new object[] { 120f });
+        Assert.That((float)vehicleType.GetProperty("ChassisIntegrity").GetValue(vehicle), Is.EqualTo(100f).Within(0.001f));
+    }
+
+    [Test]
     public void GarageRequiresTheEntireRotatedFootprintAndGroundLevel()
     {
         Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
@@ -846,7 +868,15 @@ public class VehicleCollisionTests
         yield return null;
         testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
-        Component terminal = UnityEngine.Object.FindAnyObjectByType(garageType) as Component;
+        Component terminal = null;
+        Component repairGarage = null;
+        PropertyInfo isRepairGarage = garageType.GetProperty("IsRepairGarage");
+        foreach (UnityEngine.Object item in UnityEngine.Object.FindObjectsByType(garageType))
+        {
+            Component candidate = item as Component;
+            if ((bool)isRepairGarage.GetValue(candidate)) repairGarage = candidate;
+            else terminal = candidate;
+        }
         Assert.That(terminal, Is.Not.Null);
         Assert.That(garageType.GetField("vehiclePrefab", BindingFlags.Instance | BindingFlags.NonPublic)
             .GetValue(terminal), Is.Not.Null);
@@ -867,6 +897,57 @@ public class VehicleCollisionTests
         Color particleColor = glow.main.startColor.color;
         Assert.That(particleColor.b, Is.GreaterThan(1f));
         Assert.That(particleColor.b, Is.GreaterThan(particleColor.r).And.GreaterThan(particleColor.g));
+
+        Assert.That(repairGarage, Is.Not.Null);
+        Transform repairTile = repairGarage.transform.Find("Green repair garage tile");
+        Assert.That(repairTile, Is.Not.Null);
+        MeshRenderer repairRenderer = repairTile.GetComponent<MeshRenderer>();
+        Color repairGlow = repairRenderer.sharedMaterial.GetColor("_EmissionColor");
+        Assert.That(repairGlow.g, Is.GreaterThan(1f));
+        Assert.That(repairGlow.g, Is.GreaterThan(repairGlow.r).And.GreaterThan(repairGlow.b));
+        Color repairParticleColor = repairTile.GetComponentInChildren<ParticleSystem>().main.startColor.color;
+        Assert.That(repairParticleColor.g, Is.GreaterThan(1f));
+        Assert.That(repairParticleColor.g, Is.GreaterThan(repairParticleColor.r).And.GreaterThan(repairParticleColor.b));
+    }
+
+    [Test]
+    public void NewGarageVehiclesStartWithEngineAndRechargeablePower()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo applyAsset = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        MethodInfo install = garageType.GetMethod("InstallStartingCubes",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        MethodInfo createSave = vehicleType.GetMethod("CreateSave");
+        MethodInfo applySave = vehicleType.GetMethod("ApplySave");
+        MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
+
+        foreach (string assetId in new[] { "m68", "scout_speeder", "big_droid", "hm77" })
+        {
+            applyAsset.Invoke(null, new object[] { vehicle, assetId });
+            object empty = JsonUtility.FromJson("{}", saveType);
+            applySave.Invoke(vehicle, new[] { empty });
+            object state = createSave.Invoke(vehicle, null);
+            install.Invoke(null, new[] { vehicle, state });
+            object restored = JsonUtility.FromJson(JsonUtility.ToJson(state), saveType);
+            applySave.Invoke(vehicle, new[] { restored });
+
+            int slotCount = (int)vehicleType.GetProperty("PowerSlotCount").GetValue(vehicle);
+            Assert.That((bool)vehicleType.GetProperty("HasEngine").GetValue(vehicle), Is.EqualTo(assetId != "hm77"));
+            Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
+            Assert.That((bool)vehicleType.GetProperty("HasPower").GetValue(vehicle), Is.EqualTo(assetId != "hm77"));
+            for (int i = 0; i < slotCount; i++)
+            {
+                object slot = getSlot.Invoke(vehicle, new object[] { i });
+                Assert.That((int)slot.GetType().GetField("Count").GetValue(slot),
+                    Is.EqualTo(assetId == "hm77" ? 0 : 1), assetId);
+                if (assetId == "hm77") continue;
+                Assert.That(slot.GetType().GetField("ItemId").GetValue(slot).ToString(),
+                    Is.EqualTo("rechargeable_power_cube"), assetId);
+                Assert.That((float)slot.GetType().GetField("EnergyUsed").GetValue(slot), Is.Zero, assetId);
+            }
+        }
     }
 
     [Test]
@@ -896,6 +977,192 @@ public class VehicleCollisionTests
         Assert.That(hitch.localPosition.z, Is.GreaterThan(body.size.z * 0.5f));
         Assert.That((bool)vehicleType.GetMethod("TryMount").Invoke(vehicle, new object[] { null }), Is.False);
         Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(vehicle, new object[] { true, 0UL }), Is.False);
+    }
+
+    [Test]
+    public void FreightBargeCapacityTotalsItemsAcrossCargoStacks()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "hm77" });
+        Type slotType = Type.GetType("InventorySlot, Assembly-CSharp");
+        object cargo = vehicleType.GetProperty("Cargo").GetValue(vehicle);
+        MethodInfo add = cargo.GetType().GetMethod("Add", new[] { slotType });
+        PropertyInfo usedCapacity = vehicleType.GetProperty("UsedCargoCapacity");
+        object stack = Activator.CreateInstance(slotType);
+        FieldInfo count = slotType.GetField("Count");
+        PropertyInfo canAccept = vehicleType.GetProperty("CanAcceptCargoItem");
+
+        Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(0));
+        Assert.That((bool)canAccept.GetValue(vehicle), Is.True);
+        count.SetValue(stack, 99);
+        add.Invoke(cargo, new[] { stack });
+        count.SetValue(stack, 23);
+        add.Invoke(cargo, new[] { stack });
+        Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(122));
+        Assert.That((float)vehicleType.GetProperty("Mass").GetValue(vehicle), Is.EqualTo(497f));
+        Assert.That(vehicleObject.GetComponentInChildren<Rigidbody>().mass, Is.EqualTo(497f));
+
+        cargo.GetType().GetMethod("RemoveAt").Invoke(cargo, new object[] { 0 });
+        Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(23));
+        Assert.That(vehicleObject.GetComponentInChildren<Rigidbody>().mass, Is.EqualTo(398f));
+        cargo.GetType().GetMethod("Clear").Invoke(cargo, null);
+        count.SetValue(stack, 99);
+        for (int i = 0; i < 10; i++)
+            add.Invoke(cargo, new[] { stack });
+        count.SetValue(stack, 9);
+        add.Invoke(cargo, new[] { stack });
+        Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(999));
+        Assert.That((bool)canAccept.GetValue(vehicle), Is.True);
+        count.SetValue(stack, 1);
+        add.Invoke(cargo, new[] { stack });
+        Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(1000));
+        Assert.That((bool)canAccept.GetValue(vehicle), Is.False);
+        add.Invoke(cargo, new[] { stack });
+        Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(1001));
+        Assert.That((bool)canAccept.GetValue(vehicle), Is.False);
+        cargo.GetType().GetMethod("RemoveAt").Invoke(cargo, new object[] { 0 });
+        Assert.That((bool)canAccept.GetValue(vehicle), Is.True);
+
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "m86" });
+        count.SetValue(stack, 99);
+        add.Invoke(cargo, new[] { stack });
+        Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(1001));
+        Assert.That((bool)canAccept.GetValue(vehicle), Is.True);
+    }
+
+    [Test]
+    public void FreightBargeCargoAcceptsAndRestoresStacksUpTo250()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo apply = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        apply.Invoke(null, new object[] { vehicle, "hm77" });
+        Type itemType = Type.GetType("HostInventoryStore+SavedItem, Assembly-CSharp");
+        Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        MethodInfo valid = vehicleType.GetMethod("IsValidCargoItem", BindingFlags.Instance | BindingFlags.NonPublic);
+        object item = JsonUtility.FromJson(
+            "{\"itemId\":\"generic_cargo\",\"itemName\":\"Generic Cargo\",\"count\":250}", itemType);
+        Assert.That((bool)valid.Invoke(vehicle, new[] { item }), Is.True);
+        itemType.GetField("count").SetValue(item, 251);
+        Assert.That((bool)valid.Invoke(vehicle, new[] { item }), Is.False);
+        itemType.GetField("count").SetValue(item, 250);
+        object save = Activator.CreateInstance(saveType);
+        IList savedCargo = (IList)saveType.GetField("cargo").GetValue(save);
+        for (int i = 0; i < 4; i++) savedCargo.Add(item);
+        vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { save });
+        object roundTrip = vehicleType.GetMethod("CreateSave").Invoke(vehicle, null);
+        IList restoredCargo = (IList)saveType.GetField("cargo").GetValue(roundTrip);
+        Assert.That(restoredCargo.Count, Is.EqualTo(4));
+        foreach (object stack in restoredCargo)
+            Assert.That((int)itemType.GetField("count").GetValue(stack), Is.EqualTo(250));
+        Assert.That((int)vehicleType.GetProperty("UsedCargoCapacity").GetValue(vehicle), Is.EqualTo(1000));
+
+        apply.Invoke(null, new object[] { vehicle, "m86" });
+        Assert.That((bool)valid.Invoke(vehicle, new[] { item }), Is.False);
+        itemType.GetField("count").SetValue(item, 99);
+        Assert.That((bool)valid.Invoke(vehicle, new[] { item }), Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator TowedBargeMassChangesTractorSpeedAndEnergyUse()
+    {
+        UnityEngine.Object.Destroy(vehicleObject);
+        vehicleObject = null;
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        foreach (UnityEngine.Object existing in UnityEngine.Object.FindObjectsByType(managerType))
+        {
+            Component existingManager = (Component)existing;
+            managerType.GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(existingManager, new object[] { false });
+            UnityEngine.Object.Destroy(existingManager.gameObject);
+        }
+        yield return null;
+        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        {
+            emptyScene = SceneManager.CreateScene("TowingLoadTestSetup");
+            Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
+            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+        }
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return null;
+        testScene = SceneManager.GetSceneByName("SampleScene");
+        Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
+        manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
+        object config = managerType.GetField("NetworkConfig").GetValue(manager);
+        config.GetType().GetField("PlayerPrefab").SetValue(config, null);
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        config.GetType().GetField("NetworkTransport").SetValue(config, manager.gameObject.AddComponent(transportType));
+        Assert.That((bool)managerType.GetMethod("StartHost").Invoke(manager, null), Is.True);
+        yield return null;
+
+        Component tractor = null;
+        Component barge = null;
+        foreach (UnityEngine.Object candidate in UnityEngine.Object.FindObjectsByType(vehicleType))
+        {
+            Component component = (Component)candidate;
+            if ((bool)vehicleType.GetProperty("CanTowBarge").GetValue(component)) tractor = component;
+            if ((bool)vehicleType.GetProperty("IsFreightBarge").GetValue(component)) barge = component;
+        }
+        Assert.That(tractor, Is.Not.Null);
+        Assert.That(barge, Is.Not.Null);
+        Assert.That((bool)vehicleType.GetProperty("IsReady").GetValue(barge), Is.True);
+        ((Behaviour)tractor).enabled = false;
+        ((Behaviour)barge).enabled = false;
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        ulong bargeId = (ulong)networkObjectType.GetProperty("NetworkObjectId")
+            .GetValue(barge.GetComponent(networkObjectType));
+        object cargo = vehicleType.GetProperty("Cargo").GetValue(barge);
+        Type slotType = Type.GetType("InventorySlot, Assembly-CSharp");
+        MethodInfo add = cargo.GetType().GetMethod("Add", new[] { slotType });
+        MethodInfo clear = cargo.GetType().GetMethod("Clear");
+        ArrayList originalCargo = new ArrayList();
+        int cargoCount = (int)cargo.GetType().GetProperty("Count").GetValue(cargo);
+        PropertyInfo cargoItem = cargo.GetType().GetProperty("Item");
+        for (int i = 0; i < cargoCount; i++) originalCargo.Add(cargoItem.GetValue(cargo, new object[] { i }));
+        PropertyInfo speed = vehicleType.GetProperty("TowingSpeedMultiplier");
+        PropertyInfo load = vehicleType.GetProperty("TowingLoadMultiplier");
+        MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
+        try
+        {
+            clear.Invoke(cargo, null);
+            SetNetworkValue(tractor, "towedBargeId", ulong.MaxValue);
+            Assert.That((float)speed.GetValue(tractor), Is.EqualTo(1f));
+            Assert.That((float)load.GetValue(tractor), Is.EqualTo(1f));
+
+            SetNetworkValue(tractor, "towedBargeId", bargeId);
+            Assert.That((float)load.GetValue(tractor), Is.EqualTo(1.375f).Within(0.001f));
+            Assert.That((float)speed.GetValue(tractor), Is.EqualTo(1f / 1.375f).Within(0.001f));
+            object stack = Activator.CreateInstance(slotType);
+            slotType.GetField("Count").SetValue(stack, 99);
+            for (int i = 0; i < 10; i++) add.Invoke(cargo, new[] { stack });
+            slotType.GetField("Count").SetValue(stack, 10);
+            add.Invoke(cargo, new[] { stack });
+            Assert.That((float)vehicleType.GetProperty("Mass").GetValue(barge), Is.EqualTo(1375f));
+            Assert.That((float)load.GetValue(tractor), Is.EqualTo(2.375f).Within(0.001f));
+            Assert.That((float)speed.GetValue(tractor), Is.EqualTo(1f / 2.375f).Within(0.001f));
+
+            SetNetworkValue(tractor, "powerInstalled", true);
+            SetNetworkValue(tractor, "powerEnergyUsed", 0f);
+            SetNetworkValue(tractor, "poweredOn", true);
+            consume.Invoke(tractor, new object[] { 1f, 10f, false });
+            object powerSlot = vehicleType.GetMethod("GetPowerSlot").Invoke(tractor, new object[] { 0 });
+            float energyUsed = (float)powerSlot.GetType().GetField("EnergyUsed").GetValue(powerSlot);
+            Assert.That(energyUsed, Is.EqualTo(3.125f * 2.375f).Within(0.001f));
+            clear.Invoke(cargo, null);
+            Assert.That((float)speed.GetValue(tractor), Is.EqualTo(1f / 1.375f).Within(0.001f));
+            SetNetworkValue(tractor, "towedBargeId", ulong.MaxValue);
+            Assert.That((float)speed.GetValue(tractor), Is.EqualTo(1f));
+        }
+        finally
+        {
+            clear.Invoke(cargo, null);
+            foreach (object slot in originalCargo) add.Invoke(cargo, new[] { slot });
+            SetNetworkValue(tractor, "towedBargeId", ulong.MaxValue);
+            vehicleType.GetField("vehicleStateSavePending", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(tractor, false);
+        }
     }
 
     [Test]

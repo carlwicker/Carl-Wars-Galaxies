@@ -167,12 +167,12 @@ public class PlayerMovement : NetworkBehaviour
             float direction = reverseGear ? -1f : 1f;
             float reverseSpeedMultiplier = reverseGear ? 0.5f : 1f;
             float maximumSpeed = moveSpeed * vehicleSpeedMultiplier * vehicle.EngineSpeedMultiplier
-                * reverseSpeedMultiplier;
+                * reverseSpeedMultiplier * vehicle.TowingSpeedMultiplier;
             if (Mathf.Abs(vehicleSpeed) > 0.01f && Mathf.Sign(vehicleSpeed) != direction)
                 vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, 0f, vehicleBraking * Time.deltaTime);
             else
                 vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, direction * maximumSpeed,
-                    vehicleAcceleration * Time.deltaTime);
+                    vehicleAcceleration * vehicle.TowingSpeedMultiplier * Time.deltaTime);
         }
         else
         {
