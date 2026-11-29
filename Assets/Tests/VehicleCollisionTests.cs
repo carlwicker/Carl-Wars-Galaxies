@@ -867,6 +867,40 @@ public class VehicleCollisionTests
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
         yield return null;
         testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        GameObject cameraObject = null;
+        GameObject volumeObject = null;
+        foreach (GameObject root in testScene.GetRootGameObjects())
+        {
+            if (root.name == "Global Volume") volumeObject = root;
+            Camera foundCamera = root.GetComponentInChildren<Camera>(true);
+            if (foundCamera != null && foundCamera.CompareTag("MainCamera")) cameraObject = foundCamera.gameObject;
+        }
+        Assert.That(cameraObject, Is.Not.Null);
+        Assert.That(cameraObject.GetComponent<Camera>().allowHDR, Is.True);
+        Type cameraDataType = Type.GetType("UnityEngine.Rendering.Universal.UniversalAdditionalCameraData, Unity.RenderPipelines.Universal.Runtime");
+        Assert.That(cameraDataType, Is.Not.Null);
+        Component cameraData = cameraObject.GetComponent(cameraDataType);
+        Assert.That(cameraData, Is.Not.Null);
+        Assert.That((bool)cameraDataType.GetProperty("renderPostProcessing").GetValue(cameraData), Is.True);
+
+        Assert.That(volumeObject, Is.Not.Null);
+        Assert.That(volumeObject.activeInHierarchy, Is.True);
+        Type volumeType = Type.GetType("UnityEngine.Rendering.Volume, Unity.RenderPipelines.Core.Runtime");
+        Assert.That(volumeType, Is.Not.Null);
+        Component volume = volumeObject.GetComponent(volumeType);
+        Assert.That(volume, Is.Not.Null);
+        Assert.That((bool)volumeType.GetProperty("isGlobal").GetValue(volume), Is.True);
+        object profile = volumeType.GetField("sharedProfile").GetValue(volume);
+        Assert.That(profile, Is.Not.Null);
+        IList components = (IList)profile.GetType().GetField("components").GetValue(profile);
+        Assert.That(components.Count, Is.EqualTo(1));
+        object bloom = components[0];
+        Assert.That(bloom.GetType().Name, Is.EqualTo("Bloom"));
+        Assert.That((bool)bloom.GetType().GetField("active").GetValue(bloom), Is.True);
+        object intensity = bloom.GetType().GetField("intensity").GetValue(bloom);
+        Assert.That((bool)intensity.GetType().GetProperty("overrideState").GetValue(intensity), Is.True);
+        Assert.That((float)intensity.GetType().GetProperty("value").GetValue(intensity), Is.GreaterThan(0f));
+
         Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
         Component terminal = null;
         Component repairGarage = null;
@@ -890,13 +924,8 @@ public class VehicleCollisionTests
         Color glowColor = tileRenderer.sharedMaterial.GetColor("_EmissionColor");
         Assert.That(glowColor.b, Is.GreaterThan(1f));
         Assert.That(glowColor.b, Is.GreaterThan(glowColor.r).And.GreaterThan(glowColor.g));
-        ParticleSystem glow = tile.GetComponentInChildren<ParticleSystem>();
-        Assert.That(glow, Is.Not.Null);
-        Assert.That(glow.shape.shapeType, Is.EqualTo(ParticleSystemShapeType.MeshRenderer));
-        Assert.That(glow.shape.meshRenderer, Is.EqualTo(tileRenderer));
-        Color particleColor = glow.main.startColor.color;
-        Assert.That(particleColor.b, Is.GreaterThan(1f));
-        Assert.That(particleColor.b, Is.GreaterThan(particleColor.r).And.GreaterThan(particleColor.g));
+        Assert.That(tileRenderer.sharedMaterial.color.b, Is.LessThan(0.2f));
+        AssertGarageGlow(tile, tileRenderer, false);
 
         Assert.That(repairGarage, Is.Not.Null);
         Transform repairTile = repairGarage.transform.Find("Green repair garage tile");
@@ -905,9 +934,43 @@ public class VehicleCollisionTests
         Color repairGlow = repairRenderer.sharedMaterial.GetColor("_EmissionColor");
         Assert.That(repairGlow.g, Is.GreaterThan(1f));
         Assert.That(repairGlow.g, Is.GreaterThan(repairGlow.r).And.GreaterThan(repairGlow.b));
-        Color repairParticleColor = repairTile.GetComponentInChildren<ParticleSystem>().main.startColor.color;
-        Assert.That(repairParticleColor.g, Is.GreaterThan(1f));
-        Assert.That(repairParticleColor.g, Is.GreaterThan(repairParticleColor.r).And.GreaterThan(repairParticleColor.b));
+        Assert.That(repairRenderer.sharedMaterial.color.g, Is.LessThan(0.2f));
+        AssertGarageGlow(repairTile, repairRenderer, true);
+    }
+
+    private static void AssertGarageGlow(Transform tile, MeshRenderer renderer, bool green)
+    {
+        ParticleSystem particles = tile.GetComponentInChildren<ParticleSystem>();
+        Assert.That(particles, Is.Not.Null);
+        Assert.That(particles.shape.shapeType, Is.EqualTo(ParticleSystemShapeType.MeshRenderer));
+        Assert.That(particles.shape.meshRenderer, Is.EqualTo(renderer));
+        Assert.That(particles.main.simulationSpace, Is.EqualTo(ParticleSystemSimulationSpace.World));
+        Assert.That(particles.main.startSpeed.constantMax, Is.Zero);
+        Assert.That(particles.velocityOverLifetime.enabled, Is.True);
+        Assert.That(particles.velocityOverLifetime.space, Is.EqualTo(ParticleSystemSimulationSpace.World));
+        Assert.That(particles.velocityOverLifetime.x.mode, Is.EqualTo(particles.velocityOverLifetime.y.mode));
+        Assert.That(particles.velocityOverLifetime.z.mode, Is.EqualTo(particles.velocityOverLifetime.y.mode));
+        Assert.That(particles.velocityOverLifetime.y.constantMin, Is.GreaterThan(0f));
+        Assert.That(particles.velocityOverLifetime.x.constantMin, Is.Zero);
+        Assert.That(particles.velocityOverLifetime.x.constantMax, Is.Zero);
+        Assert.That(particles.velocityOverLifetime.z.constantMin, Is.Zero);
+        Assert.That(particles.velocityOverLifetime.z.constantMax, Is.Zero);
+        float particleTop = particles.main.startLifetime.constantMax * particles.velocityOverLifetime.y.constantMax
+            + particles.main.startSize.constantMax / 2f;
+        Assert.That(particleTop, Is.LessThanOrEqualTo(5f));
+        Color particleColor = particles.main.startColor.color;
+        float particlePrimary = green ? particleColor.g : particleColor.b;
+        Assert.That(particlePrimary, Is.GreaterThan(1f).And.GreaterThan(particleColor.r));
+        Assert.That(particlePrimary, Is.GreaterThan(green ? particleColor.b : particleColor.g));
+        Mesh mesh = tile.GetComponent<MeshFilter>().sharedMesh;
+        Assert.That(mesh.subMeshCount, Is.EqualTo(1));
+        Material[] materials = renderer.sharedMaterials;
+        Assert.That(materials.Length, Is.EqualTo(1));
+        Assert.That(materials[0].IsKeywordEnabled("_EMISSION"), Is.True);
+        Color glow = materials[0].GetColor("_EmissionColor");
+        float primary = green ? glow.g : glow.b;
+        Assert.That(primary, Is.GreaterThan(1f).And.GreaterThan(glow.r));
+        Assert.That(primary, Is.GreaterThan(green ? glow.b : glow.g));
     }
 
     [Test]
