@@ -20,10 +20,14 @@ public sealed class GarageTerminal : NetworkBehaviour
     private Material tileMaterial;
 
     public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, -12f);
+    public Vector3 MissionTerminalPosition => transform.TransformPoint(4f, 0f, -12f);
     public bool IsRepairGarage => repairGarage;
     public bool CanInteract(Vector3 position) =>
         !repairGarage && isActiveAndEnabled
         && PlayerInteraction.IsWithinItemInteractionRange(position, TerminalPosition);
+    public bool CanInteractWithMissionTerminal(Vector3 position) =>
+        !repairGarage && isActiveAndEnabled
+        && PlayerInteraction.IsWithinItemInteractionRange(position, MissionTerminalPosition);
 
     private void Start()
     {
@@ -148,6 +152,29 @@ public sealed class GarageTerminal : NetworkBehaviour
         text.text = "Vehicle Garage";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+
+        GameObject mission = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        mission.name = "Delivery Mission Terminal";
+        mission.transform.SetParent(transform, false);
+        Vector3 missionPosition = MissionTerminalPosition;
+        if (TryGroundHeight(missionPosition, out float missionHeight))
+            missionPosition.y = missionHeight;
+        mission.transform.position = missionPosition + Vector3.up;
+        mission.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
+        mission.GetComponent<Renderer>().material.color = new Color(0.65f, 0.4f, 0.08f);
+        mission.AddComponent<MissionTerminalMarker>().Garage = this;
+        GameObject missionLabel = new GameObject("Mission terminal nameplate");
+        missionLabel.transform.SetParent(mission.transform, false);
+        missionLabel.transform.localPosition = new Vector3(0f, 0.8f, 0f);
+        missionLabel.transform.localScale = new Vector3(0.07f, 0.04f, 0.1f);
+        TextMeshPro missionText = missionLabel.AddComponent<TextMeshPro>();
+        missionText.font = TMP_Settings.defaultFontAsset;
+        missionText.fontSize = 32;
+        missionText.alignment = TextAlignmentOptions.Center;
+        missionText.rectTransform.sizeDelta = new Vector2(20, 3);
+        missionText.text = "Delivery Missions";
+        missionLabel.AddComponent<UnifiedNameplate>();
+        missionLabel.AddComponent<LookAtCamera>();
     }
 
     public override void OnNetworkSpawn()
@@ -285,4 +312,9 @@ public sealed class GarageTerminal : NetworkBehaviour
         if (tileMaterial != null) Destroy(tileMaterial);
         base.OnDestroy();
     }
+}
+
+public sealed class MissionTerminalMarker : MonoBehaviour
+{
+    public GarageTerminal Garage { get; set; }
 }

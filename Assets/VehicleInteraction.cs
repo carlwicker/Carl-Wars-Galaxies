@@ -15,6 +15,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private Vehicle selectedVehicle;
     private bool menuOpen;
     private bool inventoryOpen;
+    private InventorySlot[] cargoToDestroy;
     private int selectedPlayerSlot = -1;
     private string status = string.Empty;
     private float statusUntil;
@@ -143,6 +144,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         menuPosition = position;
         inventoryOpen = false;
         menuOpen = true;
+        cargoToDestroy = null;
         selectedPlayerSlot = -1;
     }
 
@@ -171,6 +173,32 @@ public sealed class VehicleInteraction : NetworkBehaviour
             200f, 260f);
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label(selectedVehicle.VehicleName);
+        if (cargoToDestroy != null)
+        {
+            GUILayout.Label("Permanently destroy all cargo? Any active delivery will fail.",
+                new GUIStyle(GUI.skin.label) { wordWrap = true });
+            if (GUILayout.Button("Confirm destroy load"))
+            {
+                DestroyCargoServerRpc(selectedVehicle.NetworkObjectId, cargoToDestroy);
+                cargoToDestroy = null;
+                menuOpen = false;
+            }
+            if (GUILayout.Button("Cancel")) cargoToDestroy = null;
+            GUILayout.EndArea();
+            return;
+        }
+        if (selectedVehicle.IsFreightBarge)
+        {
+            bool wasEnabled = GUI.enabled;
+            GUI.enabled = wasEnabled && selectedVehicle.Cargo.Count > 0;
+            if (GUILayout.Button("Destroy load"))
+            {
+                cargoToDestroy = new InventorySlot[selectedVehicle.Cargo.Count];
+                for (int i = 0; i < cargoToDestroy.Length; i++)
+                    cargoToDestroy[i] = selectedVehicle.Cargo[i];
+            }
+            GUI.enabled = wasEnabled;
+        }
         if (!selectedVehicle.IsFreightBarge && (!IsRidingVehicle || selectedVehicle.NetworkObjectId == mountedVehicleId.Value)
             && GUILayout.Button(selectedVehicle.IsOn ? "Turn off" : "Turn on"))
         {
@@ -332,6 +360,27 @@ public sealed class VehicleInteraction : NetworkBehaviour
             TransferServerRpc(selectedVehicle.NetworkObjectId, -1, slot, false, new FixedString32Bytes(itemId));
         }
         selectedPlayerSlot = -1;
+    }
+
+    [ServerRpc]
+    private void DestroyCargoServerRpc(ulong id, InventorySlot[] expectedCargo, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+        if (inventory == null || !inventory.IsReady || !TryGetVehicle(id, out Vehicle vehicle)
+            || !vehicle.isActiveAndEnabled || !vehicle.IsWithinRange(transform.position, InteractionRange)
+            || !vehicle.CanTransferItems(NetworkObjectId))
+        {
+            ShowStatusClientRpc("Cannot destroy load: the HM-77 is unavailable or out of range.", OwnerRpcParams());
+            return;
+        }
+        if (!vehicle.TryDestroyCargo(expectedCargo, out string message))
+        {
+            ShowStatusClientRpc(message, OwnerRpcParams());
+            return;
+        }
+        foreach (PlayerInventory player in FindObjectsByType<PlayerInventory>())
+            player.OnDeliveryCargoDestroyed(vehicle);
+        ShowStatusClientRpc(message, OwnerRpcParams());
     }
 
     [ServerRpc]

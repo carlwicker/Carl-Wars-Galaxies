@@ -150,6 +150,7 @@ public sealed class Vehicle : NetworkBehaviour
     public bool IsFreightBarge => isFreightBarge;
     public bool CanTowBarge => canTowBarge;
     public bool HasTowedBarge => towedBargeId.Value != NoRider;
+    public bool TryGetTowedBarge(out Vehicle barge) => TryGetLinkedVehicle(towedBargeId.Value, out barge);
     public float RiderHeight => dimensions.y + currentHoverHeight;
     public int CargoSlotCount => cargoSlotCount;
     public int MaximumCargoStackSize => IsFreightBarge ? FreightBargeMaximumStackSize : PlayerInventory.MaximumStackSize;
@@ -167,6 +168,36 @@ public sealed class Vehicle : NetworkBehaviour
         }
     }
     public bool CanAcceptCargoItem => !IsFreightBarge || UsedCargoCapacity < FreightBargeMaximumCargoCapacity;
+
+    internal bool TryDestroyCargo(InventorySlot[] expectedCargo, out string message)
+    {
+        message = "Cannot destroy load: the HM-77 is unavailable.";
+        if (!IsServer || !IsSpawned || !IsReady || !isFreightBarge) return false;
+        if (!MatchesCargoSnapshot(expectedCargo))
+        {
+            message = "Load changed or is empty. Open the menu and try again.";
+            return false;
+        }
+
+        HostInventoryStore.SavedVehicle state = CreateSave();
+        state.cargo.Clear();
+        if (!TrySave(state))
+        {
+            message = "Could not save the empty HM-77. Check the host log.";
+            return false;
+        }
+        ApplySave(state);
+        message = "HM-77 load destroyed.";
+        return true;
+    }
+
+    private bool MatchesCargoSnapshot(InventorySlot[] expectedCargo)
+    {
+        if (expectedCargo == null || expectedCargo.Length == 0 || expectedCargo.Length != cargo.Count) return false;
+        for (int i = 0; i < cargo.Count; i++)
+            if (!cargo[i].Equals(expectedCargo[i])) return false;
+        return true;
+    }
 
     public InventorySlot GetPowerSlot(int index)
     {
@@ -430,6 +461,8 @@ public sealed class Vehicle : NetworkBehaviour
                         throw new InvalidDataException("Vehicle cargo contains an invalid item.");
                 }
 
+                if (saved.cargo.RemoveAll(item => item.itemId == PlayerInventory.DeliveryCargoId) > 0)
+                    HostInventoryStore.SaveVehicle(saved);
                 parkedPosition.Value = new Vector3(saved.x, saved.y, saved.z);
                 parkedYaw.Value = saved.yaw;
                 ApplySave(saved);

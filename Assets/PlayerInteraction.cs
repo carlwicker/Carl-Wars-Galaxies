@@ -47,7 +47,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private bool inventoryOpen;
     private bool craftingOpen;
     private bool garageOpen;
+    private bool missionTerminalOpen;
     private GarageTerminal selectedGarage;
+    private MissionTerminalMarker selectedMissionTerminal;
     private CraftingTerminal selectedTerminal;
     private CraftingSchematic selectedSchematic;
     private int selectedMetal = -1;
@@ -71,7 +73,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     public Transform SelectedTarget => selectionOutline != null ? selectionOutline.Target : null;
     internal double LightingTimeOffset => lightingTimeOffset.Value;
     internal float SunBrightness => sunBrightness.Value;
-    public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || garageOpen || radialMenuOpen
+    public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || garageOpen || missionTerminalOpen || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
 
     internal void SetLightingTimeOffset(double offset)
@@ -285,6 +287,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
             craftingOpen = false;
         if (garageOpen && (selectedGarage == null || !selectedGarage.CanInteract(transform.position)))
             garageOpen = false;
+        if (missionTerminalOpen && (selectedMissionTerminal == null || selectedMissionTerminal.Garage == null
+            || !selectedMissionTerminal.Garage.CanInteractWithMissionTerminal(transform.position)))
+            missionTerminalOpen = false;
 
         if (radialMenuOpen && menuContext != MenuContext.UseItem && !IsWorldMenuTargetValid())
             CloseRadialMenu();
@@ -310,7 +315,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             if (keyboard.escapeKey.wasPressedThisFrame)
             {
-                if (garageOpen)
+                if (missionTerminalOpen)
+                {
+                    missionTerminalOpen = false;
+                }
+                else if (garageOpen)
                 {
                     garageOpen = false;
                 }
@@ -362,6 +371,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 && !(inventoryOpen && InventoryPanel.Contains(guiPosition))
                 && !(craftingOpen && CraftingPanel.Contains(guiPosition))
                 && !(garageOpen && GaragePanel.Contains(guiPosition))
+                && !(missionTerminalOpen && MissionPanel.Contains(guiPosition))
                 && !(inventory != null && inventory.IsSurveyingToolActive && SurveyPanel.Contains(guiPosition))
                 && !(radialMenuOpen && radialBounds.Contains(guiPosition)))
             {
@@ -427,6 +437,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             CraftingTerminal terminal = closestCollider.GetComponentInParent<CraftingTerminal>();
             PowerCubeVendor vendor = closestCollider.GetComponentInParent<PowerCubeVendor>();
             GarageTerminal garage = closestCollider.GetComponentInParent<GarageTerminal>();
+            MissionTerminalMarker mission = closestCollider.GetComponentInParent<MissionTerminalMarker>();
             CombatDummy dummy = closestCollider.GetComponentInParent<CombatDummy>();
             if (vehicle != null)
             {
@@ -447,6 +458,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
             else if (vendor != null && vendor.CanInteract(transform.position))
             {
                 target = vendor.transform;
+            }
+            else if (mission != null && mission.Garage != null
+                && mission.Garage.CanInteractWithMissionTerminal(transform.position))
+            {
+                target = mission.transform;
             }
             else if (garage != null && garage.CanInteract(transform.position))
             {
@@ -496,6 +512,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
         if (craftingOpen) DrawCrafting();
         if (garageOpen) DrawGarage();
+        if (missionTerminalOpen) DrawMissionTerminal();
+        if (inventory != null && inventory.IsReady)
+        {
+            GUI.Label(new Rect(12f, 64f, 600f, 24f), inventory.DeliverySummary);
+        }
 
         if (inventory != null && inventory.IsSurveyingToolActive)
             DrawSurveyPanel();
@@ -507,6 +528,22 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private static Rect CraftingPanel => new Rect((Screen.width - 500f) * 0.5f, 90f, 500f, 500f);
     private static Rect GaragePanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 260f);
+    private static Rect MissionPanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 210f);
+
+    private void DrawMissionTerminal()
+    {
+        GUILayout.BeginArea(MissionPanel, GUI.skin.box);
+        GUILayout.Label("HM-77 Delivery");
+        GUILayout.Label("Tow an empty HM-77 to the load tile, then deliver 1,000 units to the unload tile.",
+            new GUIStyle(GUI.skin.label) { wordWrap = true });
+        GUILayout.Label("Reward: 1,000 credits. Missions end when you disconnect.");
+        if (GUILayout.Button("Accept delivery") && inventory != null)
+            inventory.RequestDeliveryMission();
+        if (inventory != null && inventory.HasDeliveryMission && GUILayout.Button("Cancel delivery"))
+            inventory.RequestCancelDelivery();
+        if (GUILayout.Button("Close")) missionTerminalOpen = false;
+        GUILayout.EndArea();
+    }
 
     private void DrawGarage()
     {
@@ -763,6 +800,15 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void TryOpenInteractionMenu(Transform target, Vector2 guiPosition)
     {
+        MissionTerminalMarker mission = target.GetComponent<MissionTerminalMarker>();
+        if (mission != null && mission.Garage != null
+            && mission.Garage.CanInteractWithMissionTerminal(transform.position))
+        {
+            CloseRadialMenu();
+            selectedMissionTerminal = mission;
+            missionTerminalOpen = true;
+            return;
+        }
         GarageTerminal garage = target.GetComponent<GarageTerminal>();
         if (garage != null && garage.CanInteract(transform.position))
         {

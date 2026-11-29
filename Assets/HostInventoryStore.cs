@@ -81,6 +81,7 @@ public static class HostInventoryStore
     {
         public string playerId;
         public List<SavedItem> items = new List<SavedItem>();
+        public int credits;
     }
 
     [Serializable]
@@ -111,6 +112,44 @@ public static class HostInventoryStore
         }
 
         return new List<SavedItem>();
+    }
+
+    public static int LoadCredits(string playerId)
+    {
+        foreach (PlayerSave player in ReadSaveData().players)
+        {
+            if (player == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (player.playerId == playerId)
+            {
+                if (player.credits < 0) throw new InvalidDataException("The player's credit balance is invalid.");
+                return player.credits;
+            }
+        }
+        return 0;
+    }
+
+    public static int CompleteDelivery(string playerId, int reward, SavedVehicle vehicle)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || reward <= 0)
+            throw new InvalidDataException("Invalid delivery reward.");
+        SaveData data = ReadSaveData();
+        PlayerSave player = null;
+        foreach (PlayerSave entry in data.players)
+        {
+            if (entry == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (entry.playerId == playerId) { player = entry; break; }
+        }
+        if (player == null)
+        {
+            player = new PlayerSave { playerId = playerId };
+            data.players.Add(player);
+        }
+        if (player.credits < 0 || player.credits > int.MaxValue - reward)
+            throw new InvalidDataException("The player's credit balance cannot accept this reward.");
+        player.credits += reward;
+        SetVehicle(data, vehicle);
+        WriteSaveData(data);
+        return player.credits;
     }
 
     public static List<string> LoadCollectedPickups()

@@ -35,7 +35,6 @@ public class CameraFollow : MonoBehaviour
     private float rightButtonMovement;
     private Vector3 startingCameraLocalPosition;
     private GUIStyle compassLabelStyle;
-    private GUIStyle compassHeadingStyle;
 
     public void SetTarget(Transform newTarget)
     {
@@ -147,18 +146,15 @@ public class CameraFollow : MonoBehaviour
             compassLabelStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 14,
-                fontStyle = FontStyle.Bold
+                fontSize = 12
             };
-            compassHeadingStyle = new GUIStyle(compassLabelStyle) { fontSize = 12 };
         }
 
-        float width = Mathf.Min(360f, Screen.width - 24f);
+        float width = Mathf.Min(220f, Screen.width - 24f);
         if (width <= 0f) return;
 
-        Rect bounds = new Rect((Screen.width - width) * 0.5f, 12f, width, 54f);
+        Rect bounds = new Rect((Screen.width - width) * 0.5f, 8f, width, 30f);
         GUI.BeginGroup(bounds);
-        GUI.Box(new Rect(0f, 0f, width, bounds.height), GUIContent.none);
 
         float heading = Mathf.Repeat(transform.eulerAngles.y, 360f);
         for (int i = 0; i < CompassDirections.Length; i++)
@@ -167,12 +163,10 @@ public class CameraFollow : MonoBehaviour
             if (Mathf.Abs(delta) > 90f) continue;
 
             float x = width * (0.5f + delta / 180f);
-            GUI.Label(new Rect(x - 20f, 3f, 40f, 22f), CompassDirections[i], compassLabelStyle);
+            GUI.Label(new Rect(x - 20f, 0f, 40f, 18f), CompassDirections[i], compassLabelStyle);
         }
 
-        GUI.Label(new Rect(width * 0.5f - 20f, 22f, 40f, 15f), "^", compassHeadingStyle);
-        GUI.Label(new Rect(width * 0.5f - 25f, 36f, 50f, 15f),
-            (Mathf.RoundToInt(heading) % 360).ToString("000"), compassHeadingStyle);
+        GUI.Label(new Rect(width * 0.5f - 20f, 15f, 40f, 15f), "^", compassLabelStyle);
         GUI.EndGroup();
     }
 }

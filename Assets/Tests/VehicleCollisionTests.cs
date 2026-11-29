@@ -914,6 +914,32 @@ public class VehicleCollisionTests
         Assert.That(terminal, Is.Not.Null);
         Assert.That(garageType.GetField("vehiclePrefab", BindingFlags.Instance | BindingFlags.NonPublic)
             .GetValue(terminal), Is.Not.Null);
+        Transform missionTerminal = terminal.transform.Find("Delivery Mission Terminal");
+        Assert.That(missionTerminal, Is.Not.Null);
+        Assert.That(missionTerminal.GetComponent<Collider>(), Is.Not.Null);
+        Assert.That(missionTerminal.GetComponent(Type.GetType("MissionTerminalMarker, Assembly-CSharp")), Is.Not.Null);
+        Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
+        Type terrainType = Type.GetType("UnevenGround, Assembly-CSharp");
+        Component terrain = (Component)UnityEngine.Object.FindAnyObjectByType(terrainType);
+        GameObject deliveryPlayer = new GameObject("Delivery placement test");
+        try
+        {
+            Component inventory = deliveryPlayer.AddComponent(inventoryType);
+            MethodInfo findLocation = inventoryType.GetMethod("TryFindDeliveryLocation",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            object[] loadArgs = { terrain.GetComponent<Collider>(), terminal.transform.position, 70f, Vector3.zero };
+            Assert.That((bool)findLocation.Invoke(inventory, loadArgs), Is.True);
+            Vector3 load = (Vector3)loadArgs[3];
+            object[] unloadArgs = { terrain.GetComponent<Collider>(), load, 120f, Vector3.zero };
+            Assert.That((bool)findLocation.Invoke(inventory, unloadArgs), Is.True);
+            Vector3 unload = (Vector3)unloadArgs[3];
+            Assert.That(Vector2.Distance(new Vector2(load.x, load.z), new Vector2(unload.x, unload.z)),
+                Is.GreaterThanOrEqualTo(120f));
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(deliveryPlayer);
+        }
         Transform tile = terminal.transform.Find("Blue garage tile");
         Assert.That(tile, Is.Not.Null);
         Mesh mesh = tile.GetComponent<MeshFilter>().sharedMesh;
@@ -936,6 +962,61 @@ public class VehicleCollisionTests
         Assert.That(repairGlow.g, Is.GreaterThan(repairGlow.r).And.GreaterThan(repairGlow.b));
         Assert.That(repairRenderer.sharedMaterial.color.g, Is.LessThan(0.2f));
         AssertGarageGlow(repairTile, repairRenderer, true);
+    }
+
+    [Test]
+    public void DeliveryCargoRequiresEmptyBargeAndUnloadsOnlyCompleteShipment()
+    {
+        Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
+        Type stateType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        Type itemType = Type.GetType("HostInventoryStore+SavedItem, Assembly-CSharp");
+        object state = Activator.CreateInstance(stateType);
+        IList cargo = (IList)stateType.GetField("cargo").GetValue(state);
+        MethodInfo load = inventoryType.GetMethod("TryPrepareDeliveryLoad", BindingFlags.Static | BindingFlags.NonPublic);
+        MethodInfo unload = inventoryType.GetMethod("TryPrepareDeliveryUnload", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That((bool)load.Invoke(null, new object[] { state, 3 }), Is.False);
+        Assert.That(cargo.Count, Is.Zero);
+        Assert.That((bool)load.Invoke(null, new object[] { state, 4 }), Is.True);
+        Assert.That(cargo.Count, Is.EqualTo(4));
+        int total = 0;
+        foreach (object item in cargo) total += (int)itemType.GetField("count").GetValue(item);
+        Assert.That(total, Is.EqualTo(1000));
+        Assert.That((bool)load.Invoke(null, new object[] { state, 32 }), Is.False);
+        itemType.GetField("count").SetValue(cargo[0], 249);
+        Assert.That((bool)unload.Invoke(null, new[] { state }), Is.False);
+        Assert.That(cargo.Count, Is.EqualTo(4));
+        itemType.GetField("count").SetValue(cargo[0], 250);
+        Assert.That((bool)unload.Invoke(null, new[] { state }), Is.True);
+        Assert.That(cargo.Count, Is.Zero);
+        Assert.That((bool)unload.Invoke(null, new[] { state }), Is.False);
+    }
+
+    [Test]
+    public void DeliveryTileFollowsGround()
+    {
+        Type tileType = Type.GetType("DeliveryTileVisual, Assembly-CSharp");
+        GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin;
+        ground.transform.localScale = new Vector3(100f, 2f, 100f);
+        Physics.SyncTransforms();
+        GameObject tile = null;
+        try
+        {
+            MethodInfo create = tileType.GetMethod("Create");
+            tile = (GameObject)create.Invoke(null, new object[]
+                { ground.GetComponent<Collider>(), origin + Vector3.up, 12f, "LOAD", Color.cyan });
+            Assert.That(tile, Is.Not.Null);
+            Mesh mesh = tile.GetComponent<MeshFilter>().sharedMesh;
+            Assert.That(mesh.bounds.size.x, Is.EqualTo(24f).Within(0.01f));
+            Assert.That(mesh.bounds.size.z, Is.EqualTo(24f).Within(0.01f));
+            foreach (Vector3 vertex in mesh.vertices)
+                Assert.That(vertex.y, Is.EqualTo(0.1f).Within(0.01f));
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(tile);
+            UnityEngine.Object.DestroyImmediate(ground);
+        }
     }
 
     private static void AssertGarageGlow(Transform tile, MeshRenderer renderer, bool green)
@@ -1093,6 +1174,33 @@ public class VehicleCollisionTests
         add.Invoke(cargo, new[] { stack });
         Assert.That((int)usedCapacity.GetValue(vehicle), Is.EqualTo(1001));
         Assert.That((bool)canAccept.GetValue(vehicle), Is.True);
+    }
+
+    [Test]
+    public void DestroyLoadRequiresAnUnchangedNonemptyCargoSnapshot()
+    {
+        Type slotType = Type.GetType("InventorySlot, Assembly-CSharp");
+        object cargo = vehicleType.GetProperty("Cargo").GetValue(vehicle);
+        MethodInfo add = cargo.GetType().GetMethod("Add", new[] { slotType });
+        MethodInfo matches = vehicleType.GetMethod("MatchesCargoSnapshot", BindingFlags.Instance | BindingFlags.NonPublic);
+        Array snapshot = Array.CreateInstance(slotType, 1);
+        object stack = Activator.CreateInstance(slotType);
+        slotType.GetField("Count").SetValue(stack, 12);
+        slotType.GetField("Quality").SetValue(stack, 100);
+        add.Invoke(cargo, new[] { stack });
+        snapshot.SetValue(stack, 0);
+
+        Assert.That((bool)matches.Invoke(vehicle, new object[] { snapshot }), Is.True);
+        slotType.GetField("Quality").SetValue(stack, 101);
+        snapshot.SetValue(stack, 0);
+        Assert.That((bool)matches.Invoke(vehicle, new object[] { snapshot }), Is.False);
+        Assert.That((bool)matches.Invoke(vehicle, new object[] { Array.CreateInstance(slotType, 0) }), Is.False);
+        Assert.That((bool)matches.Invoke(vehicle, new object[] { null }), Is.False);
+
+        MethodInfo destroy = vehicleType.GetMethod("TryDestroyCargo", BindingFlags.Instance | BindingFlags.NonPublic);
+        object[] arguments = { snapshot, null };
+        Assert.That((bool)destroy.Invoke(vehicle, arguments), Is.False);
+        Assert.That((int)vehicleType.GetProperty("UsedCargoCapacity").GetValue(vehicle), Is.EqualTo(12));
     }
 
     [Test]

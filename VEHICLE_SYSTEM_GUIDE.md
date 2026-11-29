@@ -1,5 +1,20 @@
 # Carl Wars Galaxies - Vehicle Asset System
 
+## HM-77 deliveries
+
+In Play mode, double-click the Delivery Missions terminal beside the vehicle
+garage and accept a mission. A cyan LOAD tile and an orange UNLOAD tile appear
+at random clear terrain locations; the active destination coordinates and
+distance appear with your credit balance. Tow an empty HM-77 with an HT-77 and
+drive the trailer onto LOAD, then onto UNLOAD. The delivery contains 1,000
+units and pays one credit per unit. Mission cargo cannot be transferred.
+
+Credits are saved by the host. Missions are session-only: cancelling at the
+terminal or disconnecting removes the mission cargo without paying a reward.
+To permanently empty an HM-77, open its vehicle menu, select **Destroy load**,
+and confirm. This deletes all cargo; if it includes a delivery shipment, that
+mission fails without a reward.
+
 ## 📦 System Overview
 
 You now have a **complete, production-ready JSON-based vehicle asset system** that makes creating and managing vehicles quick and intuitive.
