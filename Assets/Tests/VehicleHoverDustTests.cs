@@ -361,6 +361,195 @@ public class VehicleHoverDustTests
         Assert.That(descending, Is.EqualTo(hovering * 2f).Within(0.001f));
     }
 
+    [UnityTest]
+    public IEnumerator UnpoweredStarshipTouchdownBurstsOutwardAndFadesOnlyOnce()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        UnityEngine.Object.DestroyImmediate(dust.gameObject);
+        Invoke("CreateHoverDust");
+        dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(100f, 1f, 100f);
+        yield return null;
+
+        vehicleObject.transform.position = origin + Vector3.up * 4f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.Zero);
+
+        vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.EqualTo(192));
+        ParticleSystem.Particle[] particles = new ParticleSystem.Particle[192];
+        dust.GetParticles(particles);
+        Transform visuals = vehicleObject.transform.Find("Vehicle Geometry/Vehicle Visuals");
+        Vector3[] nozzles =
+        {
+            visuals.Find("Downward Thruster 1").position,
+            visuals.Find("Downward Thruster 2").position
+        };
+        foreach (ParticleSystem.Particle particle in particles)
+        {
+            Vector3 nozzle = (particle.position - nozzles[0]).sqrMagnitude
+                < (particle.position - nozzles[1]).sqrMagnitude ? nozzles[0] : nozzles[1];
+            Vector3 offset = Vector3.ProjectOnPlane(particle.position - nozzle, Vector3.up);
+            Vector3 velocity = Vector3.ProjectOnPlane(particle.velocity, Vector3.up);
+            Assert.That(particle.position.y, Is.EqualTo(0.12f).Within(0.01f));
+            Assert.That(offset.magnitude, Is.LessThanOrEqualTo(0.81f));
+            Assert.That(velocity.magnitude, Is.InRange(7.99f, 14.01f));
+            Assert.That(Vector3.Dot(offset, velocity), Is.GreaterThanOrEqualTo(-0.001f));
+        }
+        Vector3 initialPosition = particles[0].position;
+        dust.Simulate(0.5f, true, false, false);
+        dust.GetParticles(particles);
+        Assert.That(Vector3.Distance(initialPosition, particles[0].position), Is.GreaterThan(3.9f));
+        Assert.That(particles[0].GetCurrentSize(dust), Is.GreaterThan(2f));
+        Assert.That(particles[0].GetCurrentColor(dust).a, Is.InRange(100, 115));
+
+        dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.Zero);
+        vehicleObject.transform.position = origin + Vector3.up * 4f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.EqualTo(192));
+    }
+
+    [UnityTest]
+    public IEnumerator TouchdownCloudIncludesUnsupportedEnginesAndDoesNotTriggerOnSpawn()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        UnityEngine.Object.DestroyImmediate(dust.gameObject);
+        Invoke("CreateHoverDust");
+        dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+        Transform thruster = vehicleObject.transform.Find("Vehicle Geometry/Vehicle Visuals/Downward Thruster 1");
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = new Vector3(thruster.position.x, -0.5f, thruster.position.z);
+        ground.transform.localScale = new Vector3(1f, 1f, 1f);
+        yield return null;
+
+        vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.Zero);
+        vehicleObject.transform.position = origin + Vector3.up * 4f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.EqualTo(192));
+        ParticleSystem.Particle[] particles = new ParticleSystem.Particle[192];
+        dust.GetParticles(particles);
+        Transform otherThruster = vehicleObject.transform.Find("Vehicle Geometry/Vehicle Visuals/Downward Thruster 2");
+        int nearOtherThruster = 0;
+        foreach (ParticleSystem.Particle particle in particles)
+            if (Mathf.Abs(particle.position.x - otherThruster.position.x) < 1f) nearOtherThruster++;
+        Assert.That(nearOtherThruster, Is.EqualTo(96));
+    }
+
+    [UnityTest]
+    public IEnumerator TouchdownBurstsFromEveryEngineOnUnevenGround()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(100f, 1f, 100f);
+        GameObject raisedGround = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        raisedGround.transform.SetParent(ground.transform, true);
+
+        foreach (var ship in new[]
+        {
+            new { Id = "starship_scout", Engines = 2 },
+            new { Id = "starship_freighter", Engines = 4 },
+            new { Id = "starship_destroyer", Engines = 8 }
+        })
+        {
+            vehicleObject.transform.position = origin;
+            loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+                .Invoke(null, new object[] { vehicle, ship.Id });
+            UnityEngine.Object.DestroyImmediate(dust.gameObject);
+            Invoke("CreateHoverDust");
+            dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+            yield return null;
+
+            Transform visuals = vehicleObject.transform.Find("Vehicle Geometry/Vehicle Visuals");
+            Transform firstThruster = visuals.Find("Downward Thruster 1");
+            raisedGround.transform.position = new Vector3(firstThruster.position.x, 0.3f, firstThruster.position.z);
+            raisedGround.transform.localScale = new Vector3(0.01f, 0.6f, 0.01f);
+            vehicleObject.transform.position = origin + Vector3.up * 4f;
+            Physics.SyncTransforms();
+            Invoke("UpdateHoverDust", false);
+            int existingParticles = ship.Engines == 8 ? 1100 : 0;
+            if (existingParticles > 0)
+            {
+                dust.Play();
+                dust.Emit(existingParticles);
+            }
+            vehicleObject.transform.position = origin + Vector3.up * 0.8f;
+            Physics.SyncTransforms();
+            Invoke("UpdateHoverDust", false);
+            Assert.That(dust.particleCount, Is.EqualTo(existingParticles + ship.Engines * 96), ship.Id);
+            ParticleSystem.Particle[] particles = new ParticleSystem.Particle[dust.particleCount];
+            dust.GetParticles(particles);
+            for (int i = 0; i < ship.Engines; i++)
+            {
+                Transform thruster = visuals.Find($"Downward Thruster {i + 1}");
+                int count = 0;
+                foreach (ParticleSystem.Particle particle in particles)
+                {
+                    if (Mathf.Abs(particle.startSize - 0.2f) > 0.001f) continue;
+                    Vector3 offset = particle.position - thruster.position;
+                    if (Mathf.Abs(offset.x) < 1f && Mathf.Abs(offset.z) < 1f) count++;
+                }
+                Assert.That(count, Is.EqualTo(96), $"{ship.Id} engine {i + 1}");
+            }
+            dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            Invoke("UpdateHoverDust", false);
+            Assert.That(dust.particleCount, Is.Zero, "A stationary ship must not burst repeatedly.");
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HullTouchdownTriggersAllEnginesWhenNoNozzleIsOverTerrain()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        UnityEngine.Object.DestroyImmediate(dust.gameObject);
+        Invoke("CreateHoverDust");
+        dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+        ground = new GameObject("Narrow terrain");
+        ground.SetActive(false);
+        ground.transform.position = origin;
+        ground.transform.localScale = new Vector3(0.1f, 1f, 0.1f);
+        Component terrain = ground.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
+        terrain.GetType().GetField("heightAmplitude", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(terrain, 0f);
+        ground.SetActive(true);
+        yield return null;
+
+        vehicleObject.transform.position = origin + Vector3.up * 4f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+        Physics.SyncTransforms();
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.EqualTo(192));
+        dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.Zero);
+    }
+
     private void EmitDust()
     {
         vehicleType.GetField("dustEmissionRemainder", BindingFlags.Instance | BindingFlags.NonPublic)

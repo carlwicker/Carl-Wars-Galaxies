@@ -97,6 +97,7 @@ public sealed class Vehicle : NetworkBehaviour
     private Material thrusterMaterial;
     private Material exhaustMaterial;
     private float[] thrusterDustRemainders = Array.Empty<float>();
+    private bool starshipDustContactArmed;
     private bool hasFlightVisualSample;
     private float previousFlightVisualHeight;
     private float lastAscentTime = float.NegativeInfinity;
@@ -375,6 +376,7 @@ public sealed class Vehicle : NetworkBehaviour
         starshipExhaust = null;
         starshipFlames = null;
         thrusterDustRemainders = new float[isStarship ? engineSlotCount : 0];
+        starshipDustContactArmed = false;
         hasFlightVisualSample = false;
 
         for (int i = visuals.childCount - 1; i >= 0; i--)
@@ -659,6 +661,7 @@ public sealed class Vehicle : NetworkBehaviour
         nextDamageSparkTime = 0f;
         dustEmissionRemainder = 0f;
         Array.Clear(thrusterDustRemainders, 0, thrusterDustRemainders.Length);
+        starshipDustContactArmed = false;
         hasFlightVisualSample = false;
         lastAscentTime = float.NegativeInfinity;
         lastDescentTime = float.NegativeInfinity;
@@ -715,7 +718,7 @@ public sealed class Vehicle : NetworkBehaviour
         else
         {
             hasRiderSample = false;
-            if (IsServer && isStarship && !poweredOn.Value
+            if (IsServer && isStarship
                 && TryGetFlightGroundHeight(parkedPosition.Value, out float groundHeight)
                 && parkedPosition.Value.y > groundHeight)
             {
@@ -729,8 +732,8 @@ public sealed class Vehicle : NetworkBehaviour
                     descent = Mathf.Min(descent, Mathf.Max(0f, hit.distance - 0.01f));
                 }
                 parkedPosition.Value -= Vector3.up * descent;
-                SaveMovedPosition();
             }
+            if (IsServer && isStarship) SaveMovedPosition();
             if (IsServer && isFreightBarge && TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
             {
                 if (TryCalculateBargePose(tractor.transform.position, tractor.transform.rotation,
@@ -1516,7 +1519,7 @@ public sealed class Vehicle : NetworkBehaviour
             ? new ParticleSystem.MinMaxCurve(0.36f, 0.72f)
             : new ParticleSystem.MinMaxCurve(0.12f, 0.24f);
         main.startSpeed = 0f;
-        main.maxParticles = isStarship ? 1536 : heavyDust ? 640 : 180;
+        main.maxParticles = isStarship ? 3072 : heavyDust ? 640 : 180;
 
         ParticleSystem.EmissionModule emission = hoverDust.emission;
         emission.enabled = false;
@@ -1693,22 +1696,23 @@ public sealed class Vehicle : NetworkBehaviour
     private void UpdateHoverDust(bool hovering)
     {
         if (hoverDust == null) return;
+        if (isStarship)
+        {
+            if (!hovering && hoverDust.isPlaying)
+                hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            if (hovering && !hoverDust.isPlaying) hoverDust.Play();
+            UpdateStarshipDust(hovering);
+            return;
+        }
         if (!hovering)
         {
-            if (hoverDust.isPlaying || (!isStarship && hoverDust.particleCount > 0))
-                hoverDust.Stop(true, isStarship ? ParticleSystemStopBehavior.StopEmitting
-                    : ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (hoverDust.isPlaying || hoverDust.particleCount > 0)
+                hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             dustEmissionRemainder = 0f;
-            Array.Clear(thrusterDustRemainders, 0, thrusterDustRemainders.Length);
             return;
         }
 
         if (!hoverDust.isPlaying) hoverDust.Play();
-        if (isStarship)
-        {
-            UpdateStarshipDust();
-            return;
-        }
         float rate = isFreightBarge ? 420f : canTowBarge ? 300f
             : Mathf.Min(120f, 45f + (float)dimensions.x * dimensions.z * 2f);
         dustEmissionRemainder += rate * Time.deltaTime;
@@ -1734,10 +1738,12 @@ public sealed class Vehicle : NetworkBehaviour
         }
     }
 
-    private void UpdateStarshipDust()
+    private void UpdateStarshipDust(bool hovering)
     {
         const float dustRange = 12f;
         float closestProximity = -1f;
+        bool enginesClear = true;
+        bool engineTouching = false;
         for (int i = 0; i < thrusterDustRemainders.Length; i++)
         {
             Vector3 nozzle = visuals.TransformPoint(ThrusterPosition(i));
@@ -1746,25 +1752,36 @@ public sealed class Vehicle : NetworkBehaviour
                 thrusterDustRemainders[i] = 0f;
                 continue;
             }
-            float proximity = 1f - Mathf.Clamp01((nozzle.y - ground.point.y) / dustRange);
+            float groundDistance = nozzle.y - ground.point.y;
+            float proximity = 1f - Mathf.Clamp01(groundDistance / dustRange);
             closestProximity = Mathf.Max(closestProximity, proximity);
-            bool landing = Time.time - lastDescentTime < 0.15f || nozzle.y - ground.point.y < 0.5f;
+            if (groundDistance <= 0.25f) enginesClear = false;
+            if (groundDistance <= 0.05f) engineTouching = true;
+            if (!hovering)
+            {
+                thrusterDustRemainders[i] = 0f;
+                continue;
+            }
+            bool landing = Time.time - lastDescentTime < 0.15f || groundDistance < 0.5f;
             thrusterDustRemainders[i] += (landing ? 140f : 70f) * proximity * Time.deltaTime;
             int count = Mathf.FloorToInt(thrusterDustRemainders[i]);
             thrusterDustRemainders[i] -= count;
-            for (int j = 0; j < count; j++)
+            EmitStarshipDust(ground.point, ground.normal, count, false);
+        }
+        bool landed = engineTouching || IsLanded();
+        if (enginesClear && !landed)
+            starshipDustContactArmed = true;
+        else if (landed && starshipDustContactArmed)
+        {
+            starshipDustContactArmed = false;
+            if (!hoverDust.isPlaying) hoverDust.Play();
+            for (int i = 0; i < thrusterDustRemainders.Length; i++)
             {
-                Vector2 spread = UnityEngine.Random.insideUnitCircle;
-                Vector3 outward = Vector3.ProjectOnPlane(
-                    transform.right * spread.x + transform.forward * spread.y, ground.normal);
-                ParticleSystem.EmitParams particle = new ParticleSystem.EmitParams
-                {
-                    position = ground.point + ground.normal * 0.12f + outward * ThrusterWidth() * 0.4f,
-                    velocity = outward * UnityEngine.Random.Range(2f, 4f) + ground.normal * 0.15f,
-                    startSize = 0.2f,
-                    startLifetime = 1f
-                };
-                hoverDust.Emit(particle, 1);
+                Vector3 nozzle = visuals.TransformPoint(ThrusterPosition(i));
+                if (TryFindDustGround(nozzle, dustRange + 3f, out RaycastHit ground))
+                    EmitStarshipDust(ground.point, ground.normal, 96, true);
+                else
+                    EmitStarshipDust(nozzle, Vector3.up, 96, true);
             }
         }
         if (closestProximity >= 0f)
@@ -1779,6 +1796,26 @@ public sealed class Vehicle : NetworkBehaviour
                 ParticleSystem.SizeOverLifetimeModule size = hoverDust.sizeOverLifetime;
                 size.size = new ParticleSystem.MinMaxCurve(1f, starshipDustSizeCurve);
             }
+        }
+    }
+
+    private void EmitStarshipDust(Vector3 groundPoint, Vector3 groundNormal, int count, bool touchdown)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            float angle = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+            Vector3 outward = Vector3.ProjectOnPlane(
+                transform.right * Mathf.Cos(angle) + transform.forward * Mathf.Sin(angle), groundNormal).normalized;
+            ParticleSystem.EmitParams particle = new ParticleSystem.EmitParams
+            {
+                position = groundPoint + groundNormal * 0.12f
+                    + outward * UnityEngine.Random.Range(0f, ThrusterWidth() * 0.4f),
+                velocity = outward * (touchdown ? UnityEngine.Random.Range(8f, 14f)
+                    : UnityEngine.Random.Range(2f, 4f)) + groundNormal * 0.15f,
+                startSize = 0.2f,
+                startLifetime = 1f
+            };
+            hoverDust.Emit(particle, 1);
         }
     }
 
@@ -2035,15 +2072,26 @@ public sealed class Vehicle : NetworkBehaviour
 
     public bool IsLanded()
     {
-        if (TryGetFlightGroundHeight(transform.position, out float height)
-            && Mathf.Abs(transform.position.y - height) <= 0.25f) return true;
+        return IsLandedAt(transform.position, transform.rotation);
+    }
+
+    internal bool IsRiderLanded(CharacterController rider)
+    {
+        return IsLandedAt(RiderGeometryPosition(rider), rider.transform.rotation);
+    }
+
+    private bool IsLandedAt(Vector3 position, Quaternion rotation)
+    {
+        if (TryGetFlightGroundHeight(position, out float height)
+            && Mathf.Abs(position.y - height) <= 0.25f) return true;
         UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
         Collider ground = terrain != null ? terrain.GetComponent<Collider>() : null;
         if (ground == null || bodyCollider == null) return false;
         Physics.SyncTransforms();
         Vector3 halfExtents = Vector3.Scale(bodyCollider.size, geometry.lossyScale) * 0.5f;
-        foreach (RaycastHit hit in Physics.BoxCastAll(bodyCollider.bounds.center, halfExtents,
-            Vector3.down, transform.rotation, 0.25f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+        Vector3 center = position + rotation * Vector3.Scale(bodyCollider.center, geometry.lossyScale);
+        foreach (RaycastHit hit in Physics.BoxCastAll(center, halfExtents,
+            Vector3.down, rotation, 0.25f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
             if (hit.collider == ground) return true;
         return false;
     }

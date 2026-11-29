@@ -7,6 +7,9 @@ The 100 x 100 starport is north of the starting area, at approximately
 interceptor, or destroyer. Ships use the normal vehicle inventory and power controls.
 While powered, hold Shift to ascend and Ctrl to descend; release both to
 hover at the current altitude. Land before entering or exiting with F.
+While landed, starships cannot move forward or backward; use A and D to
+rotate slowly in place and ascend before traveling.
+An unpiloted starship descends toward the ground whether its power is on or off.
 The scout and interceptor have two engine slots and thrusters, the freighter
 has four, and the 20 x 10 x 80 destroyer has eight. All engine slots must be
 filled to power a ship; removing any engine shuts it down. The first engine's
@@ -21,6 +24,8 @@ Thrusters emit blue exhaust while powered and red/yellow flames during ascent.
 Their ground dust starts at 0.2 meters and grows while fading over one second.
 Its final size increases from 2 meters higher up to 5 meters near the ground,
 with extra dust while landing and near the ground.
+At touchdown, every engine produces a wide outward-spreading dust cloud that
+grows and fades, even if the ground is uneven or the ship is unpowered.
 Destroyers have white flashing warning lights. Toggle them from the vehicle
 menu or the warning lights button while riding.
 Rechargeable power cubes recharge while a starship is fully within the

@@ -155,6 +155,20 @@ public class PlayerMovement : NetworkBehaviour
             return;
         }
 
+        float steering = (keyboard.dKey.isPressed ? 1f : 0f)
+            - (keyboard.aKey.isPressed ? 1f : 0f);
+        if (vehicle.IsStarship && vehicle.IsRiderLanded(controller))
+        {
+            vehicleSpeed = 0f;
+            if (steering != 0f)
+            {
+                Quaternion turn = Quaternion.Euler(0f, steering * vehicleSteeringSpeed * 0.1f * Time.deltaTime, 0f);
+                transform.rotation = vehicle.ConstrainRiderRotation(controller, transform.rotation * turn);
+            }
+            SetDrivingSignals(vehicle, false, false);
+            return;
+        }
+
         bool forwardInput = keyboard.wKey.isPressed;
         bool reverseInput = keyboard.sKey.isPressed;
         bool braking = (forwardInput && reverseInput)
@@ -184,8 +198,6 @@ public class PlayerMovement : NetworkBehaviour
             vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, 0f, vehicleCoastingDeceleration * Time.deltaTime);
         }
 
-        float steering = (keyboard.dKey.isPressed ? 1f : 0f)
-            - (keyboard.aKey.isPressed ? 1f : 0f);
         bool stationarySteering = vehicle.CanTowBarge && Mathf.Abs(vehicleSpeed) <= 0.01f;
         if (steering != 0f && (Mathf.Abs(vehicleSpeed) > 0.01f || stationarySteering))
         {

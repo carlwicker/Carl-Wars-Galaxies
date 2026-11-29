@@ -1655,10 +1655,37 @@ public class VehicleCollisionTests
         yield return null;
         slot = getSlot.Invoke(destroyer, new object[] { 0 });
         Assert.That((float)slot.GetType().GetField("EnergyUsed").GetValue(slot), Is.EqualTo(20f).Within(0.0001f));
+        Assert.That(destroyer.transform.position.y, Is.LessThan(airborne.y),
+            "An unpowered ship without a pilot must still descend.");
         SetNetworkValue(destroyer, "parkedPosition", groundPosition);
         destroyer.transform.position = groundPosition;
         Physics.SyncTransforms();
         Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(destroyer, new object[] { true, 0UL }), Is.True);
+
+        obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        obstacle.transform.position = groundPosition + Vector3.up * 0.5f;
+        Vector3 unpilotedPosition = groundPosition + Vector3.up * 2.5f;
+        SetNetworkValue(destroyer, "parkedPosition", unpilotedPosition);
+        destroyer.transform.position = unpilotedPosition;
+        Physics.SyncTransforms();
+        yield return new WaitForSeconds(1.5f);
+        Assert.That(destroyer.transform.position.y, Is.LessThan(unpilotedPosition.y - 0.5f),
+            "A powered ship without a pilot must descend.");
+        Assert.That(destroyer.transform.position.y, Is.GreaterThanOrEqualTo(groundPosition.y + 0.99f),
+            "An unpiloted ship must not descend through an obstacle.");
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(destroyer), Is.True);
+        UnityEngine.Object.Destroy(obstacle);
+        obstacle = null;
+        yield return new WaitForSeconds(1.5f);
+        Assert.That((bool)vehicleType.GetMethod("IsLanded").Invoke(destroyer, null), Is.True);
+        Assert.That(destroyer.transform.position.y, Is.LessThan(unpilotedPosition.y - 1.5f));
+        yield return new WaitForSeconds(1.1f);
+        object landedState = vehicleType.GetMethod("CreateSave").Invoke(destroyer, null);
+        string landedId = (string)saveType.GetField("vehicleId").GetValue(landedState);
+        object savedLanding = storeType.GetMethod("LoadVehicle").Invoke(null, new object[] { landedId });
+        Assert.That((float)saveType.GetField("y").GetValue(savedLanding),
+            Is.EqualTo(destroyer.transform.position.y).Within(0.11f));
+        groundPosition = destroyer.transform.position;
 
         Type interactionType = Type.GetType("VehicleInteraction, Assembly-CSharp");
         mountedPlayer = UnityEngine.Object.Instantiate(playerPrefab);
@@ -2507,6 +2534,117 @@ public class VehicleCollisionTests
         {
             inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
         }
+    }
+
+    [UnityTest]
+    public IEnumerator LandedStarshipOnlyTurnsUntilItTakesOff()
+    {
+        obstacle = new GameObject("Test ground");
+        obstacle.transform.position = origin;
+        obstacle.transform.localScale = new Vector3(100f, 1f, 100f);
+        obstacle.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_scout" });
+        Physics.IgnoreCollision(rider, vehicleObject.GetComponentInChildren<BoxCollider>());
+        SetNetworkValue(vehicle, "poweredOn", true);
+        Component movement = riderObject.AddComponent(Type.GetType("PlayerMovement, Assembly-CSharp"));
+        MethodInfo handleMovement = movement.GetType().GetMethod("HandleMovement", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo altitude = movement.GetType().GetMethod("HandleStarshipAltitude", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo speed = movement.GetType().GetField("vehicleSpeed", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+        Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
+        Type keyType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+        Type keyboardState = Type.GetType("UnityEngine.InputSystem.LowLevel.KeyboardState, Unity.InputSystem");
+        object keyboard = inputSystem.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
+            .Invoke(null, new object[] { "Keyboard", null, null });
+        MethodInfo queueState = null;
+        foreach (MethodInfo method in inputSystem.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            if (method.Name == "QueueStateEvent" && method.IsGenericMethodDefinition)
+                queueState = method.MakeGenericMethod(keyboardState);
+        yield return null;
+
+        try
+        {
+            void Press(params string[] names)
+            {
+                Array keys = Array.CreateInstance(keyType, names.Length);
+                for (int i = 0; i < names.Length; i++) keys.SetValue(Enum.Parse(keyType, names[i]), i);
+                object state = Activator.CreateInstance(keyboardState, new object[] { keys });
+                queueState.Invoke(null, new[] { keyboard, state, (object)(-1d) });
+                inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+            }
+
+            // The vehicle transform may lag behind the rider until LateUpdate.
+            vehicleObject.transform.position = origin + Vector3.up * 10f;
+            Physics.SyncTransforms();
+            Vector3 start = riderObject.transform.position;
+            handleMovement.Invoke(movement, new[] { vehicle });
+            speed.SetValue(movement, 10f);
+            Press("W", "D");
+            handleMovement.Invoke(movement, new[] { vehicle });
+            float rightYaw = riderObject.transform.eulerAngles.y;
+            Assert.That(Mathf.DeltaAngle(0f, rightYaw), Is.GreaterThan(0f));
+            Assert.That(Mathf.DeltaAngle(0f, rightYaw), Is.EqualTo(9f * Time.deltaTime).Within(0.001f));
+            Assert.That(riderObject.transform.position, Is.EqualTo(start));
+            Assert.That((float)speed.GetValue(movement), Is.Zero);
+
+            speed.SetValue(movement, -10f);
+            Press("S", "A");
+            handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That(Mathf.DeltaAngle(rightYaw, riderObject.transform.eulerAngles.y), Is.LessThan(0f));
+            Assert.That(Mathf.DeltaAngle(rightYaw, riderObject.transform.eulerAngles.y),
+                Is.EqualTo(-9f * Time.deltaTime).Within(0.001f));
+            Assert.That(riderObject.transform.position, Is.EqualTo(start));
+            Assert.That((float)speed.GetValue(movement), Is.Zero);
+            Assert.That((bool)movement.GetType().GetProperty("IsReversing").GetValue(movement), Is.False);
+
+            Press("W", "LeftShift");
+            for (int i = 0; i < 50 && riderObject.transform.position.y < start.y + 0.5f; i++)
+            {
+                handleMovement.Invoke(movement, new[] { vehicle });
+                altitude.Invoke(movement, new[] { vehicle });
+            }
+            Assert.That(riderObject.transform.position.y, Is.GreaterThan(start.y + 0.25f));
+            Vector3 airborne = riderObject.transform.position;
+            for (int i = 0; i < 10; i++) handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That((float)speed.GetValue(movement), Is.GreaterThan(0f));
+            Assert.That(Vector3.Distance(riderObject.transform.position, airborne), Is.GreaterThan(0f));
+            Press("W", "D");
+            float airborneYaw = riderObject.transform.eulerAngles.y;
+            handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That(Mathf.DeltaAngle(airborneYaw, riderObject.transform.eulerAngles.y),
+                Is.EqualTo(90f * Time.deltaTime).Within(0.001f));
+        }
+        finally
+        {
+            inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StarshipIsGroundedWhenOnlyItsHullOverlapsTerrain()
+    {
+        obstacle = new GameObject("Test ground");
+        obstacle.SetActive(false);
+        obstacle.transform.position = origin + Vector3.right * 13f;
+        Component terrain = obstacle.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
+        terrain.GetType().GetField("heightAmplitude", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(terrain, 0f);
+        obstacle.SetActive(true);
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_destroyer" });
+        riderObject.transform.position = origin + Vector3.up * 1.1f;
+        Physics.SyncTransforms();
+        yield return null;
+
+        MethodInfo landed = vehicleType.GetMethod("IsRiderLanded", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That((bool)landed.Invoke(vehicle, new object[] { rider }), Is.True);
+        riderObject.transform.position = origin + Vector3.up * 3f;
+        Physics.SyncTransforms();
+        Assert.That((bool)landed.Invoke(vehicle, new object[] { rider }), Is.False);
     }
 
     [UnityTest]
