@@ -534,7 +534,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     {
         GUILayout.BeginArea(MissionPanel, GUI.skin.box);
         GUILayout.Label("HM-77 Delivery");
-        GUILayout.Label("Tow an empty HM-77 to the load tile, then deliver 1,000 units to the unload tile.",
+        GUILayout.Label("Tow an empty HM-77 to the load tile, then deliver 1,000 units to the unload tile. Transfers take 20 seconds and pause if the HM-77 leaves.",
             new GUIStyle(GUI.skin.label) { wordWrap = true });
         GUILayout.Label("Reward: 1,000 credits. Missions end when you disconnect.");
         if (GUILayout.Button("Accept delivery") && inventory != null)

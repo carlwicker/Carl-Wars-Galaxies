@@ -630,6 +630,15 @@ public sealed class Vehicle : NetworkBehaviour
                     else if (hasRechargeablePower) charging = true;
                     if (charging && repairing) break;
                 }
+                if (hasRechargeablePower && !charging)
+                {
+                    foreach (PlayerInventory inventory in FindObjectsByType<PlayerInventory>())
+                    {
+                        if (!inventory.ContainsDeliveryRechargeTile(transform, dimensions)) continue;
+                        charging = true;
+                        break;
+                    }
+                }
             }
             if (poweredOn.Value)
             {

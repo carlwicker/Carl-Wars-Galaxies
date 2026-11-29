@@ -91,8 +91,10 @@ public sealed class PlayerInventory : NetworkBehaviour
     public const int MaximumStackSize = 99;
     public const string DeliveryCargoId = "delivery_cargo";
     private const int DeliveryQuantity = 1000;
+    private const int DeliveryTransferBatch = 50;
+    private const float DeliveryTransferInterval = 1f;
     private const float DeliveryTileHalfSize = 12f;
-    private const float DeliveryArrivalRadius = 8f;
+    private const float DeliveryRechargeTileOffset = DeliveryTileHalfSize * 2f;
     private static readonly string[] DeliveryDirections = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
     private readonly NetworkList<InventorySlot> slots = new NetworkList<InventorySlot>(
         null,
@@ -109,15 +111,26 @@ public sealed class PlayerInventory : NetworkBehaviour
     private readonly HashSet<string> collectedPickupIds = new HashSet<string>();
     private readonly NetworkVariable<int> credits = new NetworkVariable<int>();
     private readonly NetworkVariable<int> deliveryStage = new NetworkVariable<int>();
+    private readonly NetworkVariable<int> deliveryTransferred = new NetworkVariable<int>();
     private readonly NetworkVariable<Vector3> deliveryLoadPosition = new NetworkVariable<Vector3>();
     private readonly NetworkVariable<Vector3> deliveryUnloadPosition = new NetworkVariable<Vector3>();
+    private readonly NetworkVariable<Vector3> deliveryLoadRechargePosition = new NetworkVariable<Vector3>();
+    private readonly NetworkVariable<Vector3> deliveryUnloadRechargePosition = new NetworkVariable<Vector3>();
     private ulong deliveryBargeId = Vehicle.NoRider;
+    private ulong deliveryTransferBargeId = Vehicle.NoRider;
+    private float deliveryTransferElapsed;
+    private float deliveryTransferLastTime;
+    private bool deliveryTransferActive;
     private float nextDeliveryCheck;
     private float nextDeliveryWarning;
     private GameObject loadTile;
     private GameObject unloadTile;
+    private GameObject loadRechargeTile;
+    private GameObject unloadRechargeTile;
     private Vector3 renderedLoadPosition;
     private Vector3 renderedUnloadPosition;
+    private Vector3 renderedLoadRechargePosition;
+    private Vector3 renderedUnloadRechargePosition;
     private float nextDeliveryVisualRetry;
 
     private string playerId;
@@ -129,18 +142,24 @@ public sealed class PlayerInventory : NetworkBehaviour
     public bool IsSurveyingToolActive => surveyingToolActive.Value;
     public string StatusMessage => Time.unscaledTime < statusExpiresAt ? statusMessage : string.Empty;
     public bool HasDeliveryMission => deliveryStage.Value != 0;
+    internal bool TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)
+    {
+        isLoad = deliveryStage.Value == 1;
+        destination = isLoad ? deliveryLoadPosition.Value : deliveryUnloadPosition.Value;
+        return deliveryStage.Value == 1 || deliveryStage.Value == 2;
+    }
+
     public string DeliverySummary
     {
         get
         {
             string balance = $"Credits: {credits.Value}";
-            if (deliveryStage.Value == 0) return balance;
-            Vector3 destination = deliveryStage.Value == 1 ? deliveryLoadPosition.Value : deliveryUnloadPosition.Value;
-            string action = deliveryStage.Value == 1 ? "LOAD" : "UNLOAD";
+            if (!TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)) return balance;
+            string action = isLoad ? "LOAD" : "UNLOAD";
             Vector2 offset = new Vector2(destination.x - transform.position.x, destination.z - transform.position.z);
             float bearing = Mathf.Repeat(Mathf.Atan2(offset.x, offset.y) * Mathf.Rad2Deg, 360f);
             string direction = DeliveryDirections[Mathf.RoundToInt(bearing / 45f) % DeliveryDirections.Length];
-            return $"{balance} | {action}: X {destination.x:0}, Z {destination.z:0} ({offset.magnitude:0}m {direction})";
+            return $"{balance} | {action}: {deliveryTransferred.Value}/{DeliveryQuantity} | X {destination.x:0}, Z {destination.z:0} ({offset.magnitude:0}m {direction})";
         }
     }
 
@@ -176,7 +195,7 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
-        if (IsServer && deliveryStage.Value == 2 && TryGetDeliveryBarge(out Vehicle barge))
+        if (IsServer && deliveryStage.Value != 0 && TryGetDeliveryBarge(out Vehicle barge))
         {
             HostInventoryStore.SavedVehicle state = barge.CreateSave();
             state.cargo.RemoveAll(item => item.itemId == DeliveryCargoId);
@@ -236,7 +255,7 @@ public sealed class PlayerInventory : NetworkBehaviour
     private void RequestCancelDeliveryServerRpc(ServerRpcParams rpcParams = default)
     {
         if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady || deliveryStage.Value == 0) return;
-        if (deliveryStage.Value == 2 && TryGetDeliveryBarge(out Vehicle barge))
+        if (TryGetDeliveryBarge(out Vehicle barge))
         {
             HostInventoryStore.SavedVehicle state = barge.CreateSave();
             state.cargo.RemoveAll(item => item.itemId == DeliveryCargoId);
@@ -249,6 +268,7 @@ public sealed class PlayerInventory : NetworkBehaviour
         }
         deliveryBargeId = Vehicle.NoRider;
         deliveryStage.Value = 0;
+        ResetDeliveryTransfer();
         ShowOwnerStatus("Delivery cancelled. No credits awarded.");
     }
 
@@ -278,8 +298,10 @@ public sealed class PlayerInventory : NetworkBehaviour
             ShowOwnerStatus("Cannot place delivery tiles. Check the host log.");
             return;
         }
-        if (!TryFindDeliveryLocation(ground, transform.position, 70f, out Vector3 load)
-            || !TryFindDeliveryLocation(ground, load, 120f, out Vector3 unload))
+        if (!TryFindDeliveryLocationWithRecharge(ground, transform.position, 70f,
+                out Vector3 load, out Vector3 loadRecharge)
+            || !TryFindDeliveryLocationWithRecharge(ground, load, 120f,
+                out Vector3 unload, out Vector3 unloadRecharge))
         {
             Debug.LogWarning("Could not find clear terrain for delivery tiles.", this);
             ShowOwnerStatus("No clear delivery route found. Try again.");
@@ -287,15 +309,32 @@ public sealed class PlayerInventory : NetworkBehaviour
         }
         deliveryLoadPosition.Value = load;
         deliveryUnloadPosition.Value = unload;
+        deliveryLoadRechargePosition.Value = loadRecharge;
+        deliveryUnloadRechargePosition.Value = unloadRecharge;
+        deliveryTransferred.Value = 0;
+        ResetDeliveryTransfer();
         deliveryStage.Value = 1;
         ShowOwnerStatus("Delivery accepted. Tow an empty HM-77 to the load tile.");
     }
 
     private bool TryFindDeliveryLocation(Collider ground, Vector3 other, float minimumDistance, out Vector3 result)
     {
+        return TryFindDeliveryLocationCore(ground, other, minimumDistance, false, out result, out _);
+    }
+
+    private bool TryFindDeliveryLocationWithRecharge(Collider ground, Vector3 other, float minimumDistance,
+        out Vector3 result, out Vector3 recharge)
+    {
+        return TryFindDeliveryLocationCore(ground, other, minimumDistance, true, out result, out recharge);
+    }
+
+    private bool TryFindDeliveryLocationCore(Collider ground, Vector3 other, float minimumDistance,
+        bool requireRecharge, out Vector3 result, out Vector3 recharge)
+    {
         result = default;
+        recharge = default;
         Bounds bounds = ground.bounds;
-        float margin = DeliveryTileHalfSize + 20f;
+        float margin = DeliveryTileHalfSize + (requireRecharge ? DeliveryRechargeTileOffset : 0f) + 20f;
         if (bounds.size.x <= 2f * margin || bounds.size.z <= 2f * margin) return false;
         GarageTerminal[] garages = FindObjectsByType<GarageTerminal>();
         PlayerInventory[] players = FindObjectsByType<PlayerInventory>();
@@ -307,66 +346,216 @@ public sealed class PlayerInventory : NetworkBehaviour
             if (!ground.Raycast(new Ray(point, Vector3.down), out RaycastHit center, bounds.size.y + 4f)) continue;
             Vector2 difference = new Vector2(x - other.x, z - other.z);
             if (difference.sqrMagnitude < minimumDistance * minimumDistance) continue;
-            bool clear = true;
-            foreach (GarageTerminal garage in garages)
-                if (Vector2.Distance(new Vector2(x, z),
-                    new Vector2(garage.transform.position.x, garage.transform.position.z)) < 60f)
-                    clear = false;
-            foreach (PlayerInventory player in players)
-                if (player.deliveryStage.Value != 0
-                    && (Vector2.Distance(new Vector2(x, z), new Vector2(player.deliveryLoadPosition.Value.x, player.deliveryLoadPosition.Value.z)) < 40f
-                    || Vector2.Distance(new Vector2(x, z), new Vector2(player.deliveryUnloadPosition.Value.x, player.deliveryUnloadPosition.Value.z)) < 40f))
-                    clear = false;
-            if (!clear) continue;
-            for (int dx = -1; dx <= 1 && clear; dx++)
-            for (int dz = -1; dz <= 1; dz++)
-            {
-                Vector3 sample = point + new Vector3(dx * DeliveryTileHalfSize, 0f, dz * DeliveryTileHalfSize);
-                if (!ground.Raycast(new Ray(sample, Vector3.down), out RaycastHit hit, bounds.size.y + 4f)
-                    || hit.normal.y < 0.9f || Mathf.Abs(hit.point.y - center.point.y) > 4f)
-                {
-                    clear = false;
-                    break;
-                }
-            }
-            if (!clear) continue;
-            Collider[] obstacles = Physics.OverlapBox(center.point + Vector3.up * 8f,
-                new Vector3(DeliveryTileHalfSize + 5f, 10f, DeliveryTileHalfSize + 5f),
-                Quaternion.identity, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            foreach (Collider obstacle in obstacles)
-                if (obstacle != ground) { clear = false; break; }
-            if (!clear) continue;
-            result = center.point;
+            Vector3 candidate = center.point;
+            if (IsDeliveryLocationNearGarage(candidate, garages) || IsDeliveryLocationNearActiveRoute(candidate, players)
+                || !IsDeliveryTileAreaClear(ground, candidate))
+                continue;
+            if (requireRecharge && !TryFindAdjacentRechargeLocation(ground, candidate, garages, players, out recharge))
+                continue;
+            result = candidate;
             return true;
         }
         return false;
+    }
+
+    private static bool IsDeliveryLocationNearGarage(Vector3 point, GarageTerminal[] garages)
+    {
+        foreach (GarageTerminal garage in garages)
+            if (Vector2.Distance(new Vector2(point.x, point.z),
+                new Vector2(garage.transform.position.x, garage.transform.position.z)) < 60f)
+                return true;
+        return false;
+    }
+
+    private static bool IsDeliveryLocationNearActiveRoute(Vector3 point, PlayerInventory[] players)
+    {
+        foreach (PlayerInventory player in players)
+        {
+            if (player.deliveryStage.Value == 0) continue;
+            if (IsWithinDeliveryTileDistance(point, player.deliveryLoadPosition.Value)
+                || IsWithinDeliveryTileDistance(point, player.deliveryUnloadPosition.Value)
+                || IsWithinDeliveryTileDistance(point, player.deliveryLoadRechargePosition.Value)
+                || IsWithinDeliveryTileDistance(point, player.deliveryUnloadRechargePosition.Value))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsWithinDeliveryTileDistance(Vector3 point, Vector3 tileCenter)
+    {
+        return Vector2.Distance(new Vector2(point.x, point.z), new Vector2(tileCenter.x, tileCenter.z)) < 40f;
+    }
+
+    private bool TryFindAdjacentRechargeLocation(Collider ground, Vector3 deliveryCenter,
+        GarageTerminal[] garages, PlayerInventory[] players, out Vector3 rechargeCenter)
+    {
+        Vector3[] offsets =
+        {
+            Vector3.right * DeliveryRechargeTileOffset,
+            Vector3.left * DeliveryRechargeTileOffset,
+            Vector3.forward * DeliveryRechargeTileOffset,
+            Vector3.back * DeliveryRechargeTileOffset
+        };
+        Bounds bounds = ground.bounds;
+        foreach (Vector3 offset in offsets)
+        {
+            Vector3 point = deliveryCenter + offset + Vector3.up * (bounds.size.y + 4f);
+            if (!ground.Raycast(new Ray(point, Vector3.down), out RaycastHit hit, bounds.size.y + 8f))
+                continue;
+            Vector3 candidate = hit.point;
+            if (IsDeliveryLocationNearGarage(candidate, garages)
+                || IsDeliveryLocationNearActiveRoute(candidate, players)
+                || !IsDeliveryTileAreaClear(ground, candidate))
+                continue;
+            rechargeCenter = candidate;
+            return true;
+        }
+        rechargeCenter = default;
+        return false;
+    }
+
+    private static bool IsDeliveryTileAreaClear(Collider ground, Vector3 center)
+    {
+        Bounds bounds = ground.bounds;
+        for (int dx = -1; dx <= 1; dx++)
+        for (int dz = -1; dz <= 1; dz++)
+        {
+            Vector3 sample = center + new Vector3(dx * DeliveryTileHalfSize, bounds.size.y + 4f,
+                dz * DeliveryTileHalfSize);
+            if (!ground.Raycast(new Ray(sample, Vector3.down), out RaycastHit hit, bounds.size.y + 8f)
+                || hit.normal.y < 0.9f || Mathf.Abs(hit.point.y - center.y) > 4f)
+                return false;
+        }
+        Collider[] obstacles = Physics.OverlapBox(center + Vector3.up * 8f,
+            new Vector3(DeliveryTileHalfSize + 5f, 10f, DeliveryTileHalfSize + 5f),
+            Quaternion.identity, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        foreach (Collider obstacle in obstacles)
+            if (obstacle != ground) return false;
+        return true;
+    }
+
+    internal bool ContainsDeliveryRechargeTile(Transform vehicle, Vector3Int dimensions)
+    {
+        if (deliveryStage.Value == 0) return false;
+        if (deliveryStage.Value == 1
+            && IsVehicleOnDeliveryRechargeTile(vehicle, dimensions, deliveryLoadRechargePosition.Value))
+            return true;
+        return IsVehicleOnDeliveryRechargeTile(vehicle, dimensions, deliveryUnloadRechargePosition.Value);
+    }
+
+    internal static bool IsVehicleOnDeliveryRechargeTile(Transform vehicle, Vector3Int dimensions, Vector3 tileCenter)
+    {
+        for (int x = -1; x <= 1; x += 2)
+        for (int z = -1; z <= 1; z += 2)
+        {
+            Vector3 corner = vehicle.TransformPoint(x * dimensions.x * 0.5f, 0f, z * dimensions.z * 0.5f);
+            if (Mathf.Abs(corner.x - tileCenter.x) > DeliveryTileHalfSize
+                || Mathf.Abs(corner.z - tileCenter.z) > DeliveryTileHalfSize)
+                return false;
+        }
+        return Mathf.Abs(vehicle.position.y - tileCenter.y) <= 2f;
     }
 
     private void Update()
     {
         if (!IsSpawned) return;
         if (IsOwner) UpdateDeliveryTiles();
-        if (!IsServer || deliveryStage.Value == 0 || Time.time < nextDeliveryCheck) return;
-        nextDeliveryCheck = Time.time + 0.5f;
-
-        if (deliveryStage.Value == 2 && !TryGetDeliveryBarge(out _))
+        if (!IsServer || deliveryStage.Value == 0) return;
+        if (Time.time < nextDeliveryCheck)
         {
-            deliveryStage.Value = 0;
-            deliveryBargeId = Vehicle.NoRider;
-            ShowOwnerStatus("Delivery failed: the loaded HM-77 is no longer available.");
+            deliveryTransferActive = false;
             return;
         }
-        VehicleInteraction interaction = GetComponent<VehicleInteraction>();
-        if (interaction == null || !interaction.TryGetRiddenVehicle(out Vehicle tractor)
-            || !tractor.TryGetTowedBarge(out Vehicle barge) || !barge.IsReady || !barge.IsFreightBarge)
-            return;
+
+        Vehicle barge;
+        if (deliveryBargeId != Vehicle.NoRider)
+        {
+            if (!TryGetDeliveryBarge(out barge))
+            {
+                deliveryStage.Value = 0;
+                deliveryBargeId = Vehicle.NoRider;
+                ResetDeliveryTransfer();
+                ShowOwnerStatus("Delivery failed: the mission HM-77 is no longer available.");
+                return;
+            }
+        }
+        else
+        {
+            VehicleInteraction interaction = GetComponent<VehicleInteraction>();
+            if (interaction == null || !interaction.TryGetRiddenVehicle(out Vehicle tractor)
+                || !tractor.TryGetTowedBarge(out barge) || !barge.IsReady || !barge.IsFreightBarge)
+            {
+                deliveryTransferActive = false;
+                return;
+            }
+        }
         Vector3 target = deliveryStage.Value == 1 ? deliveryLoadPosition.Value : deliveryUnloadPosition.Value;
-        Vector2 offset = new Vector2(barge.transform.position.x - target.x, barge.transform.position.z - target.z);
-        if (offset.sqrMagnitude > DeliveryArrivalRadius * DeliveryArrivalRadius) return;
+        if (!IsOnDeliveryTile(barge.transform.position, target))
+        {
+            deliveryTransferActive = false;
+            return;
+        }
+        if (deliveryBargeId == Vehicle.NoRider)
+        {
+            foreach (PlayerInventory player in FindObjectsByType<PlayerInventory>())
+            {
+                if (player != this && player.deliveryStage.Value != 0
+                    && player.deliveryBargeId == barge.NetworkObjectId)
+                {
+                    if (Time.time >= nextDeliveryWarning)
+                    {
+                        nextDeliveryWarning = Time.time + 5f;
+                        ShowOwnerStatus("This HM-77 is already assigned to another delivery.");
+                    }
+                    return;
+                }
+            }
+            if (!TryPrepareDeliveryLoad(barge.CreateSave(), barge.CargoSlotCount, 0))
+            {
+                if (Time.time >= nextDeliveryWarning)
+                {
+                    nextDeliveryWarning = Time.time + 5f;
+                    ShowOwnerStatus("Empty the HM-77 cargo before loading this delivery.");
+                }
+                return;
+            }
+            deliveryBargeId = barge.NetworkObjectId;
+        }
+        if (!AdvanceDeliveryTransferTimer(barge.NetworkObjectId, Time.time)) return;
         if (deliveryStage.Value == 1)
             TryLoadDelivery(barge);
-        else if (barge.NetworkObjectId == deliveryBargeId)
+        else
             TryUnloadDelivery(barge);
+    }
+
+    private static bool IsOnDeliveryTile(Vector3 position, Vector3 center)
+    {
+        return Mathf.Abs(position.x - center.x) <= DeliveryTileHalfSize
+            && Mathf.Abs(position.z - center.z) <= DeliveryTileHalfSize;
+    }
+
+    private bool AdvanceDeliveryTransferTimer(ulong bargeId, float now)
+    {
+        if (deliveryTransferBargeId != bargeId)
+        {
+            deliveryTransferBargeId = bargeId;
+            deliveryTransferElapsed = 0f;
+            deliveryTransferActive = false;
+        }
+        if (deliveryTransferActive)
+            deliveryTransferElapsed += now - deliveryTransferLastTime;
+        deliveryTransferLastTime = now;
+        deliveryTransferActive = true;
+        if (deliveryTransferElapsed < DeliveryTransferInterval) return false;
+        deliveryTransferElapsed -= DeliveryTransferInterval;
+        return true;
+    }
+
+    private void ResetDeliveryTransfer()
+    {
+        deliveryTransferBargeId = Vehicle.NoRider;
+        deliveryTransferElapsed = 0f;
+        deliveryTransferActive = false;
     }
 
     private bool TryGetDeliveryBarge(out Vehicle barge)
@@ -379,22 +568,23 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     internal void OnDeliveryCargoDestroyed(Vehicle barge)
     {
-        if (!IsServer || !IsSpawned || deliveryStage.Value != 2 || barge == null
+        if (!IsServer || !IsSpawned || deliveryStage.Value == 0 || barge == null
             || deliveryBargeId != barge.NetworkObjectId) return;
         deliveryBargeId = Vehicle.NoRider;
         deliveryStage.Value = 0;
+        ResetDeliveryTransfer();
         ShowOwnerStatus("Delivery failed: the mission cargo was destroyed. No credits awarded.");
     }
 
     private void TryLoadDelivery(Vehicle barge)
     {
         HostInventoryStore.SavedVehicle state = barge.CreateSave();
-        if (!TryPrepareDeliveryLoad(state, barge.CargoSlotCount))
+        if (!TryPrepareDeliveryLoad(state, barge.CargoSlotCount, deliveryTransferred.Value))
         {
             if (Time.time >= nextDeliveryWarning)
             {
                 nextDeliveryWarning = Time.time + 5f;
-                ShowOwnerStatus("Empty the HM-77 cargo before loading this delivery.");
+                ShowOwnerStatus("Delivery cargo changed or HM-77 is not empty.");
             }
             return;
         }
@@ -405,14 +595,20 @@ public sealed class PlayerInventory : NetworkBehaviour
         catch (ArgumentException exception) { ReportDeliveryError(exception); return; }
         barge.ApplySave(state);
         deliveryBargeId = barge.NetworkObjectId;
-        deliveryStage.Value = 2;
-        ShowOwnerStatus("1,000 units loaded. Tow this HM-77 to the unload tile.");
+        deliveryTransferred.Value += DeliveryTransferBatch;
+        if (deliveryTransferred.Value == DeliveryQuantity)
+        {
+            deliveryTransferred.Value = 0;
+            deliveryStage.Value = 2;
+            ResetDeliveryTransfer();
+            ShowOwnerStatus("1,000 units loaded. Tow this HM-77 to the unload tile.");
+        }
     }
 
     private void TryUnloadDelivery(Vehicle barge)
     {
         HostInventoryStore.SavedVehicle state = barge.CreateSave();
-        if (!TryPrepareDeliveryUnload(state))
+        if (!TryPrepareDeliveryUnload(state, deliveryTransferred.Value))
         {
             if (Time.time >= nextDeliveryWarning)
             {
@@ -421,46 +617,81 @@ public sealed class PlayerInventory : NetworkBehaviour
             }
             return;
         }
-        int balance;
-        try { balance = HostInventoryStore.CompleteDelivery(playerId, DeliveryQuantity, state); }
+        bool complete = deliveryTransferred.Value + DeliveryTransferBatch == DeliveryQuantity;
+        int balance = credits.Value;
+        try
+        {
+            if (complete) balance = HostInventoryStore.CompleteDelivery(playerId, DeliveryQuantity, state);
+            else HostInventoryStore.SaveVehicle(state);
+        }
         catch (IOException exception) { ReportDeliveryError(exception); return; }
         catch (UnauthorizedAccessException exception) { ReportDeliveryError(exception); return; }
         catch (InvalidDataException exception) { ReportDeliveryError(exception); return; }
         catch (ArgumentException exception) { ReportDeliveryError(exception); return; }
         barge.ApplySave(state);
+        deliveryTransferred.Value += DeliveryTransferBatch;
+        if (!complete) return;
         credits.Value = balance;
         deliveryBargeId = Vehicle.NoRider;
         deliveryStage.Value = 0;
+        ResetDeliveryTransfer();
         ShowOwnerStatus("Delivery complete: earned 1,000 credits.");
     }
 
-    internal static bool TryPrepareDeliveryLoad(HostInventoryStore.SavedVehicle state, int cargoSlotCount)
+    internal static bool TryPrepareDeliveryLoad(HostInventoryStore.SavedVehicle state, int cargoSlotCount, int loaded)
     {
         int slotsNeeded = DeliveryQuantity / Vehicle.FreightBargeMaximumStackSize;
-        if (state.cargo.Count != 0 || cargoSlotCount < slotsNeeded) return false;
-        for (int i = 0; i < slotsNeeded; i++)
+        if (cargoSlotCount < slotsNeeded || loaded < 0 || loaded >= DeliveryQuantity
+            || loaded % DeliveryTransferBatch != 0 || !HasExpectedDeliveryCargo(state, loaded, false))
+            return false;
+        if (state.cargo.Count == 0
+            || state.cargo[state.cargo.Count - 1].count == Vehicle.FreightBargeMaximumStackSize)
             state.cargo.Add(new HostInventoryStore.SavedItem
             {
                 itemId = DeliveryCargoId, itemName = "Mission Cargo",
-                count = Vehicle.FreightBargeMaximumStackSize
+                count = DeliveryTransferBatch
             });
+        else state.cargo[state.cargo.Count - 1].count += DeliveryTransferBatch;
         return true;
     }
 
-    internal static bool TryPrepareDeliveryUnload(HostInventoryStore.SavedVehicle state)
+    internal static bool TryPrepareDeliveryUnload(HostInventoryStore.SavedVehicle state, int unloaded)
     {
-        int quantity = 0;
-        foreach (HostInventoryStore.SavedItem item in state.cargo)
-            if (item.itemId == DeliveryCargoId) quantity += item.count;
-        if (quantity != DeliveryQuantity) return false;
-        state.cargo.RemoveAll(item => item.itemId == DeliveryCargoId);
+        if (unloaded < 0 || unloaded >= DeliveryQuantity || unloaded % DeliveryTransferBatch != 0
+            || !HasExpectedDeliveryCargo(state, DeliveryQuantity - unloaded, true))
+            return false;
+        int last = state.cargo.FindLastIndex(item => item.itemId == DeliveryCargoId);
+        state.cargo[last].count -= DeliveryTransferBatch;
+        if (state.cargo[last].count == 0) state.cargo.RemoveAt(last);
         return true;
+    }
+
+    private static bool HasExpectedDeliveryCargo(HostInventoryStore.SavedVehicle state, int expected, bool allowOtherCargo)
+    {
+        int total = 0;
+        bool hasPartialStack = false;
+        foreach (HostInventoryStore.SavedItem item in state.cargo)
+        {
+            if (item.itemId != DeliveryCargoId)
+            {
+                if (!allowOtherCargo) return false;
+                continue;
+            }
+            if (hasPartialStack || item.count <= 0
+                || item.count > Vehicle.FreightBargeMaximumStackSize
+                || item.count % DeliveryTransferBatch != 0)
+                return false;
+            hasPartialStack = item.count < Vehicle.FreightBargeMaximumStackSize;
+            total += item.count;
+        }
+        return total == expected;
     }
 
     private void ReportDeliveryError(Exception exception)
     {
         Debug.LogError($"Could not save delivery: {exception.Message}", this);
         nextDeliveryCheck = Time.time + 5f;
+        deliveryTransferActive = false;
         if (Time.time >= nextDeliveryWarning)
         {
             nextDeliveryWarning = Time.time + 5f;
@@ -480,10 +711,19 @@ public sealed class PlayerInventory : NetworkBehaviour
             Destroy(loadTile);
             loadTile = null;
         }
+        if (deliveryStage.Value == 2 && loadRechargeTile != null)
+        {
+            Destroy(loadRechargeTile);
+            loadRechargeTile = null;
+        }
         bool needsLoad = deliveryStage.Value == 1
             && (loadTile == null || renderedLoadPosition != deliveryLoadPosition.Value);
         bool needsUnload = unloadTile == null || renderedUnloadPosition != deliveryUnloadPosition.Value;
-        if (!needsLoad && !needsUnload) return;
+        bool needsLoadRecharge = deliveryStage.Value == 1
+            && (loadRechargeTile == null || renderedLoadRechargePosition != deliveryLoadRechargePosition.Value);
+        bool needsUnloadRecharge = unloadRechargeTile == null
+            || renderedUnloadRechargePosition != deliveryUnloadRechargePosition.Value;
+        if (!needsLoad && !needsUnload && !needsLoadRecharge && !needsUnloadRecharge) return;
         if (Time.time < nextDeliveryVisualRetry) return;
         UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
         Collider ground = terrain != null ? terrain.GetComponent<Collider>() : null;
@@ -507,7 +747,22 @@ public sealed class PlayerInventory : NetworkBehaviour
             unloadTile = DeliveryTileVisual.Create(ground, renderedUnloadPosition, DeliveryTileHalfSize,
                 "UNLOAD", new Color(1f, 0.55f, 0.08f));
         }
-        if ((deliveryStage.Value == 1 && loadTile == null) || unloadTile == null)
+        if (needsLoadRecharge)
+        {
+            if (loadRechargeTile != null) Destroy(loadRechargeTile);
+            renderedLoadRechargePosition = deliveryLoadRechargePosition.Value;
+            loadRechargeTile = DeliveryTileVisual.Create(ground, renderedLoadRechargePosition, DeliveryTileHalfSize,
+                "RECHARGE", new Color(0.25f, 1f, 0.2f));
+        }
+        if (needsUnloadRecharge)
+        {
+            if (unloadRechargeTile != null) Destroy(unloadRechargeTile);
+            renderedUnloadRechargePosition = deliveryUnloadRechargePosition.Value;
+            unloadRechargeTile = DeliveryTileVisual.Create(ground, renderedUnloadRechargePosition, DeliveryTileHalfSize,
+                "RECHARGE", new Color(0.25f, 1f, 0.2f));
+        }
+        if ((deliveryStage.Value == 1 && (loadTile == null || loadRechargeTile == null))
+            || unloadTile == null || unloadRechargeTile == null)
             nextDeliveryVisualRetry = Time.time + 5f;
     }
 
@@ -515,8 +770,12 @@ public sealed class PlayerInventory : NetworkBehaviour
     {
         if (loadTile != null) Destroy(loadTile);
         if (unloadTile != null) Destroy(unloadTile);
+        if (loadRechargeTile != null) Destroy(loadRechargeTile);
+        if (unloadRechargeTile != null) Destroy(unloadRechargeTile);
         loadTile = null;
         unloadTile = null;
+        loadRechargeTile = null;
+        unloadRechargeTile = null;
     }
 
     [ServerRpc]

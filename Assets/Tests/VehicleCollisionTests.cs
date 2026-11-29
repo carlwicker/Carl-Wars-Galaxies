@@ -925,16 +925,33 @@ public class VehicleCollisionTests
         try
         {
             Component inventory = deliveryPlayer.AddComponent(inventoryType);
-            MethodInfo findLocation = inventoryType.GetMethod("TryFindDeliveryLocation",
+            MethodInfo findLocation = inventoryType.GetMethod("TryFindDeliveryLocationWithRecharge",
                 BindingFlags.Instance | BindingFlags.NonPublic);
-            object[] loadArgs = { terrain.GetComponent<Collider>(), terminal.transform.position, 70f, Vector3.zero };
+            object[] loadArgs =
+                { terrain.GetComponent<Collider>(), terminal.transform.position, 70f, Vector3.zero, Vector3.zero };
             Assert.That((bool)findLocation.Invoke(inventory, loadArgs), Is.True);
             Vector3 load = (Vector3)loadArgs[3];
-            object[] unloadArgs = { terrain.GetComponent<Collider>(), load, 120f, Vector3.zero };
+            Vector3 loadRecharge = (Vector3)loadArgs[4];
+            object[] unloadArgs =
+                { terrain.GetComponent<Collider>(), load, 120f, Vector3.zero, Vector3.zero };
             Assert.That((bool)findLocation.Invoke(inventory, unloadArgs), Is.True);
             Vector3 unload = (Vector3)unloadArgs[3];
+            Vector3 unloadRecharge = (Vector3)unloadArgs[4];
             Assert.That(Vector2.Distance(new Vector2(load.x, load.z), new Vector2(unload.x, unload.z)),
                 Is.GreaterThanOrEqualTo(120f));
+            Assert.That(Vector2.Distance(new Vector2(load.x, load.z),
+                new Vector2(loadRecharge.x, loadRecharge.z)), Is.EqualTo(24f).Within(0.01f));
+            Assert.That(Vector2.Distance(new Vector2(unload.x, unload.z),
+                new Vector2(unloadRecharge.x, unloadRecharge.z)), Is.EqualTo(24f).Within(0.01f));
+
+            MethodInfo isOnRechargeTile = inventoryType.GetMethod("IsVehicleOnDeliveryRechargeTile",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            vehicleObject.transform.position = loadRecharge;
+            Assert.That((bool)isOnRechargeTile.Invoke(null,
+                new object[] { vehicleObject.transform, new Vector3Int(1, 1, 4), loadRecharge }), Is.True);
+            vehicleObject.transform.position += Vector3.right * 20f;
+            Assert.That((bool)isOnRechargeTile.Invoke(null,
+                new object[] { vehicleObject.transform, new Vector3Int(1, 1, 4), loadRecharge }), Is.False);
         }
         finally
         {
@@ -965,7 +982,66 @@ public class VehicleCollisionTests
     }
 
     [Test]
-    public void DeliveryCargoRequiresEmptyBargeAndUnloadsOnlyCompleteShipment()
+    public void DeliveryDestinationTracksMissionStage()
+    {
+        Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
+        GameObject player = new GameObject("Compass mission test");
+        try
+        {
+            Component inventory = player.AddComponent(inventoryType);
+            MethodInfo destination = inventoryType.GetMethod("TryGetDeliveryDestination",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            object[] arguments = { Vector3.zero, false };
+            Assert.That((bool)destination.Invoke(inventory, arguments), Is.False);
+            object stage = inventoryType.GetField("deliveryStage", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(inventory);
+            object load = inventoryType.GetField("deliveryLoadPosition", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(inventory);
+            object unload = inventoryType.GetField("deliveryUnloadPosition", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(inventory);
+            load.GetType().GetProperty("Value").SetValue(load, Vector3.forward * 100f);
+            unload.GetType().GetProperty("Value").SetValue(unload, Vector3.right * 200f);
+            stage.GetType().GetProperty("Value").SetValue(stage, 1);
+            Assert.That((bool)destination.Invoke(inventory, arguments), Is.True);
+            Assert.That((Vector3)arguments[0], Is.EqualTo(Vector3.forward * 100f));
+            Assert.That((bool)arguments[1], Is.True);
+            stage.GetType().GetProperty("Value").SetValue(stage, 2);
+            Assert.That((bool)destination.Invoke(inventory, arguments), Is.True);
+            Assert.That((Vector3)arguments[0], Is.EqualTo(Vector3.right * 200f));
+            Assert.That((bool)arguments[1], Is.False);
+            stage.GetType().GetProperty("Value").SetValue(stage, 0);
+            Assert.That((bool)destination.Invoke(inventory, arguments), Is.False);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(player);
+        }
+    }
+
+    [Test]
+    public void MissionCompassUsesCameraHeadingAndClampsOffscreenDirections()
+    {
+        Type cameraType = Type.GetType("CameraFollow, Assembly-CSharp");
+        MethodInfo marker = cameraType.GetMethod("TryGetCompassMarker",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        object[] args = { Vector3.zero, Vector3.forward, 350f, 0f };
+        Assert.That((bool)marker.Invoke(null, args), Is.True);
+        Assert.That((float)args[3], Is.EqualTo(10f).Within(0.01f));
+        args = new object[] { Vector3.zero, Vector3.right, 45f, 0f };
+        Assert.That((bool)marker.Invoke(null, args), Is.True);
+        Assert.That((float)args[3], Is.EqualTo(45f).Within(0.01f));
+        args = new object[] { Vector3.zero, new Vector3(-1f, 0f, -1f), 0f, 0f };
+        Assert.That((bool)marker.Invoke(null, args), Is.True);
+        Assert.That((float)args[3], Is.EqualTo(-90f).Within(0.01f));
+        args = new object[] { Vector3.zero, new Vector3(1f, 0f, -1f), 0f, 0f };
+        Assert.That((bool)marker.Invoke(null, args), Is.True);
+        Assert.That((float)args[3], Is.EqualTo(90f).Within(0.01f));
+        args = new object[] { Vector3.zero, Vector3.up, 0f, 0f };
+        Assert.That((bool)marker.Invoke(null, args), Is.False);
+    }
+
+    [Test]
+    public void DeliveryCargoTransfersInBatchesAndRejectsChangedCargo()
     {
         Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
         Type stateType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
@@ -974,21 +1050,69 @@ public class VehicleCollisionTests
         IList cargo = (IList)stateType.GetField("cargo").GetValue(state);
         MethodInfo load = inventoryType.GetMethod("TryPrepareDeliveryLoad", BindingFlags.Static | BindingFlags.NonPublic);
         MethodInfo unload = inventoryType.GetMethod("TryPrepareDeliveryUnload", BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.That((bool)load.Invoke(null, new object[] { state, 3 }), Is.False);
+        Assert.That((bool)load.Invoke(null, new object[] { state, 3, 0 }), Is.False);
         Assert.That(cargo.Count, Is.Zero);
-        Assert.That((bool)load.Invoke(null, new object[] { state, 4 }), Is.True);
+        for (int loaded = 0; loaded < 1000; loaded += 50)
+        {
+            Assert.That((bool)load.Invoke(null, new object[] { state, 4, loaded }), Is.True);
+            int current = 0;
+            foreach (object item in cargo) current += (int)itemType.GetField("count").GetValue(item);
+            Assert.That(current, Is.EqualTo(loaded + 50));
+        }
         Assert.That(cargo.Count, Is.EqualTo(4));
-        int total = 0;
-        foreach (object item in cargo) total += (int)itemType.GetField("count").GetValue(item);
-        Assert.That(total, Is.EqualTo(1000));
-        Assert.That((bool)load.Invoke(null, new object[] { state, 32 }), Is.False);
+        Assert.That((bool)load.Invoke(null, new object[] { state, 32, 0 }), Is.False);
         itemType.GetField("count").SetValue(cargo[0], 249);
-        Assert.That((bool)unload.Invoke(null, new[] { state }), Is.False);
+        Assert.That((bool)unload.Invoke(null, new object[] { state, 0 }), Is.False);
         Assert.That(cargo.Count, Is.EqualTo(4));
         itemType.GetField("count").SetValue(cargo[0], 250);
-        Assert.That((bool)unload.Invoke(null, new[] { state }), Is.True);
-        Assert.That(cargo.Count, Is.Zero);
-        Assert.That((bool)unload.Invoke(null, new[] { state }), Is.False);
+        object other = JsonUtility.FromJson(
+            "{\"itemId\":\"other\",\"itemName\":\"Other\",\"count\":1}", itemType);
+        cargo.Add(other);
+        for (int unloaded = 0; unloaded < 1000; unloaded += 50)
+        {
+            Assert.That((bool)unload.Invoke(null, new object[] { state, unloaded }), Is.True);
+            int current = 0;
+            foreach (object item in cargo)
+                if (item != other) current += (int)itemType.GetField("count").GetValue(item);
+            Assert.That(current, Is.EqualTo(950 - unloaded));
+        }
+        Assert.That(cargo.Count, Is.EqualTo(1));
+        Assert.That(cargo[0], Is.SameAs(other));
+        Assert.That((bool)unload.Invoke(null, new object[] { state, 1000 }), Is.False);
+    }
+
+    [Test]
+    public void DeliveryTransferTimerPausesAndResumesAtFiftyUnitsPerSecond()
+    {
+        Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
+        GameObject player = new GameObject("Delivery timer test");
+        try
+        {
+            Component inventory = player.AddComponent(inventoryType);
+            MethodInfo advance = inventoryType.GetMethod("AdvanceDeliveryTransferTimer",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo onTile = inventoryType.GetMethod("IsOnDeliveryTile",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            FieldInfo active = inventoryType.GetField("deliveryTransferActive",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That((bool)onTile.Invoke(null,
+                new object[] { new Vector3(12f, 0f, 12f), Vector3.zero }), Is.True);
+            Assert.That((bool)onTile.Invoke(null,
+                new object[] { new Vector3(12.1f, 0f, 0f), Vector3.zero }), Is.False);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 10UL, 0f }), Is.False);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 10UL, 0.6f }), Is.False);
+            active.SetValue(inventory, false);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 10UL, 10f }), Is.False);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 10UL, 10.41f }), Is.True);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 10UL, 10.9f }), Is.False);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 11UL, 11f }), Is.False);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 11UL, 11.9f }), Is.False);
+            Assert.That((bool)advance.Invoke(inventory, new object[] { 11UL, 12.01f }), Is.True);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(player);
+        }
     }
 
     [Test]

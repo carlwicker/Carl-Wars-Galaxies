@@ -35,14 +35,18 @@ public class CameraFollow : MonoBehaviour
     private float rightButtonMovement;
     private Vector3 startingCameraLocalPosition;
     private GUIStyle compassLabelStyle;
+    private GUIStyle compassMissionStyle;
+    private PlayerInventory targetInventory;
 
     public void SetTarget(Transform newTarget)
     {
         target = newTarget;
+        targetInventory = target != null ? target.GetComponent<PlayerInventory>() : null;
     }
 
     private void Start()
     {
+        if (target != null) targetInventory = target.GetComponent<PlayerInventory>();
         cam = GetComponentInChildren<Camera>();
         Vector3 angles = transform.eulerAngles;
         yaw = angles.y;
@@ -148,12 +152,17 @@ public class CameraFollow : MonoBehaviour
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 12
             };
+            compassMissionStyle = new GUIStyle(compassLabelStyle)
+            {
+                fontStyle = FontStyle.Bold,
+                fontSize = 14
+            };
         }
 
         float width = Mathf.Min(220f, Screen.width - 24f);
         if (width <= 0f) return;
 
-        Rect bounds = new Rect((Screen.width - width) * 0.5f, 8f, width, 30f);
+        Rect bounds = new Rect((Screen.width - width) * 0.5f, 8f, width, 49f);
         GUI.BeginGroup(bounds);
 
         float heading = Mathf.Repeat(transform.eulerAngles.y, 360f);
@@ -166,7 +175,33 @@ public class CameraFollow : MonoBehaviour
             GUI.Label(new Rect(x - 20f, 0f, 40f, 18f), CompassDirections[i], compassLabelStyle);
         }
 
-        GUI.Label(new Rect(width * 0.5f - 20f, 15f, 40f, 15f), "^", compassLabelStyle);
+        if (targetInventory != null
+            && targetInventory.TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)
+            && TryGetCompassMarker(target.position, destination, heading, out float markerOffset))
+        {
+            float margin = Mathf.Min(18f, width * 0.5f);
+            float x = Mathf.Clamp(width * (0.5f + markerOffset / 180f), margin, width - margin);
+            compassMissionStyle.normal.textColor = isLoad ? new Color(0.1f, 0.8f, 1f) : new Color(1f, 0.55f, 0.08f);
+            string marker = isLoad ? "L" : "U";
+            if (markerOffset <= -90f) marker = "<" + marker;
+            else if (markerOffset >= 90f) marker += ">";
+            GUI.Label(new Rect(x - 18f, 17f, 36f, 18f), marker, compassMissionStyle);
+        }
+
+        GUI.Label(new Rect(width * 0.5f - 20f, 34f, 40f, 15f), "^", compassLabelStyle);
         GUI.EndGroup();
+    }
+
+    private static bool TryGetCompassMarker(Vector3 origin, Vector3 destination, float heading, out float offset)
+    {
+        Vector3 direction = destination - origin;
+        if (direction.x * direction.x + direction.z * direction.z < 0.0001f)
+        {
+            offset = 0f;
+            return false;
+        }
+        float bearing = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+        offset = Mathf.Clamp(Mathf.DeltaAngle(heading, bearing), -90f, 90f);
+        return true;
     }
 }
