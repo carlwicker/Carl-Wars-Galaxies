@@ -29,6 +29,17 @@ public sealed class VehicleInteraction : NetworkBehaviour
 
     public bool IsRidingVehicle => mountedVehicleId.Value != Vehicle.NoRider;
     public bool IsVehicleMenuOpen => menuOpen || inventoryOpen;
+    private static Rect RiderInventoryButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 100f, 170f, 26f);
+    private static Rect RiderTransferButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 130f, 170f, 26f);
+    private static Rect RiderWarningButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 160f, 170f, 26f);
+
+    internal bool IsPointerOverRiderControls(Vector2 position)
+    {
+        return IsRidingVehicle && !playerInteraction.IsCombatInputBlocked
+            && (RiderInventoryButton.Contains(position) || RiderTransferButton.Contains(position)
+                || (TryGetRiddenVehicle(out Vehicle vehicle) && vehicle.CanToggleWarningLights
+                    && RiderWarningButton.Contains(position)));
+    }
 
     public bool TryGetRiddenVehicle(out Vehicle vehicle)
     {
@@ -62,6 +73,12 @@ public sealed class VehicleInteraction : NetworkBehaviour
         lastDrivingVehicleId = Vehicle.NoRider;
     }
 
+    internal void ShowLocalStatus(string message)
+    {
+        status = message;
+        statusUntil = Time.unscaledTime + 4f;
+    }
+
     internal void ReportDrivingState(Vehicle vehicle, bool braking, bool reversing)
     {
         if (!IsSpawned || !IsOwner || vehicle == null || !IsRiding(vehicle)) return;
@@ -93,7 +110,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
         }
 
         if ((menuOpen || inventoryOpen) && (selectedVehicle == null || !selectedVehicle.isActiveAndEnabled
-            || !selectedVehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange)))
+            || (!IsRiding(selectedVehicle)
+                && !selectedVehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))))
         {
             menuOpen = false;
             inventoryOpen = false;
@@ -110,7 +128,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         else if (keyboard.tKey.wasPressedThisFrame && TryGetRiddenVehicle(out Vehicle riddenVehicle))
             SetPowerServerRpc(riddenVehicle.NetworkObjectId, !riddenVehicle.IsOn);
         else if (keyboard.iKey.wasPressedThisFrame && TryGetRiddenVehicle(out Vehicle inventoryVehicle))
-            ToggleRiddenInventory(inventoryVehicle);
+            HandleRiddenInventoryKey(inventoryVehicle);
         else if (keyboard.lKey.wasPressedThisFrame && IsRidingVehicle)
             ToggleHeadlightsServerRpc(mountedVehicleId.Value);
         if (keyboard.escapeKey.wasPressedThisFrame)
@@ -139,7 +157,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
     public void OpenMenu(Vehicle vehicle, Vector2 position)
     {
         if (!IsOwner || vehicle == null || !vehicle.isActiveAndEnabled
-            || !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange)) return;
+            || (!IsRiding(vehicle) && !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))) return;
+        playerInteraction.SetPlayerInventoryOpen(false);
         selectedVehicle = vehicle;
         menuPosition = position;
         inventoryOpen = false;
@@ -155,8 +174,18 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (inventoryOpen && selectedVehicle != null) DrawInventory();
         if (IsRidingVehicle && TryGetRiddenVehicle(out Vehicle riddenVehicle))
         {
+            if (!playerInteraction.IsCombatInputBlocked)
+            {
+                if (GUI.Button(RiderInventoryButton, "Player inventory")) OpenPlayerInventory();
+                if (GUI.Button(RiderTransferButton, "Transfer items")) OpenVehicleInventory(riddenVehicle);
+                if (riddenVehicle.CanToggleWarningLights
+                    && GUI.Button(RiderWarningButton, riddenVehicle.WarningLightsOn ? "Warning lights off" : "Warning lights on"))
+                    ToggleWarningLightsServerRpc(riddenVehicle.NetworkObjectId);
+            }
             GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
-                riddenVehicle.IsOn ? "Driving: W forward, S reverse, A/D steer, I inventory, T power, L lights, F dismount"
+                riddenVehicle.IsOn && riddenVehicle.IsStarship
+                    ? "W/S drive, A/D steer, Shift up, Ctrl down, F exit on ground, I cargo, T power"
+                    : riddenVehicle.IsOn ? "Driving: W forward, S reverse, A/D steer, I inventory, T power, L lights, F dismount"
                     : "Vehicle off: I inventory, T power, L lights, F dismount");
             GUI.Box(new Rect(670f, Screen.height - 72f, 50f, 28f),
                 playerMovement != null && playerMovement.IsReverseGear ? "REV" : "FWD");
@@ -226,6 +255,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (IsRidingVehicle)
         {
             if (GUILayout.Button("Exit Transport")) { DismountServerRpc(); menuOpen = false; }
+            if (GUILayout.Button("Player inventory")) OpenPlayerInventory();
         }
         else
         {
@@ -234,12 +264,9 @@ public sealed class VehicleInteraction : NetworkBehaviour
                 MountServerRpc(selectedVehicle.NetworkObjectId);
                 menuOpen = false;
             }
-            if (GUILayout.Button("Inventory"))
-            {
-                inventoryOpen = true;
-                menuOpen = false;
-            }
         }
+        if (GUILayout.Button(IsRidingVehicle ? "Transfer items" : "Inventory"))
+            OpenVehicleInventory(selectedVehicle);
         if (GUILayout.Button("Close")) menuOpen = false;
         GUILayout.EndArea();
     }
@@ -259,9 +286,35 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private void ToggleRiddenInventory(Vehicle vehicle)
     {
         bool closeInventory = inventoryOpen && selectedVehicle == vehicle;
+        if (closeInventory)
+        {
+            inventoryOpen = false;
+            selectedPlayerSlot = -1;
+            return;
+        }
+        OpenVehicleInventory(vehicle);
+    }
+
+    private void HandleRiddenInventoryKey(Vehicle vehicle)
+    {
+        if (playerInteraction.IsPlayerInventoryOpen) playerInteraction.SetPlayerInventoryOpen(false);
+        else ToggleRiddenInventory(vehicle);
+    }
+
+    private void OpenPlayerInventory()
+    {
+        menuOpen = false;
+        inventoryOpen = false;
+        selectedPlayerSlot = -1;
+        playerInteraction.SetPlayerInventoryOpen(true);
+    }
+
+    private void OpenVehicleInventory(Vehicle vehicle)
+    {
+        playerInteraction.SetPlayerInventoryOpen(false);
         selectedVehicle = vehicle;
         menuOpen = false;
-        inventoryOpen = !closeInventory;
+        inventoryOpen = true;
         selectedPlayerSlot = -1;
     }
 
@@ -300,7 +353,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
         GUI.EndScrollView();
 
         Rect cargoViewport = new Rect(panel.x + 420f, panel.y + 58f, 350f, height - 108f);
-        int dedicatedRows = selectedVehicle.IsFreightBarge ? 0 : (selectedVehicle.PowerSlotCount + 2) / 2;
+        int dedicatedRows = selectedVehicle.IsFreightBarge ? 0
+            : (selectedVehicle.EngineSlotCount + selectedVehicle.PowerSlotCount + 1) / 2;
         float cargoHeaderY = 26f + dedicatedRows * 92f;
         int cargoRows = (selectedVehicle.CargoSlotCount + 2) / 3;
         Rect cargoContent = new Rect(0f, 0f, 318f, cargoHeaderY + 25f + cargoRows * 92f);
@@ -308,18 +362,24 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (!selectedVehicle.IsFreightBarge)
         {
             GUI.Label(new Rect(0f, 0f, 318f, 24f), "Dedicated slots");
-            DrawVehicleSlot(new Rect(0f, 26f, 150f, 86f), 0,
-                selectedVehicle.HasEngine ? $"Engine Cube\n{selectedVehicle.EngineSpeedMultiplier * 100f:0}% speed" : "Engine (empty)",
-                selectedVehicle.HasEngine ? "engine_cube" : null);
+            for (int i = 0; i < selectedVehicle.EngineSlotCount; i++)
+            {
+                InventorySlot engine = selectedVehicle.GetEngineSlot(i);
+                string label = engine.Count > 0
+                    ? $"Engine {i + 1}\nQ{engine.Quality}\n{(engine.Speed > 0 ? engine.Speed : 100)}% speed"
+                    : $"Engine {i + 1} (empty)";
+                DrawVehicleSlot(new Rect((i % 2) * 160f, 26f + (i / 2) * 92f, 150f, 86f),
+                    i, label, engine.Count > 0 ? engine.ItemId.ToString() : null);
+            }
             for (int i = 0; i < selectedVehicle.PowerSlotCount; i++)
             {
                 InventorySlot power = selectedVehicle.GetPowerSlot(i);
-                int position = i + 1;
+                int position = i + selectedVehicle.EngineSlotCount;
                 string label = power.Count > 0
                     ? $"{power.ItemName} {i + 1}\nQ{power.Quality}\n{Mathf.Max(0f, Vehicle.MaximumEnergy - power.EnergyUsed):0}% energy"
                     : $"Power {i + 1} (empty)";
                 DrawVehicleSlot(new Rect((position % 2) * 160f, 26f + (position / 2) * 92f, 150f, 86f),
-                    i + 1, label, power.Count > 0 ? power.ItemId.ToString() : null);
+                    position, label, power.Count > 0 ? power.ItemId.ToString() : null);
             }
         }
         GUI.Label(new Rect(0f, cargoHeaderY, 318f, 24f), "Cargo");
@@ -332,10 +392,14 @@ public sealed class VehicleInteraction : NetworkBehaviour
                 || item.ItemId.ToString() == "rechargeable_power_cube"))
                 cargoLabel += $"\n{Mathf.Max(0f, Vehicle.MaximumEnergy - item.EnergyUsed):0}% energy";
             DrawVehicleSlot(new Rect((i % 3) * 106f, cargoHeaderY + 25f + (i / 3) * 92f, 100f, 86f),
-                i + 1 + selectedVehicle.PowerSlotCount, cargoLabel,
+                i + selectedVehicle.EngineSlotCount + selectedVehicle.PowerSlotCount, cargoLabel,
                 i < selectedVehicle.Cargo.Count ? item.ItemId.ToString() : null, canInteract);
         }
         GUI.EndScrollView();
+        string consumption = selectedVehicle.IsFreightBarge ? "Unpowered trailer"
+            : $"Without charging: {selectedVehicle.IdleEnergyConsumptionPerSecond:0.######}%/s idle"
+                + $" + {selectedVehicle.TravelEnergyConsumptionPerMeter:0.######}%/m travel (total cube charge)";
+        GUI.Label(new Rect(panel.x + 15f, panel.y + height - 35f, 675f, 25f), consumption);
         if (GUI.Button(new Rect(panel.x + width - 100f, panel.y + height - 35f, 85f, 25f), "Close"))
         {
             inventoryOpen = false;
@@ -398,7 +462,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
         FixedString32Bytes itemId, ServerRpcParams rpcParams = default)
     {
         if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
-        if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.IsWithinRange(transform.position, InteractionRange))
+        if (!TryGetVehicle(id, out Vehicle vehicle)
+            || (mountedVehicleId.Value != id && !vehicle.IsWithinRange(transform.position, InteractionRange)))
         {
             ShowStatusClientRpc("Transfer failed. Check the slot, distance and inventory space.", OwnerRpcParams());
             return;
@@ -437,7 +502,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.isActiveAndEnabled
             || (mountedVehicleId.Value != id && !vehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))
             || !vehicle.TryToggleWarningLights(NetworkObjectId))
-            ShowStatusClientRpc("Cannot toggle warning lights: only the HT-77 Heavy Transport can control them, and it must be available and nearby.", OwnerRpcParams());
+            ShowStatusClientRpc("Cannot toggle warning lights: the vehicle must support them and be available and nearby.", OwnerRpcParams());
     }
 
     [ServerRpc]
@@ -447,7 +512,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.IsWithinRange(transform.position, InteractionRange)
             || !vehicle.TryMount(playerInteraction))
         {
-            ShowStatusClientRpc("Cannot enter: vehicle is unavailable, occupied, or out of range.", OwnerRpcParams());
+            ShowStatusClientRpc("Cannot enter: vehicle is unavailable, occupied, out of range, or airborne.", OwnerRpcParams());
             return;
         }
         Vector3 position = vehicle.GetMountPosition();
@@ -465,6 +530,11 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (!TryGetVehicle(mountedVehicleId.Value, out Vehicle vehicle))
         {
             Debug.LogError("Cannot dismount: the mounted vehicle is missing.", this);
+            return;
+        }
+        if (vehicle.IsStarship && !vehicle.IsLanded())
+        {
+            ShowStatusClientRpc("Land the starship before exiting.", OwnerRpcParams());
             return;
         }
         bool saved = vehicle.Dismount(playerInteraction);
@@ -514,8 +584,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
     [ClientRpc]
     private void ShowStatusClientRpc(FixedString128Bytes message, ClientRpcParams clientRpcParams = default)
     {
-        status = message.ToString();
-        statusUntil = Time.unscaledTime + 4f;
+        ShowLocalStatus(message.ToString());
     }
 
     private ClientRpcParams OwnerRpcParams()

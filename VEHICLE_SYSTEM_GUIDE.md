@@ -1,5 +1,35 @@
 # Carl Wars Galaxies - Vehicle Asset System
 
+## Starport
+
+The 100 x 100 starport is north of the starting area, at approximately
+(0, 110). Double-click its illuminated terminal to spawn a scout, freighter,
+interceptor, or destroyer. Ships use the normal vehicle inventory and power controls.
+While powered, hold Shift to ascend and Ctrl to descend; release both to
+hover at the current altitude. Land before entering or exiting with F.
+The scout and interceptor have two engine slots and thrusters, the freighter
+has four, and the 20 x 10 x 80 destroyer has eight. All engine slots must be
+filled to power a ship; removing any engine shuts it down. The first engine's
+speed stat controls ship speed. New powered vehicles and ships start with all
+engine and power slots filled. Existing vehicles receive missing starter cubes
+once on load, without replacing installed cubes; removed cubes stay removed.
+The HM-77 is an unpowered trailer and does not receive starter cubes.
+While riding a vehicle or starship, use **Player inventory** for personal items
+or **Transfer items** to move items between your inventory and its engine, power,
+and cargo slots. Press I to open or close the transfer screen.
+Thrusters emit blue exhaust while powered and red/yellow flames during ascent.
+Their ground dust starts at 0.2 meters and grows while fading over one second.
+Its final size increases from 2 meters higher up to 5 meters near the ground,
+with extra dust while landing and near the ground.
+Destroyers have white flashing warning lights. Toggle them from the vehicle
+menu or the warning lights button while riding.
+Rechargeable power cubes recharge while a starship is fully within the
+starport tile and landed, at the same rate as a vehicle garage. Starships must
+also be landed to recharge at garages or delivery recharge tiles.
+Power cubes last four times longer at the same idle time and travel distance.
+Consumption scales with vehicle mass and towing load; the inventory shows idle
+and per-distance rates before charging.
+
 ## HM-77 deliveries
 
 In Play mode, double-click the Delivery Missions terminal beside the vehicle

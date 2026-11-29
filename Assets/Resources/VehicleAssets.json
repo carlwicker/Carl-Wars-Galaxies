@@ -1,6 +1,58 @@
 {
   "vehicles": [
     {
+      "id": "starship_scout",
+      "name": "Starship Scout",
+      "description": "Light exploration starship",
+      "dimensions": { "width": 4, "height": 2, "length": 8 },
+      "cargoSlots": 8,
+      "chassisIntegrity": 600,
+      "color": { "r": 0.18, "g": 0.38, "b": 0.48, "a": 1.0 },
+      "physics": { "hoverRiseSpeed": 3.0, "hoverDropSpeed": 2.0 },
+      "dedicatedSlots": { "engine": 2, "power": 1 },
+      "tags": ["starship", "scout"],
+      "isStarship": true
+    },
+    {
+      "id": "starship_freighter",
+      "name": "Starship Freighter",
+      "description": "Heavy cargo starship",
+      "dimensions": { "width": 8, "height": 3, "length": 12 },
+      "cargoSlots": 32,
+      "chassisIntegrity": 1200,
+      "color": { "r": 0.42, "g": 0.31, "b": 0.18, "a": 1.0 },
+      "physics": { "hoverRiseSpeed": 2.0, "hoverDropSpeed": 1.5 },
+      "dedicatedSlots": { "engine": 4, "power": 2 },
+      "tags": ["starship", "cargo"],
+      "isStarship": true
+    },
+    {
+      "id": "starship_interceptor",
+      "name": "Starship Interceptor",
+      "description": "Compact personal starship",
+      "dimensions": { "width": 5, "height": 1, "length": 7 },
+      "cargoSlots": 4,
+      "chassisIntegrity": 450,
+      "color": { "r": 0.46, "g": 0.18, "b": 0.16, "a": 1.0 },
+      "physics": { "hoverRiseSpeed": 3.5, "hoverDropSpeed": 2.5 },
+      "dedicatedSlots": { "engine": 2, "power": 1 },
+      "tags": ["starship", "personal"],
+      "isStarship": true
+    },
+    {
+      "id": "starship_destroyer",
+      "name": "Destroyer",
+      "description": "Very large capital starship",
+      "dimensions": { "width": 20, "height": 10, "length": 80 },
+      "cargoSlots": 64,
+      "chassisIntegrity": 4000,
+      "color": { "r": 0.26, "g": 0.29, "b": 0.34, "a": 1.0 },
+      "physics": { "hoverRiseSpeed": 1.5, "hoverDropSpeed": 1.5 },
+      "dedicatedSlots": { "engine": 8, "power": 8 },
+      "tags": ["starship", "capital"],
+      "isStarship": true
+    },
+    {
       "id": "m68",
       "name": "M-68 Landspeeder",
       "description": "Fast personal reconnaissance and light courier transport",

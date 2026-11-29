@@ -170,6 +170,197 @@ public class VehicleHoverDustTests
         yield return null;
     }
 
+    [UnityTest]
+    public IEnumerator StarshipExhaustFollowsPowerAndFlamesFollowAscent()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        string[] ships = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
+        int[] counts = { 2, 4, 2, 8 };
+        for (int shipIndex = 0; shipIndex < ships.Length; shipIndex++)
+        {
+            string id = ships[shipIndex];
+            loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+                .Invoke(null, new object[] { vehicle, id });
+            yield return null;
+            Transform visuals = vehicleObject.transform.Find("Vehicle Geometry/Vehicle Visuals");
+            BoxCollider hull = vehicleObject.GetComponentInChildren<BoxCollider>();
+            int rows = counts[shipIndex] / 2;
+            for (int i = 0; i < counts[shipIndex]; i++)
+            {
+                Transform thruster = visuals.Find($"Downward Thruster {i + 1}");
+                Assert.That(thruster, Is.Not.Null, id);
+                Assert.That(thruster.localPosition.x, Is.EqualTo((i % 2 == 0 ? -1f : 1f)
+                    * (hull.size.x - thruster.localScale.x) * 0.5f).Within(0.001f));
+                float halfLength = (hull.size.z - thruster.localScale.z) * 0.5f;
+                float z = rows == 1 ? 0f : Mathf.Lerp(-halfLength, halfLength, (float)(i / 2) / (rows - 1));
+                Assert.That(thruster.localPosition.z, Is.EqualTo(z).Within(0.001f));
+                Assert.That(thruster.localPosition.y - thruster.localScale.y * 0.5f, Is.LessThan(0f));
+            }
+            Assert.That(visuals.Find($"Downward Thruster {counts[shipIndex] + 1}"), Is.Null);
+        }
+
+        Invoke("CreateStarshipExhaust");
+        ParticleSystem[] exhaust = (ParticleSystem[])vehicleType
+            .GetField("starshipExhaust", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        ParticleSystem[] flames = (ParticleSystem[])vehicleType
+            .GetField("starshipFlames", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        Assert.That(exhaust.Length, Is.EqualTo(8));
+        Assert.That(flames.Length, Is.EqualTo(8));
+        Invoke("UpdateStarshipExhaust", true);
+        foreach (ParticleSystem jet in exhaust) Assert.That(jet.isEmitting, Is.True);
+        foreach (ParticleSystem flame in flames) Assert.That(flame.isEmitting, Is.False);
+        vehicleObject.transform.position += Vector3.up;
+        Invoke("UpdateStarshipExhaust", true);
+        foreach (ParticleSystem jet in exhaust)
+        {
+            Assert.That(jet.isEmitting, Is.True);
+            Assert.That(Vector3.Dot(jet.transform.forward, Vector3.down), Is.GreaterThan(0.99f));
+            Color color = jet.main.startColor.color;
+            Assert.That(color.b, Is.GreaterThan(color.r).And.GreaterThan(color.g));
+        }
+        foreach (ParticleSystem flame in flames)
+        {
+            Assert.That(flame.isEmitting, Is.True);
+            Assert.That(flame.main.startColor.colorMin.r, Is.GreaterThan(flame.main.startColor.colorMin.g));
+            Assert.That(flame.main.startColor.colorMax.g, Is.GreaterThan(flame.main.startColor.colorMax.b));
+        }
+        yield return new WaitForSeconds(0.1f);
+        foreach (ParticleSystem jet in exhaust) Assert.That(jet.particleCount, Is.GreaterThan(0));
+        foreach (ParticleSystem flame in flames) Assert.That(flame.particleCount, Is.GreaterThan(0));
+        yield return new WaitForSeconds(0.1f);
+        Invoke("UpdateStarshipExhaust", true);
+        foreach (ParticleSystem jet in exhaust) Assert.That(jet.isEmitting, Is.True);
+        foreach (ParticleSystem flame in flames) Assert.That(flame.isEmitting, Is.False);
+        vehicleObject.transform.position -= Vector3.up;
+        Invoke("UpdateStarshipExhaust", true);
+        foreach (ParticleSystem jet in exhaust) Assert.That(jet.isEmitting, Is.True);
+        foreach (ParticleSystem flame in flames) Assert.That(flame.isEmitting, Is.False);
+        Invoke("UpdateStarshipExhaust", false);
+        foreach (ParticleSystem jet in exhaust)
+        {
+            Assert.That(jet.isEmitting, Is.False);
+            Assert.That(jet.particleCount, Is.Zero);
+        }
+        foreach (ParticleSystem flame in flames) Assert.That(flame.particleCount, Is.Zero);
+        Invoke("UpdateStarshipExhaust", true);
+        foreach (ParticleSystem jet in exhaust) Assert.That(jet.isEmitting, Is.True);
+        foreach (ParticleSystem flame in flames) Assert.That(flame.isEmitting, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator StarshipDustGrowsAndFadesWithSizeIncreasingNearGround()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_destroyer" });
+        UnityEngine.Object.DestroyImmediate(dust.gameObject);
+        Invoke("CreateHoverDust");
+        dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+        Assert.That(0.2f * dust.sizeOverLifetime.size.Evaluate(0f), Is.EqualTo(0.2f).Within(0.001f));
+        Assert.That(0.2f * dust.sizeOverLifetime.size.Evaluate(1f), Is.EqualTo(2f).Within(0.001f));
+        Assert.That(dust.main.maxParticles, Is.GreaterThanOrEqualTo(8 * 140));
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(100f, 1f, 100f);
+        yield return null;
+
+        float[] remainders = (float[])vehicleType
+            .GetField("thrusterDustRemainders", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        float nearFinalSize = 0f;
+        foreach (float height in new[] { 0.2f, 1f, 7f, 15f })
+        {
+            dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            vehicleObject.transform.position = origin + Vector3.up * height;
+            Physics.SyncTransforms();
+            for (int i = 0; i < remainders.Length; i++) remainders[i] = 1f;
+            Invoke("UpdateHoverDust", true);
+            if (height > 12f)
+            {
+                Assert.That(dust.particleCount, Is.Zero);
+                continue;
+            }
+            Assert.That(dust.particleCount, Is.GreaterThanOrEqualTo(8));
+            ParticleSystem.Particle[] particles = new ParticleSystem.Particle[dust.particleCount];
+            dust.GetParticles(particles);
+            bool[] corners = new bool[4];
+            foreach (ParticleSystem.Particle particle in particles)
+            {
+                Assert.That(particle.position.y, Is.EqualTo(0.12f).Within(0.01f));
+                Vector3 offset = particle.position - origin;
+                int corner = (offset.z < 0f ? 0 : 2) + (offset.x < 0f ? 0 : 1);
+                corners[corner] = true;
+            }
+            foreach (bool found in corners) Assert.That(found, Is.True);
+            foreach (ParticleSystem.Particle particle in particles)
+            {
+                Assert.That(particle.startLifetime, Is.EqualTo(1f).Within(0.001f));
+                Assert.That(particle.startSize, Is.EqualTo(0.2f).Within(0.001f));
+            }
+            float proximity = 1f - Mathf.Clamp01((height - 0.2f) / 12f);
+            float finalSize = 0.2f * dust.sizeOverLifetime.size.Evaluate(1f);
+            Assert.That(0.2f * dust.sizeOverLifetime.size.Evaluate(0f), Is.EqualTo(0.2f).Within(0.001f));
+            Assert.That(finalSize, Is.EqualTo(Mathf.Lerp(2f, 5f, proximity)).Within(0.001f));
+            if (height == 0.2f) nearFinalSize = finalSize;
+            else Assert.That(finalSize, Is.LessThan(nearFinalSize));
+        }
+        vehicleObject.transform.position = origin + Vector3.up * 0.2f;
+        Physics.SyncTransforms();
+        for (int i = 0; i < remainders.Length; i++) remainders[i] = 1f;
+        Invoke("UpdateHoverDust", true);
+        Invoke("UpdateHoverDust", false);
+        Assert.That(dust.particleCount, Is.GreaterThan(0));
+        ParticleSystem.Particle[] fading = new ParticleSystem.Particle[dust.particleCount];
+        dust.Simulate(0.5f, true, false, false);
+        Assert.That(dust.GetParticles(fading), Is.GreaterThan(0));
+        Assert.That(fading[0].GetCurrentSize(dust), Is.EqualTo(2.6f).Within(0.03f));
+        Assert.That(fading[0].GetCurrentColor(dust).a, Is.InRange(100, 115));
+        dust.Simulate(0.49f, true, false, false);
+        Assert.That(dust.GetParticles(fading), Is.GreaterThan(0));
+        Assert.That(fading[0].GetCurrentSize(dust), Is.EqualTo(4.952f).Within(0.03f));
+        Assert.That(fading[0].GetCurrentColor(dust).a, Is.LessThan(5));
+        dust.Simulate(0.02f, true, false, false);
+        Assert.That(dust.particleCount, Is.Zero);
+    }
+
+    [UnityTest]
+    public IEnumerator DescendingStarshipRaisesMoreGroundDustThanHovering()
+    {
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "starship_destroyer" });
+        UnityEngine.Object.DestroyImmediate(dust.gameObject);
+        Invoke("CreateHoverDust");
+        dust = vehicleObject.GetComponentInChildren<ParticleSystem>();
+        ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.transform.position = origin + Vector3.down * 0.5f;
+        ground.transform.localScale = new Vector3(100f, 1f, 100f);
+        yield return null;
+        Invoke("CreateStarshipExhaust");
+        vehicleObject.transform.position = origin + Vector3.up * 6f;
+        Physics.SyncTransforms();
+        Invoke("UpdateStarshipExhaust", true);
+        float[] remainders = (float[])vehicleType
+            .GetField("thrusterDustRemainders", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        Array.Clear(remainders, 0, remainders.Length);
+        Invoke("UpdateHoverDust", true);
+        float hovering = dust.particleCount;
+        foreach (float remainder in remainders) hovering += remainder;
+        Assert.That(hovering, Is.GreaterThan(0f));
+        Assert.That(hovering, Is.EqualTo(8f * 70f * (1f - 5.8f / 12f) * Time.deltaTime).Within(0.01f));
+
+        dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        Array.Clear(remainders, 0, remainders.Length);
+        vehicleObject.transform.position = origin + Vector3.up * 7f;
+        Invoke("UpdateStarshipExhaust", true);
+        vehicleObject.transform.position = origin + Vector3.up * 6f;
+        Physics.SyncTransforms();
+        Invoke("UpdateStarshipExhaust", true);
+        Invoke("UpdateHoverDust", true);
+        float descending = dust.particleCount;
+        foreach (float remainder in remainders) descending += remainder;
+        Assert.That(descending, Is.EqualTo(hovering * 2f).Within(0.001f));
+    }
+
     private void EmitDust()
     {
         vehicleType.GetField("dustEmissionRemainder", BindingFlags.Instance | BindingFlags.NonPublic)

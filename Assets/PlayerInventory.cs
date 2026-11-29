@@ -236,9 +236,9 @@ public sealed class PlayerInventory : NetworkBehaviour
         RequestPowerCubeServerRpc(rechargeable);
     }
 
-    public void RequestGarageVehicle(int index)
+    public void RequestGarageVehicle(int index, bool starport = false)
     {
-        if (IsOwner && IsSpawned && IsReady) RequestGarageVehicleServerRpc(index);
+        if (IsOwner && IsSpawned && IsReady) RequestGarageVehicleServerRpc(index, starport);
     }
 
     public void RequestDeliveryMission()
@@ -361,9 +361,13 @@ public sealed class PlayerInventory : NetworkBehaviour
     private static bool IsDeliveryLocationNearGarage(Vector3 point, GarageTerminal[] garages)
     {
         foreach (GarageTerminal garage in garages)
+        {
+            float radius = garage.IsStarport
+                ? (garage.Width * 0.5f + DeliveryTileHalfSize) * Mathf.Sqrt(2f) : 60f;
             if (Vector2.Distance(new Vector2(point.x, point.z),
-                new Vector2(garage.transform.position.x, garage.transform.position.z)) < 60f)
+                new Vector2(garage.transform.position.x, garage.transform.position.z)) < radius)
                 return true;
+        }
         return false;
     }
 
@@ -779,17 +783,17 @@ public sealed class PlayerInventory : NetworkBehaviour
     }
 
     [ServerRpc]
-    private void RequestGarageVehicleServerRpc(int index, ServerRpcParams rpcParams = default)
+    private void RequestGarageVehicleServerRpc(int index, bool starport, ServerRpcParams rpcParams = default)
     {
         if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
         foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
         {
-            if (!garage.IsSpawned || !garage.CanInteract(transform.position)) continue;
+            if (!garage.IsSpawned || garage.IsStarport != starport || !garage.CanInteract(transform.position)) continue;
             garage.TrySpawn(index, out string message);
             ShowOwnerStatus(message);
             return;
         }
-        ShowOwnerStatus("Move closer to the garage terminal.");
+        ShowOwnerStatus(starport ? "Move closer to the starport terminal." : "Move closer to the garage terminal.");
     }
 
     public void RequestUse(int slotIndex)
@@ -1003,8 +1007,8 @@ public sealed class PlayerInventory : NetworkBehaviour
     {
         if (!IsServer || !IsReady || vehicle == null || !vehicle.IsReady
             || !vehicle.CanTransferItems(NetworkObjectId)
-            || (vehicle.IsFreightBarge && vehicleSlot <= vehicle.PowerSlotCount)
-            || vehicleSlot < 0 || vehicleSlot >= vehicle.CargoSlotCount + 1 + vehicle.PowerSlotCount)
+            || (vehicle.IsFreightBarge && vehicleSlot < vehicle.EngineSlotCount + vehicle.PowerSlotCount)
+            || vehicleSlot < 0 || vehicleSlot >= vehicle.CargoSlotCount + vehicle.EngineSlotCount + vehicle.PowerSlotCount)
             return false;
         if (expectedItemId == DeliveryCargoId)
         {
@@ -1019,18 +1023,33 @@ public sealed class PlayerInventory : NetworkBehaviour
             if (playerSlot < 0 || playerSlot >= items.Count || items[playerSlot].itemId != expectedItemId)
                 return false;
             HostInventoryStore.SavedItem source = items[playerSlot];
-            if (vehicleSlot == 0)
+            if (vehicleSlot < vehicle.EngineSlotCount)
             {
-                if (state.engineInstalled || source.itemId != "engine_cube") return false;
-                state.engineInstalled = true;
-                state.engineQuality = source.quality;
-                state.engineSpeed = source.speed;
-                state.engineExperimentPoints = source.experimentPoints;
+                if (source.itemId != "engine_cube") return false;
+                if (vehicleSlot == 0)
+                {
+                    if (state.engineInstalled) return false;
+                    state.engineInstalled = true;
+                    state.engineQuality = source.quality;
+                    state.engineSpeed = source.speed;
+                    state.engineExperimentPoints = source.experimentPoints;
+                }
+                else
+                {
+                    int index = vehicleSlot - 1;
+                    if (state.extraEngineSlots[index].installed) return false;
+                    state.extraEngineSlots[index] = new HostInventoryStore.SavedEngineSlot
+                    {
+                        installed = true, quality = source.quality, speed = source.speed,
+                        experimentPoints = source.experimentPoints
+                    };
+                }
             }
-            else if (vehicleSlot <= vehicle.PowerSlotCount)
+            else if (vehicleSlot < vehicle.EngineSlotCount + vehicle.PowerSlotCount)
             {
                 if (source.itemId != "power_cube" && source.itemId != "rechargeable_power_cube") return false;
-                if (vehicleSlot == 1)
+                int powerIndex = vehicleSlot - vehicle.EngineSlotCount;
+                if (powerIndex == 0)
                 {
                     if (state.powerInstalled) return false;
                     state.powerInstalled = true;
@@ -1040,7 +1059,7 @@ public sealed class PlayerInventory : NetworkBehaviour
                 }
                 else
                 {
-                    int index = vehicleSlot - 2;
+                    int index = powerIndex - 1;
                     if (state.extraPowerSlots[index].installed) return false;
                     state.extraPowerSlots[index] = new HostInventoryStore.SavedPowerSlot
                     {
@@ -1052,7 +1071,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             else
             {
                 if (!vehicle.CanAcceptCargoItem) return false;
-                int index = vehicleSlot - 1 - vehicle.PowerSlotCount;
+                int index = vehicleSlot - vehicle.EngineSlotCount - vehicle.PowerSlotCount;
                 if (index < state.cargo.Count)
                 {
                     HostInventoryStore.SavedItem target = state.cargo[index];
@@ -1095,24 +1114,32 @@ public sealed class PlayerInventory : NetworkBehaviour
             int coldResistance = 0;
             int decayResistance = 0;
             int entangleResistance = 0;
-            if (vehicleSlot == 0)
+            if (vehicleSlot < vehicle.EngineSlotCount)
             {
-                if (!state.engineInstalled) return false;
+                HostInventoryStore.SavedEngineSlot slot = vehicleSlot == 0
+                    ? new HostInventoryStore.SavedEngineSlot
+                    {
+                        installed = state.engineInstalled, quality = state.engineQuality,
+                        speed = state.engineSpeed, experimentPoints = state.engineExperimentPoints
+                    }
+                    : state.extraEngineSlots[vehicleSlot - 1];
+                if (!slot.installed) return false;
                 itemId = "engine_cube";
                 itemName = "Engine Cube";
-                quality = state.engineQuality;
-                speed = state.engineSpeed;
-                experimentPoints = state.engineExperimentPoints;
+                quality = slot.quality;
+                speed = slot.speed;
+                experimentPoints = slot.experimentPoints;
             }
-            else if (vehicleSlot <= vehicle.PowerSlotCount)
+            else if (vehicleSlot < vehicle.EngineSlotCount + vehicle.PowerSlotCount)
             {
-                HostInventoryStore.SavedPowerSlot slot = vehicleSlot == 1
+                int powerIndex = vehicleSlot - vehicle.EngineSlotCount;
+                HostInventoryStore.SavedPowerSlot slot = powerIndex == 0
                     ? new HostInventoryStore.SavedPowerSlot
                     {
                         installed = state.powerInstalled, rechargeable = state.powerRechargeable,
                         quality = state.powerQuality, energyUsed = state.powerEnergyUsed
                     }
-                    : state.extraPowerSlots[vehicleSlot - 2];
+                    : state.extraPowerSlots[powerIndex - 1];
                 if (!slot.installed) return false;
                 itemId = slot.rechargeable ? "rechargeable_power_cube" : "power_cube";
                 itemName = slot.rechargeable ? "Rechargeable Power Cube" : "Power Cube";
@@ -1121,7 +1148,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             }
             else
             {
-                int index = vehicleSlot - 1 - vehicle.PowerSlotCount;
+                int index = vehicleSlot - vehicle.EngineSlotCount - vehicle.PowerSlotCount;
                 if (index >= state.cargo.Count) return false;
                 itemId = state.cargo[index].itemId;
                 itemName = state.cargo[index].itemName;
@@ -1138,16 +1165,23 @@ public sealed class PlayerInventory : NetworkBehaviour
             if (itemId != expectedItemId
                 || !TryAddItem(items, itemId, itemName, 1, quality, speed, experimentPoints, conductivity, energyUsed,
                     potentialEnergy, coldResistance, decayResistance, entangleResistance)) return false;
-            if (vehicleSlot == 0)
+            if (vehicleSlot < vehicle.EngineSlotCount)
             {
-                state.engineInstalled = false;
+                if (vehicleSlot == 0)
+                {
+                    state.engineInstalled = false;
+                    state.engineQuality = 0;
+                    state.engineSpeed = 0;
+                    state.engineExperimentPoints = 0;
+                }
+                else state.extraEngineSlots[vehicleSlot - 1] = default;
                 state.isOn = false;
             }
-            else if (vehicleSlot <= vehicle.PowerSlotCount)
-                Vehicle.RemovePowerCube(state, vehicleSlot - 1);
+            else if (vehicleSlot < vehicle.EngineSlotCount + vehicle.PowerSlotCount)
+                Vehicle.RemovePowerCube(state, vehicleSlot - vehicle.EngineSlotCount);
             else
             {
-                int index = vehicleSlot - 1 - vehicle.PowerSlotCount;
+                int index = vehicleSlot - vehicle.EngineSlotCount - vehicle.PowerSlotCount;
                 if (--state.cargo[index].count == 0) state.cargo.RemoveAt(index);
             }
         }

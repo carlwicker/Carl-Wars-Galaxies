@@ -75,6 +75,13 @@ public sealed class PlayerInteraction : NetworkBehaviour
     internal float SunBrightness => sunBrightness.Value;
     public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || garageOpen || missionTerminalOpen || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
+    internal bool IsPlayerInventoryOpen => inventoryOpen;
+
+    internal void SetPlayerInventoryOpen(bool open)
+    {
+        inventoryOpen = open;
+        CloseRadialMenu();
+    }
 
     internal void SetLightingTimeOffset(double offset)
     {
@@ -340,11 +347,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
             if (keyboard.iKey.wasPressedThisFrame && !radialMenuOpen)
             {
-                if (vehicleInteraction != null && vehicleInteraction.IsRidingVehicle)
-                {
-                    inventoryOpen = false;
-                }
-                else
+                if (vehicleInteraction == null || !vehicleInteraction.IsRidingVehicle)
                 {
                     inventoryOpen = !inventoryOpen;
                     Debug.Log($"Inventory toggled: {inventoryOpen}");
@@ -366,6 +369,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             Vector2 mousePosition = mouse.position.ReadValue();
             Vector2 guiPosition = new Vector2(mousePosition.x, Screen.height - mousePosition.y);
             if ((vehicleInteraction == null || !vehicleInteraction.IsVehicleMenuOpen)
+                && (vehicleInteraction == null || !vehicleInteraction.IsPointerOverRiderControls(guiPosition))
                 && !PlayerCombat.IsPointerOverActionBar(guiPosition)
                 && !SceneLighting.IsPointerOverControls(guiPosition)
                 && !(inventoryOpen && InventoryPanel.Contains(guiPosition))
@@ -548,10 +552,12 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private void DrawGarage()
     {
         GUILayout.BeginArea(GaragePanel, GUI.skin.box);
-        GUILayout.Label("Spawn a vehicle");
-        for (int i = 0; i < GarageTerminal.VehicleNames.Length; i++)
-            if (GUILayout.Button(GarageTerminal.VehicleNames[i]) && inventory != null)
-                inventory.RequestGarageVehicle(i);
+        bool starport = selectedGarage != null && selectedGarage.IsStarport;
+        string[] names = starport ? GarageTerminal.StarshipNames : GarageTerminal.VehicleNames;
+        GUILayout.Label(starport ? "Spawn a starship" : "Spawn a vehicle");
+        for (int i = 0; i < names.Length; i++)
+            if (GUILayout.Button(names[i]) && inventory != null)
+                inventory.RequestGarageVehicle(i, starport);
         if (GUILayout.Button("Close")) garageOpen = false;
         GUILayout.EndArea();
     }

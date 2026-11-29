@@ -125,8 +125,21 @@ public class VehicleCollisionTests
             if ((bool)vehicleType.GetProperty("IsReady").GetValue(component)
                 && !(bool)vehicleType.GetProperty("IsFreightBarge").GetValue(component))
             {
-                sceneVehicle = component;
-                break;
+                foreach (string kind in new[] { "Engine", "Power" })
+                {
+                    int count = (int)vehicleType.GetProperty(kind + "SlotCount").GetValue(component);
+                    for (int i = 0; i < count; i++)
+                    {
+                        object slot = vehicleType.GetMethod("Get" + kind + "Slot").Invoke(component, new object[] { i });
+                        Assert.That((int)slot.GetType().GetField("Count").GetValue(slot), Is.EqualTo(1),
+                            $"{component.name} {kind} slot {i} should start filled.");
+                    }
+                }
+            }
+            if ((bool)vehicleType.GetProperty("IsReady").GetValue(component)
+                && !(bool)vehicleType.GetProperty("IsFreightBarge").GetValue(component))
+            {
+                if (sceneVehicle == null) sceneVehicle = component;
             }
         }
         Assert.That(sceneVehicle, Is.Not.Null);
@@ -285,11 +298,28 @@ public class VehicleCollisionTests
 
             SetNetworkValue(sceneVehicle, "riderId", (ulong)networkObjectType.GetProperty("NetworkObjectId").GetValue(playerObject));
             mountedValue.SetValue(mountedId, vehicleId);
+            MethodInfo overControls = interactionType.GetMethod("IsPointerOverRiderControls", BindingFlags.Instance | BindingFlags.NonPublic);
+            Rect inventoryButton = (Rect)interactionType.GetProperty("RiderInventoryButton", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            Rect transferButton = (Rect)interactionType.GetProperty("RiderTransferButton", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            Assert.That((bool)overControls.Invoke(vehicleInteraction, new object[] { inventoryButton.center }), Is.True);
+            Assert.That((bool)overControls.Invoke(vehicleInteraction, new object[] { transferButton.center }), Is.True);
             open.Invoke(vehicleInteraction, new object[] { sceneVehicle, Vector2.zero });
             Assert.That(menuOpen.GetValue(vehicleInteraction), Is.True);
+            Assert.That((bool)overControls.Invoke(vehicleInteraction, new object[] { transferButton.center }), Is.False);
             toggle.Invoke(vehicleInteraction, null);
             yield return null;
             Assert.That(on.GetValue(sceneVehicle), Is.False, "The rider can turn off the same headlights.");
+
+            interactionType.GetMethod("OpenPlayerInventory", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(vehicleInteraction, null);
+            Component playerInteraction = mountedPlayer.GetComponent(Type.GetType("PlayerInteraction, Assembly-CSharp"));
+            FieldInfo personalInventory = playerInteraction.GetType().GetField("inventoryOpen", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(personalInventory.GetValue(playerInteraction), Is.True);
+            interactionType.GetMethod("OpenVehicleInventory", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(vehicleInteraction, new[] { sceneVehicle });
+            Assert.That(personalInventory.GetValue(playerInteraction), Is.False);
+            Assert.That(interactionType.GetField("inventoryOpen", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(vehicleInteraction), Is.True);
 
             rpc.Invoke(vehicleInteraction, new object[] { otherId, Activator.CreateInstance(rpc.GetParameters()[1].ParameterType) });
             yield return null;
@@ -690,9 +720,11 @@ public class VehicleCollisionTests
 
         SetNetworkValue(vehicle, "poweredOn", true);
         consume.Invoke(vehicle, new object[] { 10f, 0f, false });
-        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.5f).Within(0.001f));
+        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.9375f).Within(0.001f));
         consume.Invoke(vehicle, new object[] { 10f, 100f, false });
-        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(98.5f).Within(0.001f));
+        Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(99.8125f).Within(0.001f));
+        Assert.That((float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond").GetValue(vehicle), Is.EqualTo(0.00625f).Within(0.000001f));
+        Assert.That((float)vehicleType.GetProperty("TravelEnergyConsumptionPerMeter").GetValue(vehicle), Is.EqualTo(0.000625f).Within(0.000001f));
     }
 
     [Test]
@@ -709,7 +741,11 @@ public class VehicleCollisionTests
         vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(vehicle, new object[] { 10f, 100f, false });
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle),
-            Is.EqualTo(96.25f).Within(0.001f));
+            Is.EqualTo(99.53125f).Within(0.001f));
+        Assert.That((float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond").GetValue(vehicle),
+            Is.EqualTo(0.0234375f).Within(0.000001f));
+        Assert.That((float)vehicleType.GetProperty("TravelEnergyConsumptionPerMeter").GetValue(vehicle),
+            Is.EqualTo(0.00234375f).Within(0.000001f));
     }
 
     [Test]
@@ -719,7 +755,7 @@ public class VehicleCollisionTests
         SetNetworkValue(vehicle, "powerEnergyUsed", 99.9f);
         SetNetworkValue(vehicle, "poweredOn", true);
         vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic)
-            .Invoke(vehicle, new object[] { 10f, 0f, false });
+            .Invoke(vehicle, new object[] { 40f, 0f, false });
         Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
         Assert.That((bool)vehicleType.GetProperty("HasPower").GetValue(vehicle), Is.True);
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.Zero);
@@ -750,12 +786,12 @@ public class VehicleCollisionTests
         vehicleType.GetMethod("ApplySave").Invoke(vehicle, new[] { state });
         MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
         MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
-        consume.Invoke(vehicle, new object[] { 10f, 0f, false });
+        consume.Invoke(vehicle, new object[] { 40f, 0f, false });
 
         object first = getSlot.Invoke(vehicle, new object[] { 0 });
         object second = getSlot.Invoke(vehicle, new object[] { 1 });
         Assert.That((float)first.GetType().GetField("EnergyUsed").GetValue(first), Is.EqualTo(100f).Within(0.001f));
-        Assert.That((float)second.GetType().GetField("EnergyUsed").GetValue(second), Is.EqualTo(99.3f).Within(0.001f));
+        Assert.That((float)second.GetType().GetField("EnergyUsed").GetValue(second), Is.EqualTo(99.05f).Within(0.001f));
         Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.True);
 
         object saved = vehicleType.GetMethod("CreateSave").Invoke(vehicle, null);
@@ -764,7 +800,7 @@ public class VehicleCollisionTests
         object last = getSlot.Invoke(vehicle, new object[] { 7 });
         Assert.That((int)last.GetType().GetField("Quality").GetValue(last), Is.EqualTo(800));
         Assert.That((float)last.GetType().GetField("EnergyUsed").GetValue(last), Is.EqualTo(100f));
-        consume.Invoke(vehicle, new object[] { 20f, 0f, false });
+        consume.Invoke(vehicle, new object[] { 160f, 0f, false });
         Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
         Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.Zero);
 
@@ -797,7 +833,7 @@ public class VehicleCollisionTests
         object regular = getSlot.Invoke(vehicle, new object[] { 1 });
         object last = getSlot.Invoke(vehicle, new object[] { 2 });
         Assert.That((float)first.GetType().GetField("EnergyUsed").GetValue(first), Is.EqualTo(50f).Within(0.001f));
-        Assert.That((float)regular.GetType().GetField("EnergyUsed").GetValue(regular), Is.EqualTo(40.5f).Within(0.001f));
+        Assert.That((float)regular.GetType().GetField("EnergyUsed").GetValue(regular), Is.EqualTo(40.0625f).Within(0.001f));
         Assert.That((float)last.GetType().GetField("EnergyUsed").GetValue(last), Is.EqualTo(30f).Within(0.001f));
         object saved = vehicleType.GetMethod("CreateSave").Invoke(vehicle, null);
         object restored = JsonUtility.FromJson(JsonUtility.ToJson(saved), saveType);
@@ -861,6 +897,62 @@ public class VehicleCollisionTests
         }
     }
 
+    [Test]
+    public void StarportChargesOnlyGroundedStarshipsWithinItsFootprint()
+    {
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        GameObject garage = new GameObject("Test starport");
+        GameObject ground = new GameObject("Test ground");
+        try
+        {
+            garage.transform.position = origin;
+            ground.transform.position = origin + Vector3.down;
+            BoxCollider groundCollider = ground.AddComponent<BoxCollider>();
+            groundCollider.size = new Vector3(100f, 2f, 100f);
+            Component terminal = garage.AddComponent(garageType);
+            garageType.GetField("ground", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(terminal, groundCollider);
+            garageType.GetField("starport", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(terminal, true);
+            Physics.SyncTransforms();
+
+            Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+            MethodInfo apply = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+            MethodInfo canRecharge = vehicleType.GetMethod("CanRechargeAt", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo consume = vehicleType.GetMethod("ConsumeEnergy", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo recharge = vehicleType.GetMethod("RechargePower", BindingFlags.Instance | BindingFlags.NonPublic);
+            vehicleObject.transform.position = origin;
+            Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.False);
+            apply.Invoke(null, new object[] { vehicle, "starship_scout" });
+            Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.True);
+
+            SetNetworkValue(vehicle, "powerInstalled", true);
+            SetNetworkValue(vehicle, "powerRechargeable", true);
+            SetNetworkValue(vehicle, "powerEnergyUsed", 20f);
+            SetNetworkValue(vehicle, "poweredOn", true);
+            consume.Invoke(vehicle, new object[] { 10f, 100f, true });
+            recharge.Invoke(vehicle, new object[] { 12f });
+            Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(90f).Within(0.001f));
+
+            vehicleObject.transform.position = origin + Vector3.right * 49f;
+            Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.False);
+            consume.Invoke(vehicle, new object[] { 10f, 100f, false });
+            Assert.That((float)vehicleType.GetProperty("EnergyRemaining").GetValue(vehicle), Is.EqualTo(88f).Within(0.001f));
+            vehicleObject.transform.position = origin + Vector3.up * 3f;
+            Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.False);
+
+            vehicleObject.transform.position = origin;
+            garageType.GetField("starport", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(terminal, false);
+            apply.Invoke(null, new object[] { vehicle, "m68" });
+            Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.True);
+            garageType.GetField("repairGarage", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(terminal, true);
+            Assert.That((bool)canRecharge.Invoke(vehicle, new[] { terminal }), Is.False);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(garage);
+            UnityEngine.Object.DestroyImmediate(ground);
+        }
+    }
+
     [UnityTest]
     public IEnumerator SampleSceneContainsVisibleGarageAndVehiclePrefab()
     {
@@ -909,7 +1001,7 @@ public class VehicleCollisionTests
         {
             Component candidate = item as Component;
             if ((bool)isRepairGarage.GetValue(candidate)) repairGarage = candidate;
-            else terminal = candidate;
+            else if (!(bool)garageType.GetProperty("IsStarport").GetValue(candidate)) terminal = candidate;
         }
         Assert.That(terminal, Is.Not.Null);
         Assert.That(garageType.GetField("vehiclePrefab", BindingFlags.Instance | BindingFlags.NonPublic)
@@ -1183,21 +1275,21 @@ public class VehicleCollisionTests
     {
         Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
         MethodInfo applyAsset = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
-        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
-        MethodInfo install = garageType.GetMethod("InstallStartingCubes",
-            BindingFlags.Static | BindingFlags.NonPublic);
+        MethodInfo install = vehicleType.GetMethod("InstallStartingCubes",
+            BindingFlags.Instance | BindingFlags.NonPublic);
         Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
         MethodInfo createSave = vehicleType.GetMethod("CreateSave");
         MethodInfo applySave = vehicleType.GetMethod("ApplySave");
         MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
 
-        foreach (string assetId in new[] { "m68", "scout_speeder", "big_droid", "hm77" })
+        foreach (string assetId in new[] { "m68", "hover_airspeeder", "m86", "scout_speeder", "cargo_hauler", "big_droid", "hm77",
+            "starship_scout", "starship_interceptor", "starship_freighter", "starship_destroyer" })
         {
             applyAsset.Invoke(null, new object[] { vehicle, assetId });
             object empty = JsonUtility.FromJson("{}", saveType);
             applySave.Invoke(vehicle, new[] { empty });
             object state = createSave.Invoke(vehicle, null);
-            install.Invoke(null, new[] { vehicle, state });
+            install.Invoke(vehicle, new[] { state });
             object restored = JsonUtility.FromJson(JsonUtility.ToJson(state), saveType);
             applySave.Invoke(vehicle, new[] { restored });
 
@@ -1205,6 +1297,16 @@ public class VehicleCollisionTests
             Assert.That((bool)vehicleType.GetProperty("HasEngine").GetValue(vehicle), Is.EqualTo(assetId != "hm77"));
             Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(vehicle), Is.False);
             Assert.That((bool)vehicleType.GetProperty("HasPower").GetValue(vehicle), Is.EqualTo(assetId != "hm77"));
+            int engineCount = (int)vehicleType.GetProperty("EngineSlotCount").GetValue(vehicle);
+            int expectedEngines = assetId == "starship_destroyer" ? 8
+                : assetId == "starship_freighter" ? 4 : assetId.StartsWith("starship_") ? 2 : 1;
+            Assert.That(engineCount, Is.EqualTo(expectedEngines), assetId);
+            for (int i = 0; i < engineCount; i++)
+            {
+                object engine = vehicleType.GetMethod("GetEngineSlot").Invoke(vehicle, new object[] { i });
+                Assert.That((int)engine.GetType().GetField("Count").GetValue(engine),
+                    Is.EqualTo(assetId == "hm77" ? 0 : 1), assetId);
+            }
             for (int i = 0; i < slotCount; i++)
             {
                 object slot = getSlot.Invoke(vehicle, new object[] { i });
@@ -1215,6 +1317,526 @@ public class VehicleCollisionTests
                     Is.EqualTo("rechargeable_power_cube"), assetId);
                 Assert.That((float)slot.GetType().GetField("EnergyUsed").GetValue(slot), Is.Zero, assetId);
             }
+
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StarportProvidesShipsAndGroundOnlyLanding()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+
+        GameObject starport = null;
+        GameObject ground = null;
+        foreach (GameObject root in testScene.GetRootGameObjects())
+        {
+            if (root.name == "Starport") starport = root;
+            if (root.name == "Ground Plane") ground = root;
+        }
+        Assert.That(starport, Is.Not.Null);
+        Assert.That(ground, Is.Not.Null);
+        Transform tile = starport.transform.Find("Starport tile");
+        Assert.That(tile, Is.Not.Null);
+        Bounds tileBounds = tile.GetComponent<MeshFilter>().sharedMesh.bounds;
+        Assert.That(tileBounds.size.x, Is.EqualTo(100f).Within(0.01f));
+        Assert.That(tileBounds.size.z, Is.EqualTo(100f).Within(0.01f));
+        Transform terminalBody = starport.transform.Find("Starship spawn terminal");
+        Assert.That(terminalBody, Is.Not.Null);
+        Assert.That(starport.transform.InverseTransformPoint(terminalBody.position).z, Is.LessThan(-50f));
+        Transform lightCube = starport.transform.Find("Starport terminal light cube");
+        Assert.That(lightCube, Is.Not.Null);
+        Assert.That(lightCube.GetComponent<Light>(), Is.Not.Null);
+
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        string[] ships = (string[])garageType.GetField("StarshipAssets").GetValue(null);
+        Assert.That(ships.Length, Is.EqualTo(4));
+        Assert.That(ships, Does.Contain("starship_destroyer"));
+        Array garages = Array.CreateInstance(garageType, 1);
+        garages.SetValue(starport.GetComponent(garageType), 0);
+        MethodInfo nearGarage = Type.GetType("PlayerInventory, Assembly-CSharp")
+            .GetMethod("IsDeliveryLocationNearGarage", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That((bool)nearGarage.Invoke(null, new object[] { starport.transform.position + new Vector3(60f, 0f, 60f), garages }), Is.True);
+        Assert.That((bool)nearGarage.Invoke(null, new object[] { starport.transform.position + new Vector3(70f, 0f, 70f), garages }), Is.False);
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo apply = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+        foreach (string ship in ships)
+        {
+            apply.Invoke(null, new object[] { vehicle, ship });
+            Assert.That((bool)vehicleType.GetProperty("IsStarship").GetValue(vehicle), Is.True);
+            Assert.That((bool)vehicleType.GetProperty("CanToggleWarningLights").GetValue(vehicle),
+                Is.EqualTo(ship == "starship_destroyer"), ship);
+        }
+        Assert.That(vehicleObject.GetComponentInChildren<BoxCollider>().size, Is.EqualTo(new Vector3(20f, 10f, 80f)));
+        Assert.That((int)vehicleType.GetProperty("EngineSlotCount").GetValue(vehicle), Is.EqualTo(8));
+        Assert.That((int)vehicleType.GetProperty("PowerSlotCount").GetValue(vehicle), Is.EqualTo(8));
+
+        Collider terrain = ground.GetComponent<Collider>();
+        Bounds bounds = terrain.bounds;
+        Vector3 point = starport.transform.position;
+        point.y = bounds.max.y + 1f;
+        Assert.That(terrain.Raycast(new Ray(point, Vector3.down), out RaycastHit hit, bounds.size.y + 2f), Is.True);
+        MethodInfo landed = vehicleType.GetMethod("IsLanded");
+        MethodInfo canRechargePower = vehicleType.GetMethod("CanRechargePower", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo canRechargeAt = vehicleType.GetMethod("CanRechargeAt", BindingFlags.Instance | BindingFlags.NonPublic);
+        Component starportTerminal = starport.GetComponent(garageType);
+        apply.Invoke(null, new object[] { vehicle, "starship_scout" });
+        vehicleObject.transform.position = hit.point;
+        Assert.That((bool)landed.Invoke(vehicle, null), Is.True);
+        Assert.That((bool)canRechargePower.Invoke(vehicle, null), Is.True);
+        Assert.That((bool)canRechargeAt.Invoke(vehicle, new[] { starportTerminal }), Is.True);
+        vehicleObject.transform.position = hit.point + Vector3.up * 1.8f;
+        Assert.That((bool)canRechargeAt.Invoke(vehicle, new[] { starportTerminal }), Is.True);
+        Assert.That((bool)canRechargePower.Invoke(vehicle, null), Is.False);
+        vehicleObject.transform.position = hit.point + Vector3.up * 10f;
+        Assert.That((bool)landed.Invoke(vehicle, null), Is.False);
+        vehicleObject.transform.position = new Vector3(bounds.max.x + 10f, hit.point.y, hit.point.z);
+        Assert.That((bool)landed.Invoke(vehicle, null), Is.False);
+
+        Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+        Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
+        Type keyType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+        Type keyboardState = Type.GetType("UnityEngine.InputSystem.LowLevel.KeyboardState, Unity.InputSystem");
+        object keyboard = inputSystem.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
+            .Invoke(null, new object[] { "Keyboard", null, null });
+        try
+        {
+            MethodInfo queue = null;
+            foreach (MethodInfo method in inputSystem.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                if (method.Name == "QueueStateEvent" && method.IsGenericMethodDefinition)
+                    queue = method.MakeGenericMethod(keyboardState);
+            Assert.That(queue, Is.Not.Null);
+            MethodInfo updateInput = inputSystem.GetMethod("Update", Type.EmptyTypes);
+            Component movement = riderObject.AddComponent(Type.GetType("PlayerMovement, Assembly-CSharp"));
+            MethodInfo altitude = movement.GetType().GetMethod("HandleStarshipAltitude",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            apply.Invoke(null, new object[] { vehicle, "starship_destroyer" });
+            vehicleObject.transform.position = hit.point;
+            riderObject.transform.position = hit.point + Vector3.up;
+            Physics.IgnoreCollision(rider, vehicleObject.GetComponentInChildren<BoxCollider>());
+            Physics.SyncTransforms();
+            yield return null;
+            Array ascentKeys = Array.CreateInstance(keyType, 1);
+            ascentKeys.SetValue(Enum.Parse(keyType, "LeftShift"), 0);
+            object ascentState = Activator.CreateInstance(keyboardState, new object[] { ascentKeys });
+            queue.Invoke(null, new object[] { keyboard, ascentState, -1d });
+            updateInput.Invoke(null, null);
+            float takeoffHeight = riderObject.transform.position.y;
+            altitude.Invoke(movement, new[] { vehicle });
+            Assert.That(riderObject.transform.position.y, Is.GreaterThan(takeoffHeight), "Destroyer must take off from the pad.");
+
+            apply.Invoke(null, new object[] { vehicle, "starship_scout" });
+            riderObject.transform.position = hit.point + Vector3.up * 11f;
+            Physics.SyncTransforms();
+            yield return null;
+
+            foreach (string key in new[] { "LeftShift", null, "LeftCtrl" })
+            {
+                Array keys = Array.CreateInstance(keyType, key == null ? 0 : 1);
+                if (key != null) keys.SetValue(Enum.Parse(keyType, key), 0);
+                object state = Activator.CreateInstance(keyboardState, new object[] { keys });
+                queue.Invoke(null, new object[] { keyboard, state, -1d });
+                updateInput.Invoke(null, null);
+                float before = riderObject.transform.position.y;
+                altitude.Invoke(movement, new[] { vehicle });
+                float after = riderObject.transform.position.y;
+                if (key == "LeftShift") Assert.That(after, Is.GreaterThan(before));
+                else if (key == "LeftCtrl") Assert.That(after, Is.LessThan(before));
+                else Assert.That(after, Is.EqualTo(before).Within(0.0001f));
+            }
+        }
+        finally
+        {
+            inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StarportSpawnsPoweredDestroyer()
+    {
+        UnityEngine.Object.Destroy(vehicleObject);
+        vehicleObject = null;
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        foreach (UnityEngine.Object existing in UnityEngine.Object.FindObjectsByType(managerType))
+        {
+            Component existingManager = (Component)existing;
+            managerType.GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(existingManager, new object[] { false });
+            UnityEngine.Object.Destroy(existingManager.gameObject);
+        }
+        yield return null;
+        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        {
+            emptyScene = SceneManager.CreateScene("DestroyerSpawnTestSetup");
+            Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
+            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+        }
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return null;
+        testScene = SceneManager.GetSceneByName("SampleScene");
+        Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
+        manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
+        object config = managerType.GetField("NetworkConfig").GetValue(manager);
+        GameObject playerPrefab = (GameObject)config.GetType().GetField("PlayerPrefab").GetValue(config);
+        config.GetType().GetField("PlayerPrefab").SetValue(config, null);
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        config.GetType().GetField("NetworkTransport").SetValue(config, manager.gameObject.AddComponent(transportType));
+        Assert.That((bool)managerType.GetMethod("StartHost").Invoke(manager, null), Is.True);
+        yield return null;
+
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        Component starport = null;
+        foreach (UnityEngine.Object item in UnityEngine.Object.FindObjectsByType(garageType))
+            if ((bool)garageType.GetProperty("IsStarport").GetValue(item)) starport = (Component)item;
+        Assert.That(starport, Is.Not.Null);
+        Type saveType = Type.GetType("HostInventoryStore+SavedVehicle, Assembly-CSharp");
+        Type storeType = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        object legacy = JsonUtility.FromJson(
+            "{\"vehicleId\":\"legacy-starship-test\",\"assetId\":\"starship_scout\","
+            + "\"engineInstalled\":true,\"engineQuality\":710,\"engineSpeed\":120,"
+            + "\"powerInstalled\":true,\"isOn\":true,\"cargo\":[]}", saveType);
+        storeType.GetMethod("SaveVehicle").Invoke(null, new[] { legacy });
+        Component legacyShip = (Component)garageType.GetMethod("Spawn", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(starport, new object[] { "legacy-starship-test", "starship_scout", starport.transform.position });
+        Assert.That((bool)vehicleType.GetProperty("IsReady").GetValue(legacyShip), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(legacyShip), Is.True);
+        object legacyEngine = vehicleType.GetMethod("GetEngineSlot").Invoke(legacyShip, new object[] { 0 });
+        Assert.That((int)legacyEngine.GetType().GetField("Quality").GetValue(legacyEngine), Is.EqualTo(710));
+        Assert.That((int)legacyEngine.GetType().GetField("Speed").GetValue(legacyEngine), Is.EqualTo(120));
+        object missingEngine = vehicleType.GetMethod("GetEngineSlot").Invoke(legacyShip, new object[] { 1 });
+        Assert.That((int)missingEngine.GetType().GetField("Count").GetValue(missingEngine), Is.EqualTo(1));
+        object migrated = storeType.GetMethod("LoadVehicle").Invoke(null, new object[] { "legacy-starship-test" });
+        Assert.That((bool)saveType.GetField("isOn").GetValue(migrated), Is.True);
+        Assert.That((bool)saveType.GetField("starterCubesGranted").GetValue(migrated), Is.True);
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        networkObjectType.GetMethod("Despawn").Invoke(legacyShip.GetComponent(networkObjectType), new object[] { true });
+        yield return null;
+
+        object existingDestroyer = JsonUtility.FromJson(
+            "{\"vehicleId\":\"existing-destroyer-test\",\"assetId\":\"starship_destroyer\","
+            + "\"engineInstalled\":true,\"engineQuality\":710,\"engineSpeed\":120,"
+            + "\"powerInstalled\":true,\"powerQuality\":450,\"powerEnergyUsed\":35,"
+            + "\"extraEngineSlots\":[{\"installed\":true,\"quality\":515,\"speed\":130},{}],"
+            + "\"extraPowerSlots\":[{\"installed\":true,\"quality\":411,\"energyUsed\":48},{}],\"cargo\":[]}",
+            saveType);
+        storeType.GetMethod("SaveVehicle").Invoke(null, new[] { existingDestroyer });
+        MethodInfo spawn = garageType.GetMethod("Spawn", BindingFlags.Instance | BindingFlags.NonPublic);
+        Component savedDestroyer = (Component)spawn.Invoke(starport,
+            new object[] { "existing-destroyer-test", "starship_destroyer", starport.transform.position });
+        Assert.That((bool)vehicleType.GetProperty("IsReady").GetValue(savedDestroyer), Is.True);
+        MethodInfo getEngine = vehicleType.GetMethod("GetEngineSlot");
+        MethodInfo getPower = vehicleType.GetMethod("GetPowerSlot");
+        for (int i = 0; i < 8; i++)
+        {
+            object engine = getEngine.Invoke(savedDestroyer, new object[] { i });
+            object power = getPower.Invoke(savedDestroyer, new object[] { i });
+            Assert.That((int)engine.GetType().GetField("Count").GetValue(engine), Is.EqualTo(1));
+            Assert.That((int)power.GetType().GetField("Count").GetValue(power), Is.EqualTo(1));
+        }
+        object preservedEngine = getEngine.Invoke(savedDestroyer, new object[] { 1 });
+        object preservedPower = getPower.Invoke(savedDestroyer, new object[] { 1 });
+        Assert.That((int)preservedEngine.GetType().GetField("Quality").GetValue(preservedEngine), Is.EqualTo(515));
+        Assert.That((int)preservedEngine.GetType().GetField("Speed").GetValue(preservedEngine), Is.EqualTo(130));
+        Assert.That((int)preservedPower.GetType().GetField("Quality").GetValue(preservedPower), Is.EqualTo(411));
+        Assert.That((float)preservedPower.GetType().GetField("EnergyUsed").GetValue(preservedPower), Is.EqualTo(48f));
+        Assert.That(preservedPower.GetType().GetField("ItemId").GetValue(preservedPower).ToString(), Is.EqualTo("power_cube"));
+        object savedState = storeType.GetMethod("LoadVehicle").Invoke(null, new object[] { "existing-destroyer-test" });
+        Assert.That((bool)saveType.GetField("starterCubesGranted").GetValue(savedState), Is.True);
+        IList savedEngines = (IList)saveType.GetField("extraEngineSlots").GetValue(savedState);
+        IList savedPower = (IList)saveType.GetField("extraPowerSlots").GetValue(savedState);
+        savedEngines[1] = Activator.CreateInstance(savedEngines[1].GetType());
+        savedPower[1] = Activator.CreateInstance(savedPower[1].GetType());
+        storeType.GetMethod("SaveVehicle").Invoke(null, new[] { savedState });
+        networkObjectType.GetMethod("Despawn").Invoke(savedDestroyer.GetComponent(networkObjectType), new object[] { true });
+        yield return null;
+        savedDestroyer = (Component)spawn.Invoke(starport,
+            new object[] { "existing-destroyer-test", "starship_destroyer", starport.transform.position });
+        Assert.That((bool)vehicleType.GetProperty("IsReady").GetValue(savedDestroyer), Is.True);
+        object removedEngine = getEngine.Invoke(savedDestroyer, new object[] { 2 });
+        object removedPower = getPower.Invoke(savedDestroyer, new object[] { 2 });
+        Assert.That((int)removedEngine.GetType().GetField("Count").GetValue(removedEngine), Is.Zero);
+        Assert.That((int)removedPower.GetType().GetField("Count").GetValue(removedPower), Is.Zero);
+        networkObjectType.GetMethod("Despawn").Invoke(savedDestroyer.GetComponent(networkObjectType), new object[] { true });
+        yield return null;
+
+        string[] ships = (string[])garageType.GetField("StarshipAssets").GetValue(null);
+        object[] request = { Array.IndexOf(ships, "starship_destroyer"), null };
+        Assert.That((bool)garageType.GetMethod("TrySpawn").Invoke(starport, request), Is.True, request[1] as string);
+
+        Component destroyer = null;
+        foreach (UnityEngine.Object item in UnityEngine.Object.FindObjectsByType(vehicleType))
+            if ((string)vehicleType.GetProperty("VehicleName").GetValue(item) == "Destroyer")
+                destroyer = (Component)item;
+        Assert.That(destroyer, Is.Not.Null);
+        Assert.That((bool)vehicleType.GetProperty("IsReady").GetValue(destroyer), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("IsStarship").GetValue(destroyer), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("HasEngine").GetValue(destroyer), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("HasPower").GetValue(destroyer), Is.True);
+        Assert.That((int)vehicleType.GetProperty("EngineSlotCount").GetValue(destroyer), Is.EqualTo(8));
+        Assert.That((int)vehicleType.GetProperty("PowerSlotCount").GetValue(destroyer), Is.EqualTo(8));
+        Assert.That((bool)vehicleType.GetProperty("CanToggleWarningLights").GetValue(destroyer), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(destroyer), Is.False);
+        MethodInfo toggleVehicleWarning = vehicleType.GetMethod("TryToggleWarningLights");
+        Assert.That((bool)toggleVehicleWarning.Invoke(destroyer, new object[] { 0UL }), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("WarningLightsOn").GetValue(destroyer), Is.True,
+            "Warning lights work independently of ship power.");
+        Assert.That((bool)toggleVehicleWarning.Invoke(destroyer, new object[] { 0UL }), Is.True);
+        Transform warningLamps = destroyer.transform.Find("Vehicle Geometry/Vehicle Visuals/Warning Lights");
+        Assert.That(warningLamps, Is.Not.Null);
+        Light[] warningLights = warningLamps.GetComponentsInChildren<Light>();
+        Assert.That(warningLights.Length, Is.EqualTo(10));
+        foreach (Light light in warningLights)
+        {
+            Assert.That(light.color, Is.EqualTo(Color.white));
+            Assert.That(light.range, Is.EqualTo(5f));
+            Assert.That(light.enabled, Is.False);
+            Assert.That(light.GetComponent<Collider>().enabled, Is.False);
+        }
+
+        MethodInfo getSlot = vehicleType.GetMethod("GetPowerSlot");
+        SetNetworkValue(destroyer, "powerEnergyUsed", 20f);
+        yield return null;
+        object slot = getSlot.Invoke(destroyer, new object[] { 0 });
+        Assert.That((float)slot.GetType().GetField("EnergyUsed").GetValue(slot), Is.LessThan(20f));
+
+        Vector3 groundPosition = destroyer.transform.position;
+        Vector3 airborne = groundPosition + Vector3.up * 1.9f;
+        SetNetworkValue(destroyer, "parkedPosition", airborne);
+        destroyer.transform.position = airborne;
+        SetNetworkValue(destroyer, "powerEnergyUsed", 20f);
+        Physics.SyncTransforms();
+        yield return null;
+        slot = getSlot.Invoke(destroyer, new object[] { 0 });
+        Assert.That((float)slot.GetType().GetField("EnergyUsed").GetValue(slot), Is.EqualTo(20f).Within(0.0001f));
+        SetNetworkValue(destroyer, "parkedPosition", groundPosition);
+        destroyer.transform.position = groundPosition;
+        Physics.SyncTransforms();
+        Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(destroyer, new object[] { true, 0UL }), Is.True);
+
+        Type interactionType = Type.GetType("VehicleInteraction, Assembly-CSharp");
+        mountedPlayer = UnityEngine.Object.Instantiate(playerPrefab);
+        mountedPlayer.transform.position = groundPosition + Vector3.forward * 42f + Vector3.up;
+        Component playerNetwork = mountedPlayer.GetComponent(networkObjectType);
+        LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("ServicesInitializationException"));
+        networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(playerNetwork, new object[] { 0UL, true });
+        yield return null;
+        Component interaction = mountedPlayer.GetComponent(interactionType);
+        ulong vehicleId = (ulong)networkObjectType.GetProperty("NetworkObjectId")
+            .GetValue(destroyer.GetComponent(networkObjectType));
+        object rpcParams = Activator.CreateInstance(Type.GetType("Unity.Netcode.ServerRpcParams, Unity.Netcode.Runtime"));
+        MethodInfo toggleWarning = interactionType.GetMethod("ToggleWarningLightsServerRpc", BindingFlags.Instance | BindingFlags.NonPublic);
+        PropertyInfo warningOn = vehicleType.GetProperty("WarningLightsOn");
+        Vector3 outsidePosition = mountedPlayer.transform.position;
+        mountedPlayer.transform.position += Vector3.right * 200f;
+        toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
+        Assert.That(warningOn.GetValue(destroyer), Is.False, "A distant player cannot toggle warning lights.");
+        mountedPlayer.transform.position = outsidePosition;
+        toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
+        Assert.That(warningOn.GetValue(destroyer), Is.True, "A nearby player can turn on warning lights.");
+        Material warningMaterial = (Material)vehicleType.GetField("warningLightMaterial", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(destroyer);
+        MethodInfo updateWarning = vehicleType.GetMethod("UpdateWarningLights", BindingFlags.Instance | BindingFlags.NonPublic);
+        bool seenWhite = false;
+        bool seenDark = false;
+        float warningDeadline = Time.realtimeSinceStartup + 2f;
+        while (Time.realtimeSinceStartup < warningDeadline && !(seenWhite && seenDark))
+        {
+            updateWarning.Invoke(destroyer, null);
+            Color emission = warningMaterial.GetColor("_EmissionColor");
+            if (emission == Color.black) seenDark = true;
+            else
+            {
+                Assert.That(emission.r, Is.GreaterThan(1f));
+                Assert.That(emission.r, Is.EqualTo(emission.g).Within(0.001f));
+                Assert.That(emission.g, Is.EqualTo(emission.b).Within(0.001f));
+                seenWhite = true;
+            }
+            foreach (Light light in warningLights) Assert.That(light.enabled, Is.EqualTo(emission != Color.black));
+            yield return null;
+        }
+        Assert.That(seenWhite && seenDark, Is.True, "Enabled destroyer lights must flash white and turn off between pulses.");
+        toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
+        Assert.That(warningOn.GetValue(destroyer), Is.False);
+        Assert.That(warningMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
+        Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
+        Component playerInventory = mountedPlayer.GetComponent(inventoryType);
+        inventoryType.GetField("playerId", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(playerInventory, "engine-transfer-test");
+        object ready = inventoryType.GetField("inventoryReady", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(playerInventory);
+        ready.GetType().GetProperty("Value").SetValue(ready, true);
+        object shipState = vehicleType.GetMethod("CreateSave").Invoke(destroyer, null);
+        IList engines = (IList)saveType.GetField("extraEngineSlots").GetValue(shipState);
+        object lastEngine = engines[6];
+        lastEngine.GetType().GetField("quality").SetValue(lastEngine, 720);
+        lastEngine.GetType().GetField("speed").SetValue(lastEngine, 130);
+        lastEngine.GetType().GetField("experimentPoints").SetValue(lastEngine, 3);
+        engines[6] = lastEngine;
+        vehicleType.GetMethod("ApplySave").Invoke(destroyer, new[] { shipState });
+        MethodInfo transfer = inventoryType.GetMethod("TransferVehicleItem");
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, -1, 7, false, "engine_cube" }), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(destroyer), Is.False);
+        Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(destroyer, new object[] { true, 0UL }), Is.False);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, 0, 8, true, "engine_cube" }), Is.False);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, 0, 7, true, "engine_cube" }), Is.True);
+        object returnedEngine = vehicleType.GetMethod("GetEngineSlot").Invoke(destroyer, new object[] { 7 });
+        Assert.That((int)returnedEngine.GetType().GetField("Quality").GetValue(returnedEngine), Is.EqualTo(720));
+        Assert.That((int)returnedEngine.GetType().GetField("Speed").GetValue(returnedEngine), Is.EqualTo(130));
+        Assert.That((int)returnedEngine.GetType().GetField("ExperimentPoints").GetValue(returnedEngine), Is.EqualTo(3));
+        Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(destroyer, new object[] { true, 0UL }), Is.True);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, -1, 0, false, "engine_cube" }), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(destroyer), Is.False);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, 0, 0, true, "engine_cube" }), Is.True);
+        Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(destroyer, new object[] { true, 0UL }), Is.True);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, -1, 8, false, "rechargeable_power_cube" }), Is.True);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, 0, 7, true, "rechargeable_power_cube" }), Is.False);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, 0, 16, true, "rechargeable_power_cube" }), Is.True);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, -1, 16, false, "rechargeable_power_cube" }), Is.True);
+        Assert.That((bool)transfer.Invoke(playerInventory, new object[] { destroyer, 0, 8, true, "rechargeable_power_cube" }), Is.True);
+        shipState = vehicleType.GetMethod("CreateSave").Invoke(destroyer, null);
+        string savedId = (string)saveType.GetField("vehicleId").GetValue(shipState);
+        object savedRoundTrip = storeType.GetMethod("LoadVehicle").Invoke(null, new object[] { savedId });
+        vehicleType.GetMethod("ApplySave").Invoke(destroyer, new[] { savedRoundTrip });
+        returnedEngine = vehicleType.GetMethod("GetEngineSlot").Invoke(destroyer, new object[] { 7 });
+        Assert.That((int)returnedEngine.GetType().GetField("Speed").GetValue(returnedEngine), Is.EqualTo(130));
+        MethodInfo mount = interactionType.GetMethod("MountServerRpc", BindingFlags.Instance | BindingFlags.NonPublic);
+        mount.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
+        yield return null;
+        Assert.That((bool)interactionType.GetProperty("IsRidingVehicle").GetValue(interaction), Is.True);
+        Rect warningButton = (Rect)interactionType.GetProperty("RiderWarningButton", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+        Assert.That((bool)interactionType.GetMethod("IsPointerOverRiderControls", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(interaction, new object[] { warningButton.center }), Is.True);
+        Assert.That((bool)vehicleType.GetMethod("TryToggleWarningLights").Invoke(destroyer, new object[] { ulong.MaxValue }), Is.False,
+            "A different player cannot change an occupied ship's warning lights.");
+        toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
+        Assert.That(warningOn.GetValue(destroyer), Is.True, "The rider can turn on the destroyer's warning lights.");
+        toggleWarning.Invoke(interaction, new[] { (object)vehicleId, rpcParams });
+        Assert.That(warningOn.GetValue(destroyer), Is.False);
+
+        Type playerInteractionType = Type.GetType("PlayerInteraction, Assembly-CSharp");
+        Component playerInteraction = mountedPlayer.GetComponent(playerInteractionType);
+        FieldInfo personalInventoryOpen = playerInteractionType.GetField("inventoryOpen", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo vehicleInventoryOpen = interactionType.GetField("inventoryOpen", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo openPersonalInventory = interactionType.GetMethod("OpenPlayerInventory", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo openVehicleInventory = interactionType.GetMethod("OpenVehicleInventory", BindingFlags.Instance | BindingFlags.NonPublic);
+        openPersonalInventory.Invoke(interaction, null);
+        Assert.That(personalInventoryOpen.GetValue(playerInteraction), Is.True);
+        Assert.That(vehicleInventoryOpen.GetValue(interaction), Is.False);
+        openVehicleInventory.Invoke(interaction, new[] { destroyer });
+        Assert.That(personalInventoryOpen.GetValue(playerInteraction), Is.False);
+        Assert.That(vehicleInventoryOpen.GetValue(interaction), Is.True);
+
+        Vector3 riderPosition = mountedPlayer.transform.position;
+        mountedPlayer.transform.position = riderPosition + Vector3.right * 200f;
+        interactionType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(interaction, null);
+        Assert.That(vehicleInventoryOpen.GetValue(interaction), Is.True, "The rider's inventory remains available during position updates.");
+        MethodInfo transferRpc = interactionType.GetMethod("TransferServerRpc", BindingFlags.Instance | BindingFlags.NonPublic);
+        object itemId = Activator.CreateInstance(transferRpc.GetParameters()[4].ParameterType, new object[] { "engine_cube" });
+        object mountedId = interactionType.GetField("mountedVehicleId", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(interaction);
+        PropertyInfo mountedValue = mountedId.GetType().GetProperty("Value");
+        mountedValue.SetValue(mountedId, ulong.MaxValue);
+        transferRpc.Invoke(interaction, new[] { (object)vehicleId, -1, 7, false, itemId, rpcParams });
+        returnedEngine = vehicleType.GetMethod("GetEngineSlot").Invoke(destroyer, new object[] { 7 });
+        Assert.That((int)returnedEngine.GetType().GetField("Count").GetValue(returnedEngine), Is.EqualTo(1),
+            "A distant player on foot cannot transfer items.");
+        mountedValue.SetValue(mountedId, vehicleId);
+        transferRpc.Invoke(interaction, new[] { (object)vehicleId, -1, 7, false, itemId, rpcParams });
+        mountedPlayer.transform.position = riderPosition;
+        returnedEngine = vehicleType.GetMethod("GetEngineSlot").Invoke(destroyer, new object[] { 7 });
+        Assert.That((int)returnedEngine.GetType().GetField("Count").GetValue(returnedEngine), Is.Zero,
+            "The mounted rider can transfer an engine even if position replication is delayed.");
+        Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(destroyer), Is.False);
+        transferRpc.Invoke(interaction, new[] { (object)vehicleId, 0, 7, true, itemId, rpcParams });
+        returnedEngine = vehicleType.GetMethod("GetEngineSlot").Invoke(destroyer, new object[] { 7 });
+        Assert.That((int)returnedEngine.GetType().GetField("Count").GetValue(returnedEngine), Is.EqualTo(1));
+        Assert.That((bool)vehicleType.GetMethod("TrySetPower").Invoke(destroyer,
+            new object[] { true, (ulong)networkObjectType.GetProperty("NetworkObjectId").GetValue(playerNetwork) }), Is.True);
+        interactionType.GetMethod("ToggleRiddenInventory", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(interaction, new[] { destroyer });
+        Assert.That(vehicleInventoryOpen.GetValue(interaction), Is.False);
+        MethodInfo inventoryKeyAction = interactionType.GetMethod("HandleRiddenInventoryKey", BindingFlags.Instance | BindingFlags.NonPublic);
+        openPersonalInventory.Invoke(interaction, null);
+        FieldInfo itemMenuOpen = playerInteractionType.GetField("radialMenuOpen", BindingFlags.Instance | BindingFlags.NonPublic);
+        itemMenuOpen.SetValue(playerInteraction, true);
+        inventoryKeyAction.Invoke(interaction, new[] { destroyer });
+        Assert.That(personalInventoryOpen.GetValue(playerInteraction), Is.False);
+        Assert.That(itemMenuOpen.GetValue(playerInteraction), Is.False);
+        Assert.That(vehicleInventoryOpen.GetValue(interaction), Is.False,
+            "I closes the personal inventory without opening the transfer screen.");
+        inventoryKeyAction.Invoke(interaction, new[] { destroyer });
+        Assert.That(vehicleInventoryOpen.GetValue(interaction), Is.True, "I opens the transfer screen while riding.");
+        inventoryKeyAction.Invoke(interaction, new[] { destroyer });
+        Assert.That(vehicleInventoryOpen.GetValue(interaction), Is.False);
+
+        Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+        Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
+        Type keyType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+        Type keyboardState = Type.GetType("UnityEngine.InputSystem.LowLevel.KeyboardState, Unity.InputSystem");
+        object keyboard = inputSystem.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
+            .Invoke(null, new object[] { "Keyboard", null, null });
+        try
+        {
+            MethodInfo queue = null;
+            foreach (MethodInfo method in inputSystem.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                if (method.Name == "QueueStateEvent" && method.IsGenericMethodDefinition)
+                    queue = method.MakeGenericMethod(keyboardState);
+            Assert.That(queue, Is.Not.Null);
+            MethodInfo updateInput = inputSystem.GetMethod("Update", Type.EmptyTypes);
+            Array keys = Array.CreateInstance(keyType, 1);
+            keys.SetValue(Enum.Parse(keyType, "LeftShift"), 0);
+            object state = Activator.CreateInstance(keyboardState, new object[] { keys });
+            float initialHeight = mountedPlayer.transform.position.y;
+            object shift = keyboard.GetType().GetProperty("leftShiftKey").GetValue(keyboard);
+            Type movementType = Type.GetType("PlayerMovement, Assembly-CSharp");
+            Component movement = mountedPlayer.GetComponent(movementType);
+            MethodInfo updateMovement = movementType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+            float until = Time.time + 0.8f;
+            while (Time.time < until)
+            {
+                queue.Invoke(null, new object[] { keyboard, state, -1d });
+                updateInput.Invoke(null, null);
+                Assert.That((bool)shift.GetType().GetProperty("isPressed").GetValue(shift), Is.True);
+                updateMovement.Invoke(movement, null);
+                yield return null;
+            }
+            Assert.That((bool)vehicleType.GetProperty("IsOn").GetValue(destroyer), Is.True);
+            Assert.That(mountedPlayer.transform.position.y, Is.GreaterThan(initialHeight + 3f),
+                "A mounted destroyer should climb continuously while Shift is held.");
+            ParticleSystem[] exhaust = (ParticleSystem[])vehicleType
+                .GetField("starshipExhaust", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(destroyer);
+            Assert.That(exhaust, Has.Length.EqualTo(8));
+            foreach (ParticleSystem jet in exhaust) Assert.That(jet.isEmitting, Is.True);
+            ParticleSystem[] flames = (ParticleSystem[])vehicleType
+                .GetField("starshipFlames", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(destroyer);
+            Assert.That(flames, Has.Length.EqualTo(8));
+            foreach (ParticleSystem flame in flames) Assert.That(flame.isEmitting, Is.True);
+
+            Physics.SyncTransforms();
+            BoxCollider hull = destroyer.GetComponentInChildren<BoxCollider>();
+            obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            obstacle.transform.localScale = new Vector3(30f, 1f, 50f);
+            obstacle.transform.position = new Vector3(hull.bounds.center.x, hull.bounds.max.y + 1f, hull.bounds.center.z);
+            Physics.SyncTransforms();
+            float ceilingBottom = obstacle.GetComponent<Collider>().bounds.min.y;
+            float heightBeforeCeiling = mountedPlayer.transform.position.y;
+            until = Time.time + 0.4f;
+            while (Time.time < until)
+            {
+                queue.Invoke(null, new object[] { keyboard, state, -1d });
+                updateInput.Invoke(null, null);
+                updateMovement.Invoke(movement, null);
+                yield return null;
+            }
+            Physics.SyncTransforms();
+            Assert.That(mountedPlayer.transform.position.y, Is.GreaterThan(heightBeforeCeiling + 0.1f));
+            Assert.That(hull.bounds.max.y, Is.LessThanOrEqualTo(ceilingBottom + 0.02f),
+                "The full destroyer hull must stop below a ceiling.");
+        }
+        finally
+        {
+            inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
         }
     }
 
@@ -1444,7 +2066,10 @@ public class VehicleCollisionTests
             consume.Invoke(tractor, new object[] { 1f, 10f, false });
             object powerSlot = vehicleType.GetMethod("GetPowerSlot").Invoke(tractor, new object[] { 0 });
             float energyUsed = (float)powerSlot.GetType().GetField("EnergyUsed").GetValue(powerSlot);
-            Assert.That(energyUsed, Is.EqualTo(3.125f * 2.375f).Within(0.001f));
+            Assert.That(energyUsed, Is.EqualTo(0.390625f * 2.375f).Within(0.001f));
+            float idleRate = (float)vehicleType.GetProperty("IdleEnergyConsumptionPerSecond").GetValue(tractor);
+            float travelRate = (float)vehicleType.GetProperty("TravelEnergyConsumptionPerMeter").GetValue(tractor);
+            Assert.That(idleRate + 10f * travelRate, Is.EqualTo(energyUsed).Within(0.001f));
             clear.Invoke(cargo, null);
             Assert.That((float)speed.GetValue(tractor), Is.EqualTo(1f / 1.375f).Within(0.001f));
             SetNetworkValue(tractor, "towedBargeId", ulong.MaxValue);

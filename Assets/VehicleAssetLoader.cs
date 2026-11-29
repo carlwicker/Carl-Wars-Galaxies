@@ -53,6 +53,7 @@ public class VehicleAssetData
         public PhysicsData physics;
         public DedicatedSlotsData dedicatedSlots;
         public string[] tags;
+        public bool isStarship;
         public int cost = 0;
     }
 
@@ -143,6 +144,8 @@ public class VehicleAssetLoader : MonoBehaviour
         }
 
         int powerSlots = asset.dedicatedSlots != null ? asset.dedicatedSlots.power : 1;
+        int engineSlots = asset.dedicatedSlots != null ? asset.dedicatedSlots.engine : 1;
+        if (!vehicle.ConfigureEngineSlots(engineSlots)) return;
         if (!vehicle.ConfigurePowerSlots(powerSlots)) return;
         if (!vehicle.ConfigureChassisIntegrity(asset.chassisIntegrity)) return;
 

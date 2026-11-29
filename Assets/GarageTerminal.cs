@@ -11,22 +11,27 @@ public sealed class GarageTerminal : NetworkBehaviour
         { "m68", "hover_airspeeder", "big_droid", "hm77", "m86", "scout_speeder", "cargo_hauler" };
     public static readonly string[] VehicleNames =
         { "M-68", "Airspeeder", "HT-77 Heavy Transport", "HM-77", "M86 Landspeeder", "Scout Speeder", "Cargo Hauler" };
-    private const float Width = 50f;
-    private const float Length = 20f;
+    public static readonly string[] StarshipAssets = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
+    public static readonly string[] StarshipNames = { "Starship Scout", "Starship Freighter", "Starship Interceptor", "Destroyer" };
+    public float Width => starport ? 100f : 50f;
+    private float Length => starport ? 100f : 20f;
     [SerializeField] private GameObject vehiclePrefab;
     [SerializeField] private bool repairGarage;
+    [SerializeField] private bool starport;
     private Collider ground;
     private Mesh tileMesh;
     private Material tileMaterial;
+    private Material terminalLightMaterial;
 
-    public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, -12f);
+    public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, starport ? -52f : -12f);
     public Vector3 MissionTerminalPosition => transform.TransformPoint(4f, 0f, -12f);
     public bool IsRepairGarage => repairGarage;
+    public bool IsStarport => starport;
     public bool CanInteract(Vector3 position) =>
         !repairGarage && isActiveAndEnabled
         && PlayerInteraction.IsWithinItemInteractionRange(position, TerminalPosition);
     public bool CanInteractWithMissionTerminal(Vector3 position) =>
-        !repairGarage && isActiveAndEnabled
+        !repairGarage && !starport && isActiveAndEnabled
         && PlayerInteraction.IsWithinItemInteractionRange(position, MissionTerminalPosition);
 
     private void Start()
@@ -39,13 +44,13 @@ public sealed class GarageTerminal : NetworkBehaviour
             return;
         }
 
-        GameObject tile = new GameObject(repairGarage ? "Green repair garage tile" : "Blue garage tile");
+        GameObject tile = new GameObject(starport ? "Starport tile" : repairGarage ? "Green repair garage tile" : "Blue garage tile");
         tile.layer = 2;
         tile.transform.SetParent(transform, false);
         MeshFilter filter = tile.AddComponent<MeshFilter>();
         MeshRenderer renderer = tile.AddComponent<MeshRenderer>();
-        const int columns = 100;
-        const int rows = 40;
+        int columns = starport ? 200 : 100;
+        int rows = starport ? 200 : 40;
         Vector3[] vertices = new Vector3[(columns + 1) * (rows + 1)];
         int[] triangles = new int[columns * rows * 6];
         for (int z = 0; z <= rows; z++)
@@ -83,8 +88,10 @@ public sealed class GarageTerminal : NetworkBehaviour
             Debug.LogError("Garage tile shader is unavailable.", this);
             return;
         }
-        Color tileColor = repairGarage ? new Color(0.01f, 0.12f, 0.02f) : new Color(0.01f, 0.04f, 0.12f);
-        Color glowColor = repairGarage ? new Color(0.08f, 12f, 0.12f) : new Color(0.08f, 0.35f, 12f);
+        Color tileColor = starport ? new Color(0.12f, 0.08f, 0.01f)
+            : repairGarage ? new Color(0.01f, 0.12f, 0.02f) : new Color(0.01f, 0.04f, 0.12f);
+        Color glowColor = starport ? new Color(12f, 5f, 0.08f)
+            : repairGarage ? new Color(0.08f, 12f, 0.12f) : new Color(0.08f, 0.35f, 12f);
         tileMaterial = new Material(shader) { color = tileColor };
         tileMaterial.EnableKeyword("_EMISSION");
         tileMaterial.SetColor("_EmissionColor", glowColor);
@@ -123,7 +130,8 @@ public sealed class GarageTerminal : NetworkBehaviour
                 + Vector3.up;
             Light glow = glowObject.AddComponent<Light>();
             glow.type = LightType.Point;
-            glow.color = repairGarage ? new Color(0.1f, 1f, 0.15f) : new Color(0.05f, 0.35f, 1f);
+            glow.color = starport ? new Color(1f, 0.6f, 0.1f)
+                : repairGarage ? new Color(0.1f, 1f, 0.15f) : new Color(0.05f, 0.35f, 1f);
             glow.intensity = 14f;
             glow.range = 10f;
             glow.shadows = LightShadows.None;
@@ -132,7 +140,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         if (repairGarage) return;
 
         GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        body.name = "Vehicle spawn terminal";
+        body.name = starport ? "Starship spawn terminal" : "Vehicle spawn terminal";
         body.transform.SetParent(transform, false);
         Vector3 terminalPosition = TerminalPosition;
         if (TryGroundHeight(terminalPosition, out float terminalHeight))
@@ -149,9 +157,29 @@ public sealed class GarageTerminal : NetworkBehaviour
         text.fontSize = 32;
         text.alignment = TextAlignmentOptions.Center;
         text.rectTransform.sizeDelta = new Vector2(20, 3);
-        text.text = "Vehicle Garage";
+        text.text = starport ? "Starport" : "Vehicle Garage";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+
+        if (starport)
+        {
+            GameObject lightCube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            lightCube.name = "Starport terminal light cube";
+            lightCube.transform.SetParent(transform, false);
+            lightCube.transform.position = terminalPosition + Vector3.up * 3f;
+            lightCube.transform.localScale = Vector3.one * 0.6f;
+            Destroy(lightCube.GetComponent<Collider>());
+            terminalLightMaterial = lightCube.GetComponent<Renderer>().material;
+            terminalLightMaterial.color = new Color(1f, 0.65f, 0.1f);
+            terminalLightMaterial.EnableKeyword("_EMISSION");
+            terminalLightMaterial.SetColor("_EmissionColor", new Color(5f, 2.5f, 0.2f));
+            Light light = lightCube.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.65f, 0.1f);
+            light.intensity = 5f;
+            light.range = 10f;
+            return;
+        }
 
         GameObject mission = GameObject.CreatePrimitive(PrimitiveType.Cube);
         mission.name = "Delivery Mission Terminal";
@@ -179,7 +207,7 @@ public sealed class GarageTerminal : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
-        if (!IsServer || repairGarage) return;
+        if (!IsServer || repairGarage || starport) return;
         try
         {
             foreach (HostInventoryStore.SavedVehicle state in HostInventoryStore.LoadSpawnedVehicles())
@@ -194,7 +222,8 @@ public sealed class GarageTerminal : NetworkBehaviour
     public bool TrySpawn(int index, out string message)
     {
         message = "Could not spawn vehicle. Check the host log.";
-        if (!IsServer || repairGarage || index < 0 || index >= VehicleAssets.Length)
+        string[] assets = starport ? StarshipAssets : VehicleAssets;
+        if (!IsServer || repairGarage || index < 0 || index >= assets.Length)
         {
             Debug.LogError("Invalid garage spawn request.", this);
             return false;
@@ -204,7 +233,7 @@ public sealed class GarageTerminal : NetworkBehaviour
             Debug.LogError("Garage vehicle prefab is not assigned.", this);
             return false;
         }
-        string assetId = VehicleAssets[index];
+        string assetId = assets[index];
         if (!VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
             || asset.dimensions == null)
         {
@@ -230,7 +259,6 @@ public sealed class GarageTerminal : NetworkBehaviour
         Vehicle vehicle = Spawn("garage-" + Guid.NewGuid().ToString("N"), assetId, position);
         if (vehicle == null) return false;
         HostInventoryStore.SavedVehicle state = vehicle.CreateSave();
-        InstallStartingCubes(vehicle, state);
         try
         {
             HostInventoryStore.SaveVehicle(state);
@@ -239,22 +267,8 @@ public sealed class GarageTerminal : NetworkBehaviour
         catch (UnauthorizedAccessException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
         catch (InvalidDataException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
         catch (ArgumentException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
-        vehicle.ApplySave(state);
         message = $"{asset.name} spawned.";
         return true;
-    }
-
-    private static void InstallStartingCubes(Vehicle vehicle, HostInventoryStore.SavedVehicle state)
-    {
-        if (vehicle.IsFreightBarge) return;
-        state.engineInstalled = true;
-        state.powerInstalled = true;
-        state.powerRechargeable = true;
-        for (int i = 0; i < state.extraPowerSlots.Count; i++)
-            state.extraPowerSlots[i] = new HostInventoryStore.SavedPowerSlot
-            {
-                installed = true, rechargeable = true
-            };
     }
 
     private Vehicle Spawn(string id, string assetId, Vector3 position)
@@ -310,6 +324,7 @@ public sealed class GarageTerminal : NetworkBehaviour
     {
         if (tileMesh != null) Destroy(tileMesh);
         if (tileMaterial != null) Destroy(tileMaterial);
+        if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
         base.OnDestroy();
     }
 }

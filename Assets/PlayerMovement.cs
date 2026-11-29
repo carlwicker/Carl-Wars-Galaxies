@@ -20,6 +20,7 @@ public class PlayerMovement : NetworkBehaviour
     private CameraFollow cameraFollow;
     private Vector3 velocity;
     private bool missingVehicleReported;
+    private bool missingFlightGroundReported;
     private Vehicle controlledVehicle;
     private float vehicleSpeed;
     private bool reverseGear;
@@ -65,7 +66,10 @@ public class PlayerMovement : NetworkBehaviour
             }
             missingVehicleReported = false;
             HandleMovement(vehicle);
-            ApplyGravity(vehicle);
+            if (vehicle != null && vehicle.IsStarship && vehicle.IsOn)
+                HandleStarshipAltitude(vehicle);
+            else
+                ApplyGravity(vehicle);
         }
         else
             SetDrivingSignals(controlledVehicle, false, false);
@@ -78,6 +82,7 @@ public class PlayerMovement : NetworkBehaviour
             controlledVehicle = vehicle;
             vehicleSpeed = 0f;
             reverseGear = false;
+            missingFlightGroundReported = false;
         }
 
         if (vehicle != null)
@@ -217,6 +222,36 @@ public class PlayerMovement : NetworkBehaviour
         velocity.y += gravity * Time.deltaTime;
         Vector3 movement = velocity * Time.deltaTime;
         if (!Move(movement, vehicle) && velocity.y < 0f) velocity.y = -2f;
+    }
+
+    private void HandleStarshipAltitude(Vehicle vehicle)
+    {
+        velocity.y = 0f;
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard == null) return;
+        float input = (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed ? 1f : 0f)
+            - (keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed ? 1f : 0f);
+        if (input == 0f) return;
+        float distance = input * 6f * Time.deltaTime;
+        if (distance < 0f)
+        {
+            if (!vehicle.TryGetFlightGroundHeight(transform.position, out float groundHeight))
+            {
+                if (!missingFlightGroundReported)
+                {
+                    Debug.LogWarning("Cannot descend: no terrain beneath the starship.", vehicle);
+                    if (vehicleInteraction != null)
+                        vehicleInteraction.ShowLocalStatus("Fly back over terrain before descending.");
+                    missingFlightGroundReported = true;
+                }
+                return;
+            }
+            missingFlightGroundReported = false;
+            float footOffset = controller.height * 0.5f - controller.center.y;
+            distance = Mathf.Max(distance, groundHeight + footOffset - transform.position.y);
+            distance = Mathf.Min(distance, 0f);
+        }
+        Move(Vector3.up * distance, vehicle);
     }
 
     private bool Move(Vector3 movement, Vehicle vehicle)

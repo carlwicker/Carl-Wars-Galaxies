@@ -15,8 +15,8 @@ public sealed class Vehicle : NetworkBehaviour
     public const int FreightBargeMaximumCargoCapacity = 1000;
     public const int FreightBargeMaximumStackSize = 250;
     private const float ReferenceMass = 4f;
-    private const float IdleEnergyPerSecond = 0.05f;
-    private const float EnergyPerMeter = 0.005f;
+    private const float IdleEnergyPerSecond = 0.00625f;
+    private const float EnergyPerMeter = 0.000625f;
     private const float EnergySaveInterval = 5f;
     private const float HitchExtension = 2.5f;
     private const float WarningFlashDuration = 0.15f;
@@ -29,6 +29,7 @@ public sealed class Vehicle : NetworkBehaviour
     [Tooltip("Width (X) x Height (Y) x Length (Z), in cube units.")]
     [SerializeField] private Vector3Int dimensions = new Vector3Int(1, 1, 4);
     [SerializeField, Min(0)] private int cargoSlotCount = 4;
+    [SerializeField, Range(1, 8)] private int engineSlotCount = 1;
     [SerializeField, Range(1, 8)] private int powerSlotCount = 1;
     [SerializeField, Min(1f)] private float maximumChassisIntegrity = 400f;
     [SerializeField] private Color color = new Color(0.08f, 0.28f, 0.38f);
@@ -36,6 +37,8 @@ public sealed class Vehicle : NetworkBehaviour
     [SerializeField, Min(0.1f)] private float hoverDropSpeed = 2f;
     [SerializeField] private bool canTowBarge;
     [SerializeField] private bool isFreightBarge;
+    private bool isStarship;
+    private bool isDestroyer;
 
     private readonly NetworkVariable<bool> ready = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> engineInstalled = new NetworkVariable<bool>();
@@ -49,6 +52,7 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<int> powerQuality = new NetworkVariable<int>();
     private readonly NetworkVariable<float> powerEnergyUsed = new NetworkVariable<float>();
     private readonly NetworkVariable<float> chassisDamage = new NetworkVariable<float>();
+    private readonly NetworkVariable<int> networkEngineSlotCount = new NetworkVariable<int>();
     private readonly NetworkVariable<int> networkPowerSlotCount = new NetworkVariable<int>();
     private readonly NetworkVariable<bool> poweredOn = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> headlightsOn = new NetworkVariable<bool>();
@@ -61,6 +65,7 @@ public sealed class Vehicle : NetworkBehaviour
     private readonly NetworkVariable<ulong> towedBargeId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkVariable<ulong> towingVehicleId = new NetworkVariable<ulong>(NoRider);
     private readonly NetworkList<InventorySlot> cargo = new NetworkList<InventorySlot>();
+    private readonly NetworkList<InventorySlot> extraEngineSlots = new NetworkList<InventorySlot>();
     private readonly NetworkList<InventorySlot> extraPowerSlots = new NetworkList<InventorySlot>();
     private Transform geometry;
     private Transform visuals;
@@ -84,6 +89,17 @@ public sealed class Vehicle : NetworkBehaviour
     private Light[] warningLampLights = Array.Empty<Light>();
     private bool warningLightsLit;
     private ParticleSystem hoverDust;
+    private AnimationCurve starshipDustSizeCurve;
+    private float starshipDustSizeMultiplier;
+    private ParticleSystem[] starshipExhaust;
+    private ParticleSystem[] starshipFlames;
+    private Material thrusterMaterial;
+    private Material exhaustMaterial;
+    private float[] thrusterDustRemainders = Array.Empty<float>();
+    private bool hasFlightVisualSample;
+    private float previousFlightVisualHeight;
+    private float lastAscentTime = float.NegativeInfinity;
+    private float lastDescentTime = float.NegativeInfinity;
     private ParticleSystem damageSmoke;
     private Material damageSmokeMaterial;
     private bool damageSmokeMaterialMissing;
@@ -111,7 +127,16 @@ public sealed class Vehicle : NetworkBehaviour
 
     public string VehicleName => vehicleName;
     public bool IsReady => ready.Value;
-    public bool HasEngine => engineInstalled.Value;
+    public bool HasEngine
+    {
+        get
+        {
+            if (!engineInstalled.Value || extraEngineSlots.Count != EngineSlotCount - 1) return false;
+            foreach (InventorySlot slot in extraEngineSlots)
+                if (slot.Count == 0) return false;
+            return true;
+        }
+    }
     public float EngineSpeedMultiplier => engineSpeed.Value > 0 ? engineSpeed.Value / 100f : 1f;
     public bool HasPower
     {
@@ -129,6 +154,9 @@ public sealed class Vehicle : NetworkBehaviour
     public float TowingLoadMultiplier => TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge)
         ? 1f + barge.Mass / FreightBargeMaximumCargoCapacity : 1f;
     public float TowingSpeedMultiplier => 1f / TowingLoadMultiplier;
+    private float EnergyMassMultiplier => Mass / ReferenceMass * TowingLoadMultiplier;
+    public float IdleEnergyConsumptionPerSecond => IdleEnergyPerSecond * EnergyMassMultiplier;
+    public float TravelEnergyConsumptionPerMeter => EnergyPerMeter * EnergyMassMultiplier;
     public float MaximumChassisIntegrity => maximumChassisIntegrity;
     public float ChassisIntegrity => Mathf.Max(0f, maximumChassisIntegrity - chassisDamage.Value);
     public float EnergyRemaining
@@ -143,11 +171,12 @@ public sealed class Vehicle : NetworkBehaviour
     }
     public bool IsOn => poweredOn.Value;
     public bool HeadlightsOn => headlightsOn.Value;
-    public bool CanToggleWarningLights => canTowBarge;
+    public bool CanToggleWarningLights => canTowBarge || isDestroyer;
     public bool WarningLightsOn => warningLightsOn.Value;
     public bool IsOccupied => riderId.Value != NoRider;
     public bool CanTransferItems(ulong requesterId) => !IsOccupied || riderId.Value == requesterId;
     public bool IsFreightBarge => isFreightBarge;
+    public bool IsStarship => isStarship;
     public bool CanTowBarge => canTowBarge;
     public bool HasTowedBarge => towedBargeId.Value != NoRider;
     public bool TryGetTowedBarge(out Vehicle barge) => TryGetLinkedVehicle(towedBargeId.Value, out barge);
@@ -156,6 +185,8 @@ public sealed class Vehicle : NetworkBehaviour
     public int MaximumCargoStackSize => IsFreightBarge ? FreightBargeMaximumStackSize : PlayerInventory.MaximumStackSize;
     public int PowerSlotCount => IsSpawned && networkPowerSlotCount.Value > 0
         ? networkPowerSlotCount.Value : powerSlotCount;
+    public int EngineSlotCount => IsSpawned && networkEngineSlotCount.Value > 0
+        ? networkEngineSlotCount.Value : engineSlotCount;
     public NetworkList<InventorySlot> Cargo => cargo;
     public int UsedCargoCapacity
     {
@@ -199,6 +230,18 @@ public sealed class Vehicle : NetworkBehaviour
         return true;
     }
 
+    public InventorySlot GetEngineSlot(int index)
+    {
+        if (index < 0 || index >= EngineSlotCount)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        if (index == 0)
+            return engineInstalled.Value
+                ? new InventorySlot("engine_cube", "Engine Cube", 1, engineQuality.Value,
+                    engineSpeed.Value, engineExperimentPoints.Value)
+                : default;
+        return index - 1 < extraEngineSlots.Count ? extraEngineSlots[index - 1] : default;
+    }
+
     public InventorySlot GetPowerSlot(int index)
     {
         if (index < 0 || index >= PowerSlotCount)
@@ -210,6 +253,17 @@ public sealed class Vehicle : NetworkBehaviour
                     1, powerQuality.Value, energyUsed: powerEnergyUsed.Value)
                 : default;
         return index - 1 < extraPowerSlots.Count ? extraPowerSlots[index - 1] : default;
+    }
+
+    public bool ConfigureEngineSlots(int count)
+    {
+        if (IsSpawned || count < 1 || count > 8)
+        {
+            Debug.LogError("Engine slot count must be between 1 and 8 and configured before spawning.", this);
+            return false;
+        }
+        engineSlotCount = count;
+        return true;
     }
 
     public bool ConfigurePowerSlots(int count)
@@ -299,6 +353,9 @@ public sealed class Vehicle : NetworkBehaviour
         hoverDropSpeed = assetHoverDropSpeed;
         canTowBarge = id == "big_droid";
         isFreightBarge = id == "hm77";
+        isStarship = VehicleAssetLoader.TryGetVehicleAsset(id, out VehicleAssetData.VehicleDefinition definition)
+            && definition.isStarship;
+        isDestroyer = id == "starship_destroyer";
 
         if (visuals == null || bodyCollider == null || material == null || nameplate == null)
         {
@@ -314,6 +371,10 @@ public sealed class Vehicle : NetworkBehaviour
     private void RebuildGeometry()
     {
         vehicleRigidbody.mass = Mass;
+        starshipExhaust = null;
+        starshipFlames = null;
+        thrusterDustRemainders = new float[isStarship ? engineSlotCount : 0];
+        hasFlightVisualSample = false;
 
         for (int i = visuals.childCount - 1; i >= 0; i--)
         {
@@ -338,6 +399,24 @@ public sealed class Vehicle : NetworkBehaviour
         nameplateStyle.Refresh();
         nameplate.transform.localPosition = new Vector3(0f, dimensions.y + 1.5f, 0f);
         nameplate.transform.localScale = Vector3.one * 0.1f;
+        if (isStarship)
+        {
+            if (thrusterMaterial == null)
+                thrusterMaterial = new Material(material.shader) { color = new Color(0.13f, 0.17f, 0.21f) };
+            float width = ThrusterWidth();
+            for (int i = 0; i < engineSlotCount; i++)
+            {
+                GameObject thruster = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                thruster.name = $"Downward Thruster {i + 1}";
+                thruster.transform.SetParent(visuals, false);
+                thruster.transform.localPosition = ThrusterPosition(i) + Vector3.up * 0.2f;
+                thruster.transform.localScale = new Vector3(width, 0.4f, width);
+                Collider thrusterCollider = thruster.GetComponent<Collider>();
+                thrusterCollider.enabled = false;
+                Destroy(thrusterCollider);
+                thruster.GetComponent<Renderer>().sharedMaterial = thrusterMaterial;
+            }
+        }
         if (canTowBarge || isFreightBarge)
         {
             if (hitchMaterial == null)
@@ -366,7 +445,13 @@ public sealed class Vehicle : NetworkBehaviour
                 Debug.LogError($"Could not configure spawned vehicle asset '{assetId}'.", this);
                 return;
             }
+            engineSlotCount = asset.dedicatedSlots != null ? asset.dedicatedSlots.engine : 1;
             powerSlotCount = asset.dedicatedSlots != null ? asset.dedicatedSlots.power : 1;
+            if (engineSlotCount < 1 || engineSlotCount > 8 || powerSlotCount < 1 || powerSlotCount > 8)
+            {
+                Debug.LogError($"Invalid dedicated slot counts for vehicle asset '{assetId}'.", this);
+                return;
+            }
             maximumChassisIntegrity = asset.chassisIntegrity;
             vehicleId = spawnedVehicleId.Value.ToString();
             vehicleName = asset.name;
@@ -377,6 +462,8 @@ public sealed class Vehicle : NetworkBehaviour
             hoverDropSpeed = asset.physics.hoverDropSpeed;
             canTowBarge = assetId == "big_droid";
             isFreightBarge = assetId == "hm77";
+            isStarship = asset.isStarship;
+            isDestroyer = assetId == "starship_destroyer";
             material.color = color;
             RebuildGeometry();
         }
@@ -397,7 +484,7 @@ public sealed class Vehicle : NetworkBehaviour
             CreateRearLights();
             UpdateRearLights();
         }
-        if (IsClient && (canTowBarge || isFreightBarge))
+        if (IsClient && (CanToggleWarningLights || isFreightBarge))
         {
             CreateWarningLights();
             warningLightsOn.OnValueChanged += OnWarningLightsChanged;
@@ -408,11 +495,13 @@ public sealed class Vehicle : NetworkBehaviour
 
         if (IsClient && hoverDust == null && material != null)
             CreateHoverDust();
+        if (IsClient && isStarship && starshipExhaust == null && hoverDust != null)
+            CreateStarshipExhaust();
 
         if (!IsServer) return;
         if (geometry == null || bodyCollider == null || string.IsNullOrWhiteSpace(vehicleId)
             || dimensions.x <= 0 || dimensions.y <= 0 || dimensions.z <= 0 || cargoSlotCount < 0
-            || powerSlotCount < 1 || powerSlotCount > 8 || float.IsNaN(maximumChassisIntegrity)
+            || engineSlotCount < 1 || engineSlotCount > 8 || powerSlotCount < 1 || powerSlotCount > 8 || float.IsNaN(maximumChassisIntegrity)
             || float.IsInfinity(maximumChassisIntegrity) || maximumChassisIntegrity <= 0f)
         {
             Debug.LogError("Vehicle needs a unique ID and positive dimensions.", this);
@@ -421,7 +510,9 @@ public sealed class Vehicle : NetworkBehaviour
 
         try
         {
+            networkEngineSlotCount.Value = engineSlotCount;
             networkPowerSlotCount.Value = powerSlotCount;
+            InitializeExtraEngineSlots();
             InitializeExtraPowerSlots();
             HostInventoryStore.SavedVehicle saved = HostInventoryStore.LoadVehicle(vehicleId);
             if (saved != null && saved.destroyed)
@@ -438,12 +529,17 @@ public sealed class Vehicle : NetworkBehaviour
                 position.y = groundHeight;
                 parkedPosition.Value = position;
                 parkedYaw.Value = transform.eulerAngles.y;
+                HostInventoryStore.SavedVehicle initialState = CreateSave();
+                InstallStartingCubes(initialState);
+                ApplySave(initialState);
             }
             else
             {
                 if (!IsValidEnergyUsed(saved.powerEnergyUsed)
                     || (saved.extraPowerSlots != null && saved.extraPowerSlots.Count > powerSlotCount - 1))
                     throw new InvalidDataException("Vehicle power cube energy is invalid.");
+                if (saved.extraEngineSlots != null && saved.extraEngineSlots.Count > engineSlotCount - 1)
+                    throw new InvalidDataException("Vehicle engine slots exceed its capacity.");
                 if (float.IsNaN(saved.chassisDamage) || float.IsInfinity(saved.chassisDamage)
                     || saved.chassisDamage < 0f || saved.chassisDamage >= maximumChassisIntegrity * 0.95f)
                     throw new InvalidDataException("Vehicle chassis damage is invalid.");
@@ -453,6 +549,9 @@ public sealed class Vehicle : NetworkBehaviour
                             throw new InvalidDataException("Vehicle power cube energy is invalid.");
                 if (saved.isOn && (!saved.engineInstalled || !HasUsablePower(saved)))
                     throw new InvalidDataException("A powered vehicle is missing a charged power cube or engine.");
+                bool migratedEngineSlots = saved.isOn && !HasAllSavedEngines(saved);
+                if (migratedEngineSlots && saved.extraEngineSlots != null && saved.extraEngineSlots.Count > 0)
+                    throw new InvalidDataException("A powered vehicle is missing a required engine.");
                 if (saved.cargo == null || saved.cargo.Count > cargoSlotCount)
                     throw new InvalidDataException("Vehicle cargo is invalid.");
                 foreach (HostInventoryStore.SavedItem item in saved.cargo)
@@ -461,7 +560,16 @@ public sealed class Vehicle : NetworkBehaviour
                         throw new InvalidDataException("Vehicle cargo contains an invalid item.");
                 }
 
-                if (saved.cargo.RemoveAll(item => item.itemId == PlayerInventory.DeliveryCargoId) > 0)
+                bool grantStartingCubes = !saved.starterCubesGranted;
+                if (grantStartingCubes)
+                    InstallStartingCubes(saved);
+                else if (migratedEngineSlots)
+                {
+                    saved.isOn = false;
+                    Debug.LogWarning($"Vehicle '{vehicleName}' was powered off because it needs {engineSlotCount} engines.", this);
+                }
+                if (saved.cargo.RemoveAll(item => item.itemId == PlayerInventory.DeliveryCargoId) > 0
+                    || grantStartingCubes || migratedEngineSlots)
                     HostInventoryStore.SaveVehicle(saved);
                 parkedPosition.Value = new Vector3(saved.x, saved.y, saved.z);
                 parkedYaw.Value = saved.yaw;
@@ -540,9 +648,19 @@ public sealed class Vehicle : NetworkBehaviour
             foreach (Light light in hoverLights)
                 if (light != null) light.enabled = false;
         if (hoverDust != null) hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        if (starshipExhaust != null)
+            foreach (ParticleSystem exhaust in starshipExhaust)
+                if (exhaust != null) exhaust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        if (starshipFlames != null)
+            foreach (ParticleSystem flame in starshipFlames)
+                if (flame != null) flame.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         if (damageSmoke != null) damageSmoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         nextDamageSparkTime = 0f;
         dustEmissionRemainder = 0f;
+        Array.Clear(thrusterDustRemainders, 0, thrusterDustRemainders.Length);
+        hasFlightVisualSample = false;
+        lastAscentTime = float.NegativeInfinity;
+        lastDescentTime = float.NegativeInfinity;
         hoverEffectAmount = 0f;
         if (visuals != null) visuals.localPosition = Vector3.zero;
     }
@@ -596,6 +714,22 @@ public sealed class Vehicle : NetworkBehaviour
         else
         {
             hasRiderSample = false;
+            if (IsServer && isStarship && !poweredOn.Value
+                && TryGetFlightGroundHeight(parkedPosition.Value, out float groundHeight)
+                && parkedPosition.Value.y > groundHeight)
+            {
+                float descent = Mathf.Min(hoverDropSpeed * Time.deltaTime, parkedPosition.Value.y - groundHeight);
+                Vector3 center = bodyCollider.bounds.center;
+                Vector3 halfExtents = Vector3.Scale(bodyCollider.size, geometry.lossyScale) * 0.5f;
+                foreach (RaycastHit hit in Physics.BoxCastAll(center, halfExtents, Vector3.down,
+                    transform.rotation, descent, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                {
+                    if (hit.collider.transform.IsChildOf(transform)) continue;
+                    descent = Mathf.Min(descent, Mathf.Max(0f, hit.distance - 0.01f));
+                }
+                parkedPosition.Value -= Vector3.up * descent;
+                SaveMovedPosition();
+            }
             if (IsServer && isFreightBarge && TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
             {
                 if (TryCalculateBargePose(tractor.transform.position, tractor.transform.rotation,
@@ -618,19 +752,20 @@ public sealed class Vehicle : NetworkBehaviour
             bool repairing = false;
             bool hasRechargeablePower = (powerInstalled.Value && powerRechargeable.Value)
                 || HasExtraRechargeablePower();
-            if (hasRechargeablePower || chassisDamage.Value > 0f)
+            bool canRechargePower = hasRechargeablePower && CanRechargePower();
+            if (canRechargePower || chassisDamage.Value > 0f)
             {
                 foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
                 {
-                    if (!garage.ContainsVehicle(transform, dimensions)) continue;
                     if (garage.IsRepairGarage)
                     {
-                        if (chassisDamage.Value > 0f) repairing = true;
+                        if (chassisDamage.Value > 0f && garage.ContainsVehicle(transform, dimensions))
+                            repairing = true;
                     }
-                    else if (hasRechargeablePower) charging = true;
+                    else if (canRechargePower && CanRechargeAt(garage)) charging = true;
                     if (charging && repairing) break;
                 }
-                if (hasRechargeablePower && !charging)
+                if (canRechargePower && !charging)
                 {
                     foreach (PlayerInventory inventory in FindObjectsByType<PlayerInventory>())
                     {
@@ -656,7 +791,7 @@ public sealed class Vehicle : NetworkBehaviour
         Vehicle towingVehicle = null;
         bool hasTractor = isFreightBarge && TryGetLinkedVehicle(towingVehicleId.Value, out towingVehicle);
         bool hovering = poweredOn.Value || (hasTractor && towingVehicle.IsOn);
-        float targetHoverHeight = hovering ? HoverHeight : 0f;
+        float targetHoverHeight = hovering && !isStarship ? HoverHeight : 0f;
         if (hasTractor)
         {
             currentHoverHeight = towingVehicle.currentHoverHeight;
@@ -769,6 +904,7 @@ public sealed class Vehicle : NetworkBehaviour
                 light.intensity = 5f * hoverEffectAmount;
                 light.enabled = hoverEffectAmount > 0f;
             }
+        if (isStarship) UpdateStarshipExhaust(hovering);
         UpdateHoverDust(hovering);
     }
 
@@ -779,11 +915,22 @@ public sealed class Vehicle : NetworkBehaviour
         return false;
     }
 
+    private bool CanRechargeAt(GarageTerminal garage)
+    {
+        return !garage.IsRepairGarage && (!garage.IsStarport || isStarship)
+            && garage.ContainsVehicle(transform, dimensions);
+    }
+
+    private bool CanRechargePower()
+    {
+        return !isStarship || IsLanded();
+    }
+
     private void ConsumeEnergy(float elapsed, float distanceTravelled, bool charging)
     {
         if (!poweredOn.Value) return;
-        float massMultiplier = Mass / ReferenceMass * TowingLoadMultiplier;
-        float remaining = (IdleEnergyPerSecond * elapsed + EnergyPerMeter * distanceTravelled) * massMultiplier;
+        float remaining = IdleEnergyConsumptionPerSecond * elapsed
+            + TravelEnergyConsumptionPerMeter * distanceTravelled;
         if (powerInstalled.Value && !(charging && powerRechargeable.Value))
         {
             float used = Mathf.Min(remaining, MaximumEnergy - powerEnergyUsed.Value);
@@ -919,6 +1066,7 @@ public sealed class Vehicle : NetworkBehaviour
         {
             state.destroyed = true;
             state.engineInstalled = false;
+            state.extraEngineSlots.Clear();
             state.powerInstalled = false;
             state.extraPowerSlots.Clear();
             state.cargo.Clear();
@@ -1227,7 +1375,8 @@ public sealed class Vehicle : NetworkBehaviour
             return;
         }
 
-        warningLightMaterial = new Material(material.shader) { color = new Color(1f, 0.24f, 0.01f) };
+        warningLightMaterial = new Material(material.shader)
+            { color = isDestroyer ? Color.white : new Color(1f, 0.24f, 0.01f) };
         warningLightMaterial.EnableKeyword("_EMISSION");
         warningLightMaterial.SetColor("_EmissionColor", Color.black);
         warningLights = new GameObject("Warning Lights");
@@ -1257,7 +1406,7 @@ public sealed class Vehicle : NetworkBehaviour
             lamp.name = $"Warning Light {i + 1}";
             lamp.transform.SetParent(warningLights.transform, false);
             lamp.transform.localPosition = positions[i];
-            lamp.transform.localScale = Vector3.one * 0.32f;
+            lamp.transform.localScale = Vector3.one * (isDestroyer ? 0.8f : 0.32f);
             Collider lampCollider = lamp.GetComponent<Collider>();
             lampCollider.enabled = false;
             Destroy(lampCollider);
@@ -1267,8 +1416,8 @@ public sealed class Vehicle : NetworkBehaviour
 
             Light glow = lamp.AddComponent<Light>();
             glow.type = LightType.Point;
-            glow.color = new Color(1f, 0.22f, 0.015f);
-            glow.range = 2f;
+            glow.color = isDestroyer ? Color.white : new Color(1f, 0.22f, 0.015f);
+            glow.range = isDestroyer ? 5f : 2f;
             glow.intensity = 3f;
             glow.shadows = LightShadows.None;
             glow.enabled = false;
@@ -1282,7 +1431,7 @@ public sealed class Vehicle : NetworkBehaviour
     {
         if (warningLightMaterial == null) return;
 
-        bool enabled = canTowBarge && warningLightsOn.Value;
+        bool enabled = CanToggleWarningLights && warningLightsOn.Value;
         if (isFreightBarge && TryGetLinkedVehicle(towingVehicleId.Value, out Vehicle tractor))
             enabled = tractor.canTowBarge && tractor.warningLightsOn.Value;
 
@@ -1291,7 +1440,7 @@ public sealed class Vehicle : NetworkBehaviour
 
         warningLightsLit = lit;
         warningLightMaterial.SetColor("_EmissionColor",
-            lit ? new Color(12f, 3.2f, 0.08f) : Color.black);
+            lit ? (isDestroyer ? Color.white * 12f : new Color(12f, 3.2f, 0.08f)) : Color.black);
         foreach (Light glow in warningLampLights)
             if (glow != null) glow.enabled = lit;
     }
@@ -1344,12 +1493,12 @@ public sealed class Vehicle : NetworkBehaviour
         main.loop = true;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
         main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.7f);
-        bool heavyDust = canTowBarge || isFreightBarge;
+        bool heavyDust = canTowBarge || isFreightBarge || isStarship;
         main.startSize = heavyDust
             ? new ParticleSystem.MinMaxCurve(0.36f, 0.72f)
             : new ParticleSystem.MinMaxCurve(0.12f, 0.24f);
         main.startSpeed = 0f;
-        main.maxParticles = heavyDust ? 640 : 180;
+        main.maxParticles = isStarship ? 1536 : heavyDust ? 640 : 180;
 
         ParticleSystem.EmissionModule emission = hoverDust.emission;
         emission.enabled = false;
@@ -1357,7 +1506,14 @@ public sealed class Vehicle : NetworkBehaviour
         shape.enabled = false;
         ParticleSystem.SizeOverLifetimeModule size = hoverDust.sizeOverLifetime;
         size.enabled = true;
-        size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 2f));
+        if (isStarship)
+        {
+            starshipDustSizeMultiplier = 10f;
+            starshipDustSizeCurve = AnimationCurve.Linear(0f, 1f, 1f, starshipDustSizeMultiplier);
+            size.size = new ParticleSystem.MinMaxCurve(1f, starshipDustSizeCurve);
+        }
+        else
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 2f));
 
         Gradient fade = new Gradient();
         fade.SetKeys(
@@ -1389,18 +1545,152 @@ public sealed class Vehicle : NetworkBehaviour
         hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
     }
 
+    private float ThrusterWidth() => Mathf.Clamp(Mathf.Min(dimensions.x, dimensions.z) * 0.15f, 0.5f, 2f);
+
+    private Vector3 ThrusterPosition(int index)
+    {
+        float width = ThrusterWidth();
+        if (engineSlotCount == 1) return new Vector3(0f, -0.2f, 0f);
+        int rows = (engineSlotCount + 1) / 2;
+        float z = rows == 1 ? 0f : Mathf.Lerp(-(dimensions.z - width) * 0.5f,
+            (dimensions.z - width) * 0.5f, (float)(index / 2) / (rows - 1));
+        return new Vector3((index % 2 == 0 ? -1f : 1f) * (dimensions.x - width) * 0.5f,
+            -0.2f, z);
+    }
+
+    private void CreateStarshipExhaust()
+    {
+        ParticleSystemRenderer dustRenderer = hoverDust.GetComponent<ParticleSystemRenderer>();
+        if (exhaustMaterial == null)
+        {
+            exhaustMaterial = new Material(dustRenderer.sharedMaterial);
+            exhaustMaterial.color = Color.white;
+        }
+        starshipExhaust = new ParticleSystem[engineSlotCount];
+        starshipFlames = new ParticleSystem[engineSlotCount];
+        for (int i = 0; i < starshipExhaust.Length; i++)
+        {
+            GameObject exhaustObject = new GameObject($"Thruster Exhaust {i + 1}");
+            exhaustObject.transform.SetParent(visuals, false);
+            exhaustObject.transform.localPosition = ThrusterPosition(i);
+            exhaustObject.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            ParticleSystem exhaust = exhaustObject.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = exhaust.main;
+            main.playOnAwake = false;
+            main.loop = true;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.3f, 0.55f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(3f, 6f);
+            main.startSize = new ParticleSystem.MinMaxCurve(ThrusterWidth() * 0.2f, ThrusterWidth() * 0.4f);
+            main.startColor = new Color(0.1f, 0.55f, 1f, 0.9f);
+            main.maxParticles = 64;
+            ParticleSystem.EmissionModule emission = exhaust.emission;
+            emission.rateOverTime = 35f;
+            ParticleSystem.ShapeModule shape = exhaust.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 12f;
+            shape.radius = ThrusterWidth() * 0.3f;
+            ParticleSystem.ColorOverLifetimeModule color = exhaust.colorOverLifetime;
+            color.enabled = true;
+            Gradient fade = new Gradient();
+            fade.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+            color.color = new ParticleSystem.MinMaxGradient(fade);
+            ParticleSystemRenderer renderer = exhaust.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Mesh;
+            renderer.enableGPUInstancing = false;
+            renderer.mesh = dustRenderer.mesh;
+            renderer.sharedMaterial = exhaustMaterial;
+            renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+            {
+                ParticleSystemVertexStream.Position,
+                ParticleSystemVertexStream.Normal,
+                ParticleSystemVertexStream.Color,
+                ParticleSystemVertexStream.UV
+            });
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            exhaust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            starshipExhaust[i] = exhaust;
+
+            GameObject flameObject = Instantiate(exhaustObject, visuals, false);
+            flameObject.name = $"Thruster Flame {i + 1}";
+            ParticleSystem flame = flameObject.GetComponent<ParticleSystem>();
+            ParticleSystem.MainModule flameMain = flame.main;
+            flameMain.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1f, 0.08f, 0.01f, 0.9f), new Color(1f, 0.9f, 0.02f, 0.9f));
+            flameMain.startSpeed = new ParticleSystem.MinMaxCurve(5f, 9f);
+            flameMain.startSize = new ParticleSystem.MinMaxCurve(ThrusterWidth() * 0.3f, ThrusterWidth() * 0.6f);
+            starshipFlames[i] = flame;
+        }
+    }
+
+    private void UpdateStarshipExhaust(bool powered)
+    {
+        if (starshipExhaust == null) return;
+        float height = transform.position.y;
+        if (powered && hasFlightVisualSample)
+        {
+            if (height > previousFlightVisualHeight + 0.0001f)
+            {
+                lastAscentTime = Time.time;
+                lastDescentTime = float.NegativeInfinity;
+            }
+            else if (height < previousFlightVisualHeight - 0.0001f)
+            {
+                lastDescentTime = Time.time;
+                lastAscentTime = float.NegativeInfinity;
+            }
+        }
+        previousFlightVisualHeight = height;
+        hasFlightVisualSample = true;
+        bool ascending = powered && Time.time - lastAscentTime < 0.15f;
+        for (int i = 0; i < starshipExhaust.Length; i++)
+        {
+            ParticleSystem exhaust = starshipExhaust[i];
+            ParticleSystem flame = starshipFlames[i];
+            if (powered)
+            {
+                if (!exhaust.isEmitting) exhaust.Play();
+                if (ascending && !flame.isEmitting) flame.Play();
+                else if (!ascending && flame.isEmitting)
+                    flame.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            }
+            else
+            {
+                if (exhaust.isPlaying || exhaust.particleCount > 0)
+                    exhaust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                if (flame.isPlaying || flame.particleCount > 0)
+                    flame.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
+        }
+        if (!powered)
+        {
+            lastAscentTime = float.NegativeInfinity;
+            lastDescentTime = float.NegativeInfinity;
+        }
+    }
+
     private void UpdateHoverDust(bool hovering)
     {
         if (hoverDust == null) return;
         if (!hovering)
         {
-            if (hoverDust.isPlaying || hoverDust.particleCount > 0)
-                hoverDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (hoverDust.isPlaying || (!isStarship && hoverDust.particleCount > 0))
+                hoverDust.Stop(true, isStarship ? ParticleSystemStopBehavior.StopEmitting
+                    : ParticleSystemStopBehavior.StopEmittingAndClear);
             dustEmissionRemainder = 0f;
+            Array.Clear(thrusterDustRemainders, 0, thrusterDustRemainders.Length);
             return;
         }
 
         if (!hoverDust.isPlaying) hoverDust.Play();
+        if (isStarship)
+        {
+            UpdateStarshipDust();
+            return;
+        }
         float rate = isFreightBarge ? 420f : canTowBarge ? 300f
             : Mathf.Min(120f, 45f + (float)dimensions.x * dimensions.z * 2f);
         dustEmissionRemainder += rate * Time.deltaTime;
@@ -1413,24 +1703,7 @@ public sealed class Vehicle : NetworkBehaviour
                 0f,
                 UnityEngine.Random.Range(-dimensions.z * 0.5f - 0.6f, dimensions.z * 0.5f + 0.6f));
             Vector3 sample = transform.position + transform.rotation * offset;
-            int hitCount = Physics.RaycastNonAlloc(sample + Vector3.up * 3f, Vector3.down,
-                dustGroundHits, 6f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            RaycastHit ground = default;
-            bool found = false;
-            for (int j = 0; j < hitCount; j++)
-            {
-                RaycastHit hit = dustGroundHits[j];
-                if (hit.collider.GetComponentInParent<Vehicle>() != null
-                    || hit.collider.GetComponentInParent<PlayerInteraction>() != null
-                    || hit.collider.GetComponentInParent<WorldPickup>() != null)
-                    continue;
-                if (!found || hit.distance < ground.distance)
-                {
-                    ground = hit;
-                    found = true;
-                }
-            }
-            if (!found) continue;
+            if (!TryFindDustGround(sample, 6f, out RaycastHit ground)) continue;
 
             Vector3 outward = Vector3.ProjectOnPlane(transform.rotation * offset, ground.normal).normalized;
             if (outward.sqrMagnitude < 0.01f) outward = transform.right;
@@ -1441,6 +1714,78 @@ public sealed class Vehicle : NetworkBehaviour
             };
             hoverDust.Emit(particle, 1);
         }
+    }
+
+    private void UpdateStarshipDust()
+    {
+        const float dustRange = 12f;
+        float closestProximity = -1f;
+        for (int i = 0; i < thrusterDustRemainders.Length; i++)
+        {
+            Vector3 nozzle = visuals.TransformPoint(ThrusterPosition(i));
+            if (!TryFindDustGround(nozzle, dustRange + 3f, out RaycastHit ground))
+            {
+                thrusterDustRemainders[i] = 0f;
+                continue;
+            }
+            float proximity = 1f - Mathf.Clamp01((nozzle.y - ground.point.y) / dustRange);
+            closestProximity = Mathf.Max(closestProximity, proximity);
+            bool landing = Time.time - lastDescentTime < 0.15f || nozzle.y - ground.point.y < 0.5f;
+            thrusterDustRemainders[i] += (landing ? 140f : 70f) * proximity * Time.deltaTime;
+            int count = Mathf.FloorToInt(thrusterDustRemainders[i]);
+            thrusterDustRemainders[i] -= count;
+            for (int j = 0; j < count; j++)
+            {
+                Vector2 spread = UnityEngine.Random.insideUnitCircle;
+                Vector3 outward = Vector3.ProjectOnPlane(
+                    transform.right * spread.x + transform.forward * spread.y, ground.normal);
+                ParticleSystem.EmitParams particle = new ParticleSystem.EmitParams
+                {
+                    position = ground.point + ground.normal * 0.12f + outward * ThrusterWidth() * 0.4f,
+                    velocity = outward * UnityEngine.Random.Range(2f, 4f) + ground.normal * 0.15f,
+                    startSize = 0.2f,
+                    startLifetime = 1f
+                };
+                hoverDust.Emit(particle, 1);
+            }
+        }
+        if (closestProximity >= 0f)
+        {
+            float multiplier = Mathf.Lerp(10f, 25f, closestProximity);
+            if (!Mathf.Approximately(multiplier, starshipDustSizeMultiplier))
+            {
+                starshipDustSizeMultiplier = multiplier;
+                float slope = multiplier - 1f;
+                starshipDustSizeCurve.MoveKey(0, new Keyframe(0f, 1f, slope, slope));
+                starshipDustSizeCurve.MoveKey(1, new Keyframe(1f, multiplier, slope, slope));
+                ParticleSystem.SizeOverLifetimeModule size = hoverDust.sizeOverLifetime;
+                size.size = new ParticleSystem.MinMaxCurve(1f, starshipDustSizeCurve);
+            }
+        }
+    }
+
+    private bool TryFindDustGround(Vector3 sample, float rayDistance, out RaycastHit ground)
+    {
+        int hitCount = Physics.RaycastNonAlloc(sample + Vector3.up * 3f, Vector3.down,
+            dustGroundHits, rayDistance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        ground = default;
+        bool found = false;
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit hit = dustGroundHits[i];
+            if ((isStarship && hit.point.y > sample.y + 0.5f
+                    && hit.collider.GetComponent<UnevenGround>() == null && !(hit.collider is TerrainCollider))
+                || hit.collider.GetComponentInParent<Vehicle>() != null
+                || hit.collider.GetComponentInParent<PlayerInteraction>() != null
+                || hit.collider.GetComponentInParent<WorldPickup>() != null)
+                continue;
+            if (!found || hit.distance < ground.distance)
+            {
+                ground = hit;
+                found = true;
+            }
+        }
+        return found;
     }
 
     public HostInventoryStore.SavedVehicle CreateSave()
@@ -1462,9 +1807,19 @@ public sealed class Vehicle : NetworkBehaviour
             powerQuality = powerQuality.Value,
             powerEnergyUsed = powerEnergyUsed.Value,
             chassisDamage = chassisDamage.Value,
+            starterCubesGranted = true,
             isOn = poweredOn.Value,
+            extraEngineSlots = new List<HostInventoryStore.SavedEngineSlot>(),
             extraPowerSlots = new List<HostInventoryStore.SavedPowerSlot>()
         };
+        foreach (InventorySlot slot in extraEngineSlots)
+            state.extraEngineSlots.Add(new HostInventoryStore.SavedEngineSlot
+            {
+                installed = slot.Count > 0,
+                quality = slot.Quality,
+                speed = slot.Speed,
+                experimentPoints = slot.ExperimentPoints
+            });
         foreach (InventorySlot slot in extraPowerSlots)
             state.extraPowerSlots.Add(new HostInventoryStore.SavedPowerSlot
             {
@@ -1494,12 +1849,51 @@ public sealed class Vehicle : NetworkBehaviour
         return state;
     }
 
+    internal void InstallStartingCubes(HostInventoryStore.SavedVehicle state)
+    {
+        state.starterCubesGranted = true;
+        if (isFreightBarge) return;
+        if (!state.engineInstalled)
+        {
+            state.engineInstalled = true;
+            state.engineQuality = 0;
+            state.engineSpeed = 0;
+            state.engineExperimentPoints = 0;
+        }
+        if (state.extraEngineSlots == null) state.extraEngineSlots = new List<HostInventoryStore.SavedEngineSlot>();
+        while (state.extraEngineSlots.Count < engineSlotCount - 1) state.extraEngineSlots.Add(default);
+        for (int i = 0; i < state.extraEngineSlots.Count; i++)
+            if (!state.extraEngineSlots[i].installed)
+                state.extraEngineSlots[i] = new HostInventoryStore.SavedEngineSlot { installed = true };
+        if (!state.powerInstalled)
+        {
+            state.powerInstalled = true;
+            state.powerRechargeable = true;
+            state.powerQuality = 0;
+            state.powerEnergyUsed = 0f;
+        }
+        if (state.extraPowerSlots == null) state.extraPowerSlots = new List<HostInventoryStore.SavedPowerSlot>();
+        while (state.extraPowerSlots.Count < powerSlotCount - 1) state.extraPowerSlots.Add(default);
+        for (int i = 0; i < state.extraPowerSlots.Count; i++)
+            if (!state.extraPowerSlots[i].installed)
+                state.extraPowerSlots[i] = new HostInventoryStore.SavedPowerSlot { installed = true, rechargeable = true };
+    }
+
     public void ApplySave(HostInventoryStore.SavedVehicle state)
     {
         engineInstalled.Value = state.engineInstalled;
         engineQuality.Value = state.engineQuality;
         engineSpeed.Value = state.engineSpeed;
         engineExperimentPoints.Value = state.engineExperimentPoints;
+        InitializeExtraEngineSlots();
+        for (int i = 0; i < extraEngineSlots.Count; i++)
+        {
+            HostInventoryStore.SavedEngineSlot slot = state.extraEngineSlots != null && i < state.extraEngineSlots.Count
+                ? state.extraEngineSlots[i] : default;
+            extraEngineSlots[i] = slot.installed
+                ? new InventorySlot("engine_cube", "Engine Cube", 1, slot.quality, slot.speed, slot.experimentPoints)
+                : default;
+        }
         powerInstalled.Value = state.powerInstalled;
         powerRechargeable.Value = state.powerRechargeable;
         powerQuality.Value = state.powerQuality;
@@ -1522,6 +1916,22 @@ public sealed class Vehicle : NetworkBehaviour
                 item.speed, item.experimentPoints, item.conductivity, item.energyUsed,
                 item.potentialEnergy, item.coldResistance, item.decayResistance, item.entangleResistance));
         vehicleStateSavePending = false;
+    }
+
+    private void InitializeExtraEngineSlots()
+    {
+        while (extraEngineSlots.Count < engineSlotCount - 1) extraEngineSlots.Add(default);
+        while (extraEngineSlots.Count > engineSlotCount - 1) extraEngineSlots.RemoveAt(extraEngineSlots.Count - 1);
+    }
+
+    private bool HasAllSavedEngines(HostInventoryStore.SavedVehicle state)
+    {
+        if (!state.engineInstalled) return false;
+        if (engineSlotCount == 1) return true;
+        if (state.extraEngineSlots == null || state.extraEngineSlots.Count != engineSlotCount - 1) return false;
+        foreach (HostInventoryStore.SavedEngineSlot slot in state.extraEngineSlots)
+            if (!slot.installed) return false;
+        return true;
     }
 
     private void InitializeExtraPowerSlots()
@@ -1581,14 +1991,14 @@ public sealed class Vehicle : NetworkBehaviour
 
     public bool TryToggleWarningLights(ulong requesterId)
     {
-        if (!canTowBarge || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
+        if (!CanToggleWarningLights || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
         warningLightsOn.Value = !warningLightsOn.Value;
         return true;
     }
 
     public bool TryMount(PlayerInteraction player)
     {
-        if (isFreightBarge || !IsServer || !IsReady || IsOccupied) return false;
+        if (isFreightBarge || !IsServer || !IsReady || IsOccupied || (isStarship && !IsLanded())) return false;
         riderId.Value = player.NetworkObjectId;
         return true;
     }
@@ -1603,6 +2013,39 @@ public sealed class Vehicle : NetworkBehaviour
         bool saved = TrySave(CreateSave());
         riderId.Value = NoRider;
         return saved;
+    }
+
+    public bool IsLanded()
+    {
+        if (TryGetFlightGroundHeight(transform.position, out float height)
+            && Mathf.Abs(transform.position.y - height) <= 0.25f) return true;
+        UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
+        Collider ground = terrain != null ? terrain.GetComponent<Collider>() : null;
+        if (ground == null || bodyCollider == null) return false;
+        Physics.SyncTransforms();
+        Vector3 halfExtents = Vector3.Scale(bodyCollider.size, geometry.lossyScale) * 0.5f;
+        foreach (RaycastHit hit in Physics.BoxCastAll(bodyCollider.bounds.center, halfExtents,
+            Vector3.down, transform.rotation, 0.25f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            if (hit.collider == ground) return true;
+        return false;
+    }
+
+    public bool TryGetFlightGroundHeight(Vector3 position, out float height)
+    {
+        UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
+        Collider ground = terrain != null ? terrain.GetComponent<Collider>() : null;
+        if (ground != null)
+        {
+            Bounds bounds = ground.bounds;
+            Vector3 origin = new Vector3(position.x, bounds.max.y + 1f, position.z);
+            if (ground.Raycast(new Ray(origin, Vector3.down), out RaycastHit hit, bounds.size.y + 2f))
+            {
+                height = hit.point.y;
+                return true;
+            }
+        }
+        height = 0f;
+        return false;
     }
 
     private void OnRiderChanged(ulong previous, ulong current)
@@ -1863,9 +2306,10 @@ public sealed class Vehicle : NetworkBehaviour
             if (!IsBlockingCollider(hit.collider, rider)) continue;
             if (hit.distance == 0f)
             {
-                Physics.ComputePenetration(bodyCollider, position, rotation,
+                bool alreadyPenetrating = Physics.ComputePenetration(bodyCollider, position, rotation,
                     hit.collider, hit.collider.transform.position, hit.collider.transform.rotation,
                     out _, out float currentDepth);
+                if (alreadyPenetrating && IsAscendingOutOfGround(hit.collider, movement)) continue;
                 bool penetratesAhead = Physics.ComputePenetration(bodyCollider,
                     position + direction * Mathf.Min(distance, clearance), rotation,
                     hit.collider, hit.collider.transform.position, hit.collider.transform.rotation,
@@ -1903,14 +2347,15 @@ public sealed class Vehicle : NetworkBehaviour
         foreach (Collider obstacle in overlaps)
         {
             if (!IsBlockingCollider(obstacle, rider)) continue;
-            if (Physics.ComputePenetration(bodyCollider, position, rotation,
+            if (!Physics.ComputePenetration(bodyCollider, position, rotation,
                     obstacle, obstacle.transform.position, obstacle.transform.rotation,
-                    out _, out float newDepth)
-                && (!Physics.ComputePenetration(bodyCollider, previousGeometryPosition, rotation,
-                        obstacle, obstacle.transform.position, obstacle.transform.rotation,
-                        out _, out float previousDepth)
-                    || newDepth > previousDepth + 0.001f))
-                return false;
+                    out _, out float newDepth)) continue;
+            bool alreadyPenetrating = Physics.ComputePenetration(bodyCollider, previousGeometryPosition, rotation,
+                obstacle, obstacle.transform.position, obstacle.transform.rotation,
+                out _, out float previousDepth);
+            if (alreadyPenetrating && IsAscendingOutOfGround(obstacle, rider.transform.position - previousPosition))
+                continue;
+            if (!alreadyPenetrating || newDepth > previousDepth + 0.001f) return false;
         }
         return true;
     }
@@ -1919,6 +2364,13 @@ public sealed class Vehicle : NetworkBehaviour
     {
         float footOffset = rider.height * 0.5f - rider.center.y;
         return rider.transform.position - Vector3.up * footOffset + Vector3.up * currentHoverHeight;
+    }
+
+    private bool IsAscendingOutOfGround(Collider obstacle, Vector3 movement)
+    {
+        // Mesh penetration depths can increase while a large hull moves away from uneven ground.
+        return isStarship && movement.y > 0f && movement.x == 0f && movement.z == 0f
+            && (obstacle.GetComponent<UnevenGround>() != null || obstacle is TerrainCollider);
     }
 
     private bool IsBlockingCollider(Collider obstacle, CharacterController rider)
@@ -1935,7 +2387,7 @@ public sealed class Vehicle : NetworkBehaviour
     public Vector3 GetMountPosition()
     {
         Vector3 position = parkedPosition.Value;
-        if (TryGetGroundHeight(position, out float groundHeight)) position.y = groundHeight;
+        if (!isStarship && TryGetGroundHeight(position, out float groundHeight)) position.y = groundHeight;
         return position + Vector3.up;
     }
 
@@ -2053,9 +2505,12 @@ public sealed class Vehicle : NetworkBehaviour
     {
         cargo.OnListChanged -= OnCargoChanged;
         cargo.Dispose();
+        extraEngineSlots.Dispose();
         extraPowerSlots.Dispose();
         if (material != null) Destroy(material);
         if (hitchMaterial != null) Destroy(hitchMaterial);
+        if (thrusterMaterial != null) Destroy(thrusterMaterial);
+        if (exhaustMaterial != null) Destroy(exhaustMaterial);
         if (damageSmokeMaterial != null) Destroy(damageSmokeMaterial);
         if (brakeLightMaterial != null) Destroy(brakeLightMaterial);
         if (reverseLightMaterial != null) Destroy(reverseLightMaterial);
