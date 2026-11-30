@@ -22,8 +22,8 @@ larger on every side than the matching ship: Scout 14 x 18 m, Freighter 18 x
 22 m, Interceptor 15 x 17 m and Destroyer 30 x 90 m. Spawn a ship at the
 starport terminal; it uses an available matching pad. A ship above a pad or an
 obstacle on it blocks spawning there; the terminal reports when all three are
-blocked. A starship's rechargeable cubes charge only while it is landed and
-fits within its own currently authorized starport pad.
+blocked. A starship's rechargeable cubes charge only while it is stationary,
+landed and fits within its own currently authorized starport pad.
 Each pad has a Ship Storage terminal with a light cube and nameplate above it.
 To store your landed, unoccupied starship, switch off its power, headlights,
 and navigation lights, then select and click the terminal within the action circle. Newly
@@ -41,12 +41,13 @@ When a starship without clearance is on or above a pad, its corner lights flash
 red for everyone, even if another ship is cleared for that pad. The red warning
 ends when the unauthorized ship leaves. Ship power and pilot occupancy do not
 affect the lights.
+Unused starport pad lights continuously flash white.
 While piloting a starship, press C or select Communications to request a pad
 from the nearest starport at any distance. An available matching pad is reserved
 and its corner landing lights flash green for everyone until the cleared ship
 lands, then flash yellow while it remains landed. The lights return to green
-if it takes off, unless an unauthorized ship is on or above the pad, which
-always makes them flash red.
+if it takes off, unless a ground vehicle or unauthorized ship is on or above
+the pad, which always makes them flash red.
 Once the current pilot has requested a pad and been assigned one, Request a
 different landing pad becomes available. A new pilot must first request the
 ship's existing clearance before changing it. If no alternative is available,
@@ -64,13 +65,17 @@ integrity until it is destroyed. Enforcement stops when the ship leaves the
 area or receives clearance for its starport pad. Scheduled shuttles are exempt.
 Pilot attribution and penalty timers are session-only; saved credits and ship
 damage persist.
+Driving a ground vehicle on a shuttleport or starport pad also incurs a
+100-credit fine after five seconds, repeating every five seconds until the
+driver leaves the pad or exits the vehicle.
 While a player pilots an airborne starship with navigation lights off, the host
 warns them and fines them 500 credits after five seconds, then every five
 seconds until they switch the lights on or land. The timer resets when the
 violation ends or the pilot changes; unoccupied ships and scheduled shuttles
 are not fined. These fines can occur alongside unauthorized landing fines.
-Shuttleport landing lights flash red whenever a player starship is on or above
-the pad, taking priority over the scheduled shuttle's white landing lights.
+Shuttleport landing lights flash continuously, turning red whenever a player
+vehicle or starship is on or above the pad; otherwise they flash white. Each
+square shuttleport tile is five meters wider than the shuttle's length.
 
 The day/night cycle lasts ten real minutes: five minutes of day followed by
 five minutes of night. Sunrise and sunset each fade over 30 seconds.
@@ -93,7 +98,9 @@ fully charged rechargeable power cube in every power slot. The unpowered HM-77
 has no accessible engine or power slots and receives no cubes.
 Vehicles are saved by the host alongside the original scene vehicles; restored
 vehicles keep their saved power slots. Installed rechargeable cubes charge from empty to full in two minutes
-while the entire vehicle footprint is over the tile at ground/hover height.
+while the stationary vehicle's entire footprint is over the tile at ground/hover height.
+Garage, delivery and starport charging pauses during movement or turning and
+resumes after the vehicle has been still for a quarter of a second.
 Starships cannot charge at vehicle garages or delivery recharge tiles.
 They charge even while the vehicle is on; the garage supplies their operating
 power while they charge. Regular power cubes do not recharge. Charge state and

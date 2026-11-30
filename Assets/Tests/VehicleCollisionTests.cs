@@ -981,6 +981,26 @@ public class VehicleCollisionTests
     }
 
     [Test]
+    public void RechargeRequiresAStationaryPoseAndResetsAfterMovement()
+    {
+        MethodInfo stationary = vehicleType.GetMethod("IsStationaryForRecharge",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        Vector3 position = origin;
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 0f, 10d }), Is.False);
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 0f, 10.24d }), Is.False);
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 0f, 10.25d }), Is.True);
+
+        position += Vector3.right;
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 0f, 11d }), Is.False);
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 0f, 11.25d }), Is.True);
+        position += Vector3.up;
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 0f, 12d }), Is.False);
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 0f, 12.25d }), Is.True);
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 10f, 13d }), Is.False);
+        Assert.That((bool)stationary.Invoke(vehicle, new object[] { position, 10f, 13.25d }), Is.True);
+    }
+
+    [Test]
     public void GarageChargesOnlyRechargeableCubesAndPreservesTheirTypes()
     {
         Assert.That((bool)vehicleType.GetMethod("ConfigurePowerSlots").Invoke(vehicle, new object[] { 3 }), Is.True);

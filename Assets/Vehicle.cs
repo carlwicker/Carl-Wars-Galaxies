@@ -21,6 +21,7 @@ public sealed class Vehicle : NetworkBehaviour
     private const float IdleEnergyPerSecond = 0.00625f;
     private const float EnergyPerMeter = 0.000625f;
     private const float EnergySaveInterval = 5f;
+    private const double RechargeStationaryDelay = 0.25;
     private const float StarshipAudioMaxDistance = ThrusterEffects.AudioMaxDistance;
     private const float HitchExtension = 2.5f;
     private const float WarningFlashDuration = 0.15f;
@@ -138,6 +139,10 @@ public sealed class Vehicle : NetworkBehaviour
     private bool vehicleStateSavePending;
     private bool hasRiderSample;
     private Vector3 previousRiderPosition;
+    private bool hasRechargePoseSample;
+    private Vector3 previousRechargePosition;
+    private float previousRechargeYaw;
+    private double lastRechargeMovementTime;
     private ulong recentlyDetachedBargeId = NoRider;
     private bool destroyed;
     private bool despawnDestroyedOnUpdate;
@@ -635,6 +640,7 @@ public sealed class Vehicle : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         navigationLightFines.Reset();
+        hasRechargePoseSample = false;
         if (IsServer)
         {
             if (NetworkManager != null && NetworkManager.ShutdownInProgress && IsOccupied
@@ -765,6 +771,7 @@ public sealed class Vehicle : NetworkBehaviour
             && restoringInventory.IsLocationRestorePending)
         {
             hasRiderSample = false;
+            hasRechargePoseSample = false;
             transform.SetPositionAndRotation(parkedPosition.Value, Quaternion.Euler(0f, parkedYaw.Value, 0f));
             return;
         }
@@ -846,7 +853,8 @@ public sealed class Vehicle : NetworkBehaviour
             bool repairing = false;
             bool hasRechargeablePower = (powerInstalled.Value && powerRechargeable.Value)
                 || HasExtraRechargeablePower();
-            bool canRechargePower = hasRechargeablePower && CanRechargePower();
+            bool stationary = IsStationaryForRecharge(transform.position, transform.eulerAngles.y, Time.timeAsDouble);
+            bool canRechargePower = hasRechargeablePower && stationary && CanRechargePower();
             if (canRechargePower || chassisDamage.Value > 0f)
             {
                 foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
@@ -1133,6 +1141,19 @@ public sealed class Vehicle : NetworkBehaviour
     private bool CanRechargePower()
     {
         return !isStarship || IsLanded();
+    }
+
+    private bool IsStationaryForRecharge(Vector3 position, float yaw, double now)
+    {
+        if (!hasRechargePoseSample || position != previousRechargePosition
+            || Mathf.Abs(Mathf.DeltaAngle(previousRechargeYaw, yaw)) > 0.001f)
+        {
+            lastRechargeMovementTime = now;
+            previousRechargePosition = position;
+            previousRechargeYaw = yaw;
+        }
+        hasRechargePoseSample = true;
+        return now - lastRechargeMovementTime >= RechargeStationaryDelay;
     }
 
     private void ConsumeEnergy(float elapsed, float distanceTravelled, bool charging)

@@ -28,7 +28,6 @@ public sealed class StarportEnvironment : MonoBehaviour
         public Material StrobeMaterial;
         public readonly Light[] Strobes = new Light[4];
         public bool Lit;
-        public bool Occupied;
         public bool Cleared;
         public bool Landed;
         public bool Unauthorized;
@@ -448,7 +447,7 @@ public sealed class StarportEnvironment : MonoBehaviour
             foreach (NetworkObject networkObject in manager.SpawnManager.SpawnedObjectsList)
             {
                 Vehicle vehicle = networkObject.GetComponent<Vehicle>();
-                if (vehicle != null) MarkStarship(vehicle);
+                if (vehicle != null) MarkVehicle(vehicle);
             }
         }
         if (terminal != null)
@@ -461,22 +460,20 @@ public sealed class StarportEnvironment : MonoBehaviour
     {
         foreach (LandingPad pad in pads)
         {
-            pad.Occupied = false;
             pad.Landed = false;
             pad.Unauthorized = false;
         }
     }
 
-    private void MarkStarship(Vehicle vehicle)
+    private void MarkVehicle(Vehicle vehicle)
     {
-        if (!vehicle.IsReady || !vehicle.IsStarship) return;
+        if (!vehicle.IsReady) return;
         Vector3 local = transform.InverseTransformPoint(vehicle.transform.position);
         for (int i = 0; i < pads.Count; i++)
         {
             LandingPad pad = pads[i];
             if (!ContainsPoint(pad, local)) continue;
-            pad.Occupied = true;
-            if (terminal == null || !terminal.HasLandingClearance(i, vehicle.NetworkObjectId))
+            if (!vehicle.IsStarship || terminal == null || !terminal.HasLandingClearance(i, vehicle.NetworkObjectId))
                 pad.Unauthorized = true;
             else if (vehicle.IsLanded())
                 pad.Landed = true;
@@ -485,9 +482,9 @@ public sealed class StarportEnvironment : MonoBehaviour
 
     private void RefreshLandingStrobes(double time)
     {
+        bool lit = ShuttlePort.StrobesShouldBeLit(time);
         foreach (LandingPad pad in pads)
         {
-            bool lit = ShuttlePort.StrobesShouldBeLit(pad.Occupied || pad.Cleared, time);
             Color color = pad.Unauthorized ? Color.red
                 : pad.Cleared ? (pad.Landed ? Color.yellow : Color.green) : Color.white;
             if (lit == pad.Lit && color == pad.StrobeColor) continue;

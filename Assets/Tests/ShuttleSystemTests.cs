@@ -264,7 +264,7 @@ public class ShuttleSystemTests
     }
 
     [UnityTest]
-    public IEnumerator ShuttleportStrobesWarnForPlayerShipsAndRemainWhiteForShuttles()
+    public IEnumerator ShuttleportStrobesAlwaysBlinkAndWarnForPlayerVehicles()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
@@ -291,65 +291,66 @@ public class ShuttleSystemTests
             ((Behaviour)ship).enabled = false;
             MethodInfo unauthorizedPad = portType.GetMethod("FindUnauthorizedPad",
                 BindingFlags.NonPublic | BindingFlags.Instance);
-            MethodInfo warningShip = portType.GetMethod("IsPlayerStarshipOverPad",
+            MethodInfo warningVehicle = portType.GetMethod("IsPlayerVehicleOverPad",
                 BindingFlags.NonPublic | BindingFlags.Instance);
             FieldInfo starship = vehicleType.GetField("isStarship", BindingFlags.NonPublic | BindingFlags.Instance);
             object ready = vehicleType.GetField("ready", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(ship);
             shipObject.transform.position = ports[0].transform.TransformPoint(0f, 0f, 0f);
             Assert.That(unauthorizedPad.Invoke(ports[0], new object[] { ship }), Is.EqualTo(0));
             Assert.That(unauthorizedPad.Invoke(ports[1], new object[] { ship }), Is.EqualTo(-1));
-            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.False);
             starship.SetValue(ship, true);
-            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.False);
             ready.GetType().GetProperty("Value").SetValue(ready, true);
-            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.True);
-            Assert.That(warningShip.Invoke(ports[1], new object[] { ship }), Is.False);
-            shipObject.transform.position = ports[0].transform.TransformPoint(25f, 300f, 0f);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.True);
+            Assert.That(warningVehicle.Invoke(ports[1], new object[] { ship }), Is.False);
+            shipObject.transform.position = ports[0].transform.TransformPoint(8.5f, 300f, 0f);
             Assert.That(unauthorizedPad.Invoke(ports[0], new object[] { ship }), Is.EqualTo(0));
-            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.True);
-            shipObject.transform.position = ports[0].transform.TransformPoint(25.1f, 300f, 0f);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.True);
+            shipObject.transform.position = ports[0].transform.TransformPoint(8.51f, 300f, 0f);
             Assert.That(unauthorizedPad.Invoke(ports[0], new object[] { ship }), Is.EqualTo(-1));
-            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.False);
+            shipObject.transform.position = ports[0].transform.TransformPoint(0f, 0f, -8.5f);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.True);
+            shipObject.transform.position = ports[0].transform.TransformPoint(0f, 0f, -8.51f);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.False);
             shipObject.transform.position = ports[0].transform.position;
             starship.SetValue(ship, false);
-            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
+            Assert.That(warningVehicle.Invoke(ports[0], new object[] { ship }), Is.True);
             foreach (Component port in ports)
             {
+                MeshFilter tile = port.GetComponentInChildren<MeshFilter>();
+                Assert.That(tile.sharedMesh.bounds.size.x, Is.EqualTo(17f).Within(0.001f));
+                Assert.That(tile.sharedMesh.bounds.size.z, Is.EqualTo(17f).Within(0.001f));
                 for (int i = 1; i <= 4; i++)
                 {
                     Transform cube = port.transform.Find($"Landing Strobe {i}");
                     Assert.That(cube, Is.Not.Null);
+                    Assert.That(Mathf.Abs(cube.localPosition.x) + cube.localScale.x * 0.5f,
+                        Is.EqualTo(8.5f).Within(0.001f));
+                    Assert.That(Mathf.Abs(cube.localPosition.z) + cube.localScale.z * 0.5f,
+                        Is.EqualTo(8.5f).Within(0.001f));
                     Assert.That(cube.GetComponent<Collider>(), Is.Null);
                     Assert.That(cube.GetComponent<Light>(), Is.Not.Null);
                 }
             }
 
-            Vector3 overFirst = ports[0].transform.position + Vector3.up * 50f;
-            update.Invoke(ports[0], new object[] { true, overFirst, false, 0d });
-            update.Invoke(ports[1], new object[] { true, overFirst, false, 0d });
+            update.Invoke(ports[0], new object[] { false, 0d });
+            update.Invoke(ports[1], new object[] { false, 0d });
             AssertPadStrobes(ports[0], true);
-            AssertPadStrobes(ports[1], false);
-            update.Invoke(ports[0], new object[] { true, overFirst, false, 0.3d });
-            AssertPadStrobes(ports[0], false);
-            update.Invoke(ports[0], new object[] { true, overFirst, false, 0.4d });
-            AssertPadStrobes(ports[0], true);
-            update.Invoke(ports[0], new object[] { true, overFirst, true, 0.4d });
-            AssertPadStrobes(ports[0], true, Color.red);
-            update.Invoke(ports[0], new object[] { true, overFirst, true, 0.3d });
-            AssertPadStrobes(ports[0], false, Color.red);
-            update.Invoke(ports[0], new object[] { false, overFirst, true, 0.4d });
-            AssertPadStrobes(ports[0], true, Color.red);
-            update.Invoke(ports[0], new object[] { true, overFirst, false, 0.4d });
-            AssertPadStrobes(ports[0], true);
-            update.Invoke(ports[0], new object[] { false, overFirst, false, 0.4d });
-            AssertPadStrobes(ports[0], false);
-
-            Vector3 edge = ports[1].transform.TransformPoint(25f, 50f, 0f);
-            update.Invoke(ports[1], new object[] { true, edge, false, 0d });
             AssertPadStrobes(ports[1], true);
-            Vector3 outside = ports[1].transform.TransformPoint(25.1f, 50f, 0f);
-            update.Invoke(ports[1], new object[] { true, outside, false, 0d });
-            AssertPadStrobes(ports[1], false);
+            update.Invoke(ports[0], new object[] { false, 0.3d });
+            AssertPadStrobes(ports[0], false);
+            update.Invoke(ports[0], new object[] { false, 0.4d });
+            AssertPadStrobes(ports[0], true);
+            update.Invoke(ports[0], new object[] { true, 0.4d });
+            AssertPadStrobes(ports[0], true, Color.red);
+            update.Invoke(ports[0], new object[] { true, 0.3d });
+            AssertPadStrobes(ports[0], false, Color.red);
+            update.Invoke(ports[0], new object[] { true, 0.4d });
+            AssertPadStrobes(ports[0], true, Color.red);
+            update.Invoke(ports[0], new object[] { false, 0.4d });
+            AssertPadStrobes(ports[0], true);
         }
         finally
         {

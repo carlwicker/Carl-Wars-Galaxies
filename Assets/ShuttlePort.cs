@@ -7,9 +7,9 @@ using UnityEngine;
 public sealed class ShuttlePort : NetworkBehaviour
 {
     internal const float LandingStrobeSize = 0.6f;
-    private const float TileSize = 50f;
+    private const float TileSize = ScheduledShuttle.HullLength + 5f;
     private const int TileSegments = 40;
-    private const float StrobeOffset = 21f;
+    private const float StrobeOffset = (TileSize - LandingStrobeSize) * 0.5f;
     [SerializeField, Range(0, 1)] private int portIndex;
     [SerializeField] private string portName = "Shuttleport";
 
@@ -54,11 +54,8 @@ public sealed class ShuttlePort : NetworkBehaviour
 
     private void Update()
     {
-        ScheduledShuttle shuttle = ScheduledShuttle.Instance;
-        bool shuttlePresent = shuttle != null && shuttle.IsSpawned;
         double clock = IsSpawned && NetworkManager != null ? NetworkManager.ServerTime.Time : Time.time;
-        UpdateLandingStrobes(shuttlePresent, shuttlePresent ? shuttle.transform.position : Vector3.zero,
-            HasPlayerStarshipOverPad(), clock);
+        UpdateLandingStrobes(HasPlayerVehicleOverPad(), clock);
         if (IsServer && IsSpawned && ground != null)
             landingPenalties.Update(NetworkManager, clock, findUnauthorizedPad);
     }
@@ -78,21 +75,21 @@ public sealed class ShuttlePort : NetworkBehaviour
         return IsOverPad(transform.InverseTransformPoint(position), TileSize * 0.5f);
     }
 
-    private bool HasPlayerStarshipOverPad()
+    private bool HasPlayerVehicleOverPad()
     {
         NetworkManager manager = NetworkManager.Singleton;
         if (manager == null || !manager.IsListening || manager.SpawnManager == null) return false;
         foreach (NetworkObject networkObject in manager.SpawnManager.SpawnedObjectsList)
         {
-            Vehicle ship = networkObject.GetComponent<Vehicle>();
-            if (IsPlayerStarshipOverPad(ship)) return true;
+            Vehicle vehicle = networkObject.GetComponent<Vehicle>();
+            if (IsPlayerVehicleOverPad(vehicle)) return true;
         }
         return false;
     }
 
-    private bool IsPlayerStarshipOverPad(Vehicle ship)
+    private bool IsPlayerVehicleOverPad(Vehicle vehicle)
     {
-        return ship != null && ship.IsReady && ship.IsStarship && IsShipOverPad(ship.transform.position);
+        return vehicle != null && vehicle.IsReady && IsShipOverPad(vehicle.transform.position);
     }
 
     public bool TryGetLandingPosition(out Vector3 position)
@@ -249,10 +246,10 @@ public sealed class ShuttlePort : NetworkBehaviour
         return Mathf.Abs(localPosition.x) <= halfSize && Mathf.Abs(localPosition.z) <= halfSize;
     }
 
-    internal static bool StrobesShouldBeLit(bool occupied, double clock)
+    internal static bool StrobesShouldBeLit(double clock)
     {
         float phase = Mathf.Repeat((float)clock, 1.4f);
-        return occupied && (phase < 0.22f || (phase >= 0.38f && phase < 0.6f));
+        return phase < 0.22f || (phase >= 0.38f && phase < 0.6f);
     }
 
     internal static void SetStrobes(Material material, Light[] lights, bool lit, Color color)
@@ -266,12 +263,11 @@ public sealed class ShuttlePort : NetworkBehaviour
             }
     }
 
-    private void UpdateLandingStrobes(bool shuttlePresent, Vector3 shuttlePosition, bool playerShipOverPad, double clock)
+    private void UpdateLandingStrobes(bool playerVehicleOverPad, double clock)
     {
         if (strobeMaterial == null) return;
-        bool shuttleOverPad = shuttlePresent && IsShipOverPad(shuttlePosition);
-        bool lit = StrobesShouldBeLit(shuttleOverPad || playerShipOverPad, clock);
-        Color color = playerShipOverPad ? Color.red : Color.white;
+        bool lit = StrobesShouldBeLit(clock);
+        Color color = playerVehicleOverPad ? Color.red : Color.white;
         if (lit == strobesLit && color == strobeColor) return;
         strobesLit = lit;
         strobeColor = color;

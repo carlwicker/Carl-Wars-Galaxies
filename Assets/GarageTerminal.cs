@@ -144,6 +144,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
         body.name = starport ? "Starship spawn terminal" : "Vehicle spawn terminal";
         body.transform.SetParent(transform, false);
+        if (starport) body.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
         Vector3 terminalPosition = TerminalPosition;
         if (TryGroundHeight(terminalPosition, out float terminalHeight))
             terminalPosition.y = terminalHeight;
@@ -722,7 +723,7 @@ internal sealed class LandingPenaltyTracker
             if (networkObject.TryGetComponent(out PlayerInventory player)
                 && !string.IsNullOrWhiteSpace(player.AuthenticatedPlayerId))
                 onlinePlayers[player.AuthenticatedPlayerId] = player;
-            if (networkObject.TryGetComponent(out Vehicle ship) && ship.IsReady && ship.IsStarship)
+            if (networkObject.TryGetComponent(out Vehicle ship) && ShouldTrackVehicleForPadFine(ship))
                 penaltyShips.Add(ship);
         }
 
@@ -743,6 +744,7 @@ internal sealed class LandingPenaltyTracker
                 unauthorizedStays[shipId] = stay;
                 if (player != null && player.IsReady) player.WarnUnauthorizedLanding();
             }
+            if (player == null && !ship.IsStarship) continue;
             LandingPenalty penalty = GetLandingPenalty(now, stay.NextPenalty, stay.NextAttempt,
                 player != null, player != null && player.IsReady);
             if (penalty == LandingPenalty.None) continue;
@@ -757,6 +759,11 @@ internal sealed class LandingPenaltyTracker
         foreach (ulong shipId in unauthorizedStays.Keys)
             if (!activeUnauthorizedShips.Contains(shipId)) expiredUnauthorizedShips.Add(shipId);
         foreach (ulong shipId in expiredUnauthorizedShips) unauthorizedStays.Remove(shipId);
+    }
+
+    internal static bool ShouldTrackVehicleForPadFine(Vehicle vehicle)
+    {
+        return vehicle != null && vehicle.IsReady && (vehicle.IsStarship || vehicle.IsOccupied);
     }
 
     private static UnauthorizedStay GetUnauthorizedStay(

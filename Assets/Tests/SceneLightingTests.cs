@@ -44,7 +44,7 @@ public class SceneLightingTests
     }
 
     [UnityTest]
-    public IEnumerator StarportCreatesUnlitLandingMarkersAndWalkingNpcs()
+    public IEnumerator StarportCreatesFlashingLandingMarkersAndWalkingNpcs()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
@@ -75,7 +75,6 @@ public class SceneLightingTests
                 {
                     Light light = lamp.GetComponent<Light>();
                     Assert.That(light, Is.Not.Null);
-                    Assert.That(light.enabled, Is.False);
                     Assert.That(light.color, Is.EqualTo(Color.white));
                     Assert.That(lamp.GetComponent<Collider>(), Is.Null);
                     Vector3 offset = lamp.localPosition - bounds.center;
@@ -113,6 +112,19 @@ public class SceneLightingTests
                 AssertNameplateAboveLight(terminal.Find("Pad terminal nameplate"), terminalLight);
             }
             Assert.That(footprints.Count, Is.EqualTo(12));
+            Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
+            Component environment = starport.GetComponent(environmentType);
+            environmentType.GetMethod("ClearPadOccupancy", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(environment, null);
+            MethodInfo refresh = environmentType.GetMethod("RefreshLandingStrobes",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            foreach (double time in new[] { 0d, 0.3d, 0.4d })
+            {
+                refresh.Invoke(environment, new object[] { time });
+                foreach (string id in ids)
+                for (int number = 1; number <= 3; number++)
+                    AssertPadLights(starport.transform.Find($"{id} Landing Pad {number}"), time != 0.3d);
+            }
             GameObject referenceCapsule = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             Mesh capsuleMesh = referenceCapsule.GetComponent<MeshFilter>().sharedMesh;
             Object.Destroy(referenceCapsule);
@@ -140,7 +152,7 @@ public class SceneLightingTests
     }
 
     [UnityTest]
-    public IEnumerator StarportStrobesWarnForShipsWithoutClearance()
+    public IEnumerator StarportStrobesWarnForVehiclesAndShipsWithoutClearance()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
@@ -152,7 +164,7 @@ public class SceneLightingTests
             Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
             Component environment = starport.GetComponent(environmentType);
             MethodInfo clear = environmentType.GetMethod("ClearPadOccupancy", BindingFlags.Instance | BindingFlags.NonPublic);
-            MethodInfo mark = environmentType.GetMethod("MarkStarship", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo mark = environmentType.GetMethod("MarkVehicle", BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo refresh = environmentType.GetMethod("RefreshLandingStrobes", BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo setClearance = environmentType.GetMethod("SetPadClearance", BindingFlags.Instance | BindingFlags.NonPublic);
             Transform first = starport.transform.Find("starship_scout Landing Pad 1");
@@ -172,7 +184,7 @@ public class SceneLightingTests
             mark.Invoke(environment, new object[] { ship });
             refresh.Invoke(environment, new object[] { 0d });
             AssertPadLights(first, true, Color.red);
-            AssertPadLights(second, false);
+            AssertPadLights(second, true);
             refresh.Invoke(environment, new object[] { 0.3d });
             AssertPadLights(first, false, Color.red);
             refresh.Invoke(environment, new object[] { 0.4d });
@@ -194,13 +206,26 @@ public class SceneLightingTests
             clear.Invoke(environment, null);
             mark.Invoke(environment, new object[] { ship });
             refresh.Invoke(environment, new object[] { 0.4d });
-            AssertPadLights(first, false);
+            AssertPadLights(first, true);
             AssertPadLights(second, true, Color.red);
             starship.SetValue(ship, false);
             clear.Invoke(environment, null);
             mark.Invoke(environment, new object[] { ship });
             refresh.Invoke(environment, new object[] { 0.4d });
-            AssertPadLights(second, false);
+            AssertPadLights(second, true, Color.red);
+            setClearance.Invoke(environment, new object[] { 1, true });
+            refresh.Invoke(environment, new object[] { 0.3d });
+            AssertPadLights(second, false, Color.red);
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(second, true, Color.red);
+            shipObject.transform.position = secondCenter + Vector3.right * 100f;
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { ship });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(second, true, Color.green);
+            setClearance.Invoke(environment, new object[] { 1, false });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(second, true);
         }
         finally
         {
@@ -280,6 +305,40 @@ public class SceneLightingTests
         Assert.That(newPilot, Is.Not.SameAs(stay));
         object reentry = getStay.Invoke(null, new object[] { null, null, 0, "pilot", 111d });
         Assert.That(nextPenalty.GetValue(reentry), Is.EqualTo(116d));
+    }
+
+    [Test]
+    public void PadFinesTrackOccupiedVehiclesAndUnauthorizedStarships()
+    {
+        Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+        Type trackerType = Type.GetType("LandingPenaltyTracker, Assembly-CSharp");
+        MethodInfo shouldTrack = trackerType.GetMethod("ShouldTrackVehicleForPadFine",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        GameObject vehicleObject = new GameObject("Pad fine vehicle test");
+        try
+        {
+            Component vehicle = vehicleObject.AddComponent(vehicleType);
+            ((Behaviour)vehicle).enabled = false;
+            FieldInfo readyField = vehicleType.GetField("ready", BindingFlags.Instance | BindingFlags.NonPublic);
+            object ready = readyField.GetValue(vehicle);
+            ready.GetType().GetProperty("Value").SetValue(ready, true);
+
+            Assert.That((bool)shouldTrack.Invoke(null, new object[] { vehicle }), Is.False);
+
+            FieldInfo starshipField = vehicleType.GetField("isStarship", BindingFlags.Instance | BindingFlags.NonPublic);
+            starshipField.SetValue(vehicle, true);
+            Assert.That((bool)shouldTrack.Invoke(null, new object[] { vehicle }), Is.True);
+
+            starshipField.SetValue(vehicle, false);
+            FieldInfo riderField = vehicleType.GetField("riderId", BindingFlags.Instance | BindingFlags.NonPublic);
+            object riderId = riderField.GetValue(vehicle);
+            riderId.GetType().GetProperty("Value").SetValue(riderId, 1UL);
+            Assert.That((bool)shouldTrack.Invoke(null, new object[] { vehicle }), Is.True);
+        }
+        finally
+        {
+            Object.DestroyImmediate(vehicleObject);
+        }
     }
 
     [UnityTest]
@@ -407,7 +466,7 @@ public class SceneLightingTests
 
             environmentType.GetMethod("Update", fields).Invoke(environment, null);
             environmentType.GetMethod("RefreshLandingStrobes", fields).Invoke(environment, new object[] { 0d });
-            AssertPadLights(starport.transform.Find("starship_scout Landing Pad 2"), false);
+            AssertPadLights(starport.transform.Find("starship_scout Landing Pad 2"), true);
             AssertPadLights(starport.transform.Find("starship_scout Landing Pad 3"), true, Color.green);
             garageType.GetMethod("ClearLandingClearance", fields).Invoke(garage, new object[] { 2 });
             Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 18UL }), Is.False);
@@ -459,12 +518,12 @@ public class SceneLightingTests
             Assert.That(firstMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
             Assert.That(secondMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
             AssertPadLights(first, true, Color.green);
-            AssertPadLights(second, false);
+            AssertPadLights(second, true);
 
             Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
             Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
             MethodInfo clear = environmentType.GetMethod("ClearPadOccupancy", BindingFlags.Instance | BindingFlags.NonPublic);
-            MethodInfo mark = environmentType.GetMethod("MarkStarship", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo mark = environmentType.GetMethod("MarkVehicle", BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo unauthorizedPad = garageType.GetMethod("FindUnauthorizedPad", BindingFlags.Instance | BindingFlags.NonPublic);
             Component[] vehicles = new Component[2];
             Vector3 center = first.TransformPoint(first.GetComponent<MeshFilter>().sharedMesh.bounds.center);
@@ -533,7 +592,7 @@ public class SceneLightingTests
             update.Invoke(environment, null);
             refresh.Invoke(environment, new object[] { 0d });
             Assert.That(first.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
-            AssertPadLights(first, false);
+            AssertPadLights(first, true);
             Assert.That((bool)find.Invoke(environment, args), Is.True);
             Assert.That((string)args[3], Is.EqualTo("landing pad 1"));
         }
@@ -636,6 +695,12 @@ public class SceneLightingTests
             }
             GameObject starport = Array.Find(roots, item => item.name == "Starport");
             Assert.That(starport, Is.Not.Null);
+            Transform starportTerminal = starport.transform.Find("Starship spawn terminal");
+            Assert.That(Quaternion.Angle(starportTerminal.localRotation, Quaternion.Euler(0f, 180f, 0f)),
+                Is.LessThan(0.01f));
+            GameObject garage = Array.Find(roots, item => item.name == "Vehicle Garage");
+            Assert.That(Quaternion.Angle(garage.transform.Find("Vehicle spawn terminal").localRotation,
+                Quaternion.identity), Is.LessThan(0.01f));
             string[] shipTypes = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
             foreach (string shipType in shipTypes)
             for (int number = 1; number <= 3; number++)

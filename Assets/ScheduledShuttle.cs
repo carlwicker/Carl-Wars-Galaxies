@@ -7,6 +7,7 @@ using UnityEngine;
 [RequireComponent(typeof(NetworkObject))]
 public sealed class ScheduledShuttle : NetworkBehaviour
 {
+    internal const float HullLength = 12f;
     private const float OrbitAltitude = 50f;
     private const float AscentSpeed = 12f;
     private const float CruiseSpeed = 40f;
@@ -319,12 +320,12 @@ public sealed class ScheduledShuttle : NetworkBehaviour
         body.name = "Shuttle Hull (6 x 6 x 12)";
         body.transform.SetParent(transform, false);
         body.transform.localPosition = new Vector3(0f, 3f, 0f);
-        body.transform.localScale = new Vector3(6f, 6f, 12f);
+        body.transform.localScale = new Vector3(6f, 6f, HullLength);
         body.GetComponent<Renderer>().sharedMaterial = hullMaterial;
         BoxCollider bodyCollider = GetComponent<BoxCollider>();
         if (bodyCollider == null) bodyCollider = gameObject.AddComponent<BoxCollider>();
         bodyCollider.center = new Vector3(0f, 3f, 0f);
-        bodyCollider.size = new Vector3(6f, 6f, 12f);
+        bodyCollider.size = new Vector3(6f, 6f, HullLength);
         Collider primitiveCollider = body.GetComponent<Collider>();
         Destroy(primitiveCollider);
 
