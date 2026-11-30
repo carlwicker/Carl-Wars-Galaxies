@@ -1,3 +1,4 @@
+using System;
 using TMPro;
 using Unity.Netcode;
 using UnityEngine;
@@ -5,6 +6,7 @@ using UnityEngine;
 [RequireComponent(typeof(NetworkObject))]
 public sealed class ShuttlePort : NetworkBehaviour
 {
+    internal const float LandingStrobeSize = 0.6f;
     private const float TileSize = 50f;
     private const int TileSegments = 40;
     private const float StrobeOffset = 21f;
@@ -16,9 +18,13 @@ public sealed class ShuttlePort : NetworkBehaviour
     private Material tileMaterial;
     private Material terminalMaterial;
     private Material terminalLightMaterial;
+    private Material terminalScreenMaterial;
     private Material strobeMaterial;
     private readonly Light[] landingStrobes = new Light[4];
     private bool strobesLit;
+    private Color strobeColor = Color.white;
+    private readonly LandingPenaltyTracker landingPenalties = new LandingPenaltyTracker();
+    private Func<Vehicle, int> findUnauthorizedPad;
 
     public int PortIndex => portIndex;
     public string PortName => portName;
@@ -32,6 +38,7 @@ public sealed class ShuttlePort : NetworkBehaviour
 
     private void Start()
     {
+        findUnauthorizedPad = FindUnauthorizedPad;
         UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
         ground = terrain != null ? terrain.GetComponent<Collider>() : null;
         if (ground == null)
@@ -50,7 +57,42 @@ public sealed class ShuttlePort : NetworkBehaviour
         ScheduledShuttle shuttle = ScheduledShuttle.Instance;
         bool shuttlePresent = shuttle != null && shuttle.IsSpawned;
         double clock = IsSpawned && NetworkManager != null ? NetworkManager.ServerTime.Time : Time.time;
-        UpdateLandingStrobes(shuttlePresent, shuttlePresent ? shuttle.transform.position : Vector3.zero, clock);
+        UpdateLandingStrobes(shuttlePresent, shuttlePresent ? shuttle.transform.position : Vector3.zero,
+            HasPlayerStarshipOverPad(), clock);
+        if (IsServer && IsSpawned && ground != null)
+            landingPenalties.Update(NetworkManager, clock, findUnauthorizedPad);
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        landingPenalties.Clear();
+    }
+
+    private int FindUnauthorizedPad(Vehicle ship)
+    {
+        return IsShipOverPad(ship.transform.position) ? 0 : -1;
+    }
+
+    internal bool IsShipOverPad(Vector3 position)
+    {
+        return IsOverPad(transform.InverseTransformPoint(position), TileSize * 0.5f);
+    }
+
+    private bool HasPlayerStarshipOverPad()
+    {
+        NetworkManager manager = NetworkManager.Singleton;
+        if (manager == null || !manager.IsListening || manager.SpawnManager == null) return false;
+        foreach (NetworkObject networkObject in manager.SpawnManager.SpawnedObjectsList)
+        {
+            Vehicle ship = networkObject.GetComponent<Vehicle>();
+            if (IsPlayerStarshipOverPad(ship)) return true;
+        }
+        return false;
+    }
+
+    private bool IsPlayerStarshipOverPad(Vehicle ship)
+    {
+        return ship != null && ship.IsReady && ship.IsStarship && IsShipOverPad(ship.transform.position);
     }
 
     public bool TryGetLandingPosition(out Vector3 position)
@@ -134,12 +176,13 @@ public sealed class ShuttlePort : NetworkBehaviour
         terminal.transform.position = position + Vector3.up;
         terminal.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         terminalMaterial = terminal.GetComponent<Renderer>().material;
-        terminalMaterial.color = new Color(0.25f, 0.3f, 0.35f);
+        terminalMaterial.color = Color.gray;
+        terminalScreenMaterial = TerminalScreen.Create(terminal.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, terminal.transform.position, "Shuttle terminal light cube");
 
         GameObject label = new GameObject("Shuttle Ticket Terminal Nameplate");
         label.transform.SetParent(terminal.transform, false);
-        label.transform.localPosition = new Vector3(0f, 0.8f, 0f);
+        TerminalLightCube.PositionNameplate(label.transform, terminal.transform.position);
         label.transform.localScale = new Vector3(0.07f, 0.04f, 0.1f);
         TextMeshPro text = label.AddComponent<TextMeshPro>();
         text.font = TMP_Settings.defaultFontAsset;
@@ -153,9 +196,8 @@ public sealed class ShuttlePort : NetworkBehaviour
 
     private void CreateLandingStrobes()
     {
-        strobeMaterial = RuntimeGlowMaterial.Create(new Color(0.35f, 0.35f, 0.35f), Color.white * 8f);
+        strobeMaterial = CreateStrobeMaterial();
         if (strobeMaterial == null) return;
-        strobeMaterial.SetColor("_EmissionColor", Color.black);
 
         int index = 0;
         for (int x = -1; x <= 1; x += 2)
@@ -168,39 +210,72 @@ public sealed class ShuttlePort : NetworkBehaviour
                 index++;
                 continue;
             }
-            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            cube.name = $"Landing Strobe {index + 1}";
-            cube.transform.SetParent(transform, false);
-            cube.transform.position = new Vector3(position.x, height + 0.38f, position.z);
-            cube.transform.localScale = Vector3.one * 0.6f;
-            Collider cubeCollider = cube.GetComponent<Collider>();
-            cubeCollider.enabled = false;
-            Destroy(cubeCollider);
-            cube.GetComponent<Renderer>().sharedMaterial = strobeMaterial;
-            Light light = cube.AddComponent<Light>();
-            light.type = LightType.Point;
-            light.color = Color.white;
-            light.intensity = 8f;
-            light.range = 12f;
-            light.shadows = LightShadows.None;
-            light.enabled = false;
-            landingStrobes[index++] = light;
+            landingStrobes[index] = CreateLandingStrobe(transform,
+                new Vector3(position.x, height, position.z), strobeMaterial, index + 1);
+            index++;
         }
     }
 
-    private void UpdateLandingStrobes(bool shuttlePresent, Vector3 shuttlePosition, double clock)
+    internal static Material CreateStrobeMaterial()
+    {
+        Material material = RuntimeGlowMaterial.Create(new Color(0.35f, 0.35f, 0.35f), Color.white * 8f);
+        if (material != null) material.SetColor("_EmissionColor", Color.black);
+        return material;
+    }
+
+    internal static Light CreateLandingStrobe(Transform parent, Vector3 groundPosition, Material material, int index)
+    {
+        GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cube.name = $"Landing Strobe {index}";
+        cube.transform.SetParent(parent, false);
+        cube.transform.position = groundPosition + Vector3.up * 0.38f;
+        cube.transform.localScale = Vector3.one * LandingStrobeSize;
+        Collider cubeCollider = cube.GetComponent<Collider>();
+        cubeCollider.enabled = false;
+        Destroy(cubeCollider);
+        cube.GetComponent<Renderer>().sharedMaterial = material;
+        Light light = cube.AddComponent<Light>();
+        light.type = LightType.Point;
+        light.color = Color.white;
+        light.intensity = 8f;
+        light.range = 12f;
+        light.shadows = LightShadows.None;
+        light.enabled = false;
+        return light;
+    }
+
+    internal static bool IsOverPad(Vector3 localPosition, float halfSize)
+    {
+        return Mathf.Abs(localPosition.x) <= halfSize && Mathf.Abs(localPosition.z) <= halfSize;
+    }
+
+    internal static bool StrobesShouldBeLit(bool occupied, double clock)
+    {
+        float phase = Mathf.Repeat((float)clock, 1.4f);
+        return occupied && (phase < 0.22f || (phase >= 0.38f && phase < 0.6f));
+    }
+
+    internal static void SetStrobes(Material material, Light[] lights, bool lit, Color color)
+    {
+        material.SetColor("_EmissionColor", lit ? color * 8f : Color.black);
+        foreach (Light light in lights)
+            if (light != null)
+            {
+                light.color = color;
+                light.enabled = lit;
+            }
+    }
+
+    private void UpdateLandingStrobes(bool shuttlePresent, Vector3 shuttlePosition, bool playerShipOverPad, double clock)
     {
         if (strobeMaterial == null) return;
-        Vector3 local = transform.InverseTransformPoint(shuttlePosition);
-        bool overPad = shuttlePresent && Mathf.Abs(local.x) <= TileSize * 0.5f
-            && Mathf.Abs(local.z) <= TileSize * 0.5f;
-        float phase = Mathf.Repeat((float)clock, 1.4f);
-        bool lit = overPad && (phase < 0.22f || (phase >= 0.38f && phase < 0.6f));
-        if (lit == strobesLit) return;
+        bool shuttleOverPad = shuttlePresent && IsShipOverPad(shuttlePosition);
+        bool lit = StrobesShouldBeLit(shuttleOverPad || playerShipOverPad, clock);
+        Color color = playerShipOverPad ? Color.red : Color.white;
+        if (lit == strobesLit && color == strobeColor) return;
         strobesLit = lit;
-        strobeMaterial.SetColor("_EmissionColor", lit ? Color.white * 8f : Color.black);
-        foreach (Light light in landingStrobes)
-            if (light != null) light.enabled = lit;
+        strobeColor = color;
+        SetStrobes(strobeMaterial, landingStrobes, lit, color);
     }
 
     private bool TryGroundHeight(Vector3 position, out float height)
@@ -222,6 +297,7 @@ public sealed class ShuttlePort : NetworkBehaviour
         if (tileMaterial != null) Destroy(tileMaterial);
         if (terminalMaterial != null) Destroy(terminalMaterial);
         if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
+        if (terminalScreenMaterial != null) Destroy(terminalScreenMaterial);
         if (strobeMaterial != null) Destroy(strobeMaterial);
         base.OnDestroy();
     }

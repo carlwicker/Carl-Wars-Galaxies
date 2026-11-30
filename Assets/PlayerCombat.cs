@@ -47,7 +47,10 @@ public sealed class PlayerCombat : NetworkBehaviour
     private static Rect ActionBar => new Rect((Screen.width - SlotWidth * 5f) * 0.5f,
         Screen.height - BarHeight - 12f, SlotWidth * 5f, BarHeight);
 
-    public static bool IsPointerOverActionBar(Vector2 position) => ActionBar.Contains(position);
+    internal bool IsQuickActionsVisible => (vehicle == null || !vehicle.IsRidingVehicle)
+        && (transform.parent == null || transform.parent.GetComponent<ScheduledShuttle>() == null);
+
+    internal bool IsPointerOverActionBar(Vector2 position) => IsQuickActionsVisible && ActionBar.Contains(position);
 
     private void Awake()
     {
@@ -224,7 +227,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void OnGUI()
     {
-        if (!IsSpawned || !IsOwner) return;
+        if (!IsSpawned || !IsOwner || !IsQuickActionsVisible) return;
         Rect panel = ActionBar;
         GUI.Box(panel, GUIContent.none);
         bool inputAllowed = !interaction.IsCombatInputBlocked && (chat == null || !chat.IsChatActive);

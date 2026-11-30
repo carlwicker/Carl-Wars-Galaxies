@@ -1,4 +1,5 @@
 using TMPro;
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -37,6 +38,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private readonly RaycastHit[] raycastHits = new RaycastHit[32];
     private Camera mainCamera;
     private VehicleInteraction vehicleInteraction;
+    private PlayerCombat playerCombat;
     private SelectionOutline selectionOutline;
     private GameObject interactionRangeIndicator;
     private Material interactionIndicatorMaterial;
@@ -45,14 +47,20 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private Vector3 pistolRangeLastPosition;
     private bool pistolRangePositionSet;
     private bool inventoryOpen;
+    private bool characterSheetOpen;
     private bool craftingOpen;
     private bool garageOpen;
     private bool missionTerminalOpen;
     private bool shuttleTerminalOpen;
+    private bool padTerminalOpen;
     private GarageTerminal selectedGarage;
     private string[] garageSpawnNames;
     private Vector2 garageScroll;
     private MissionTerminalMarker selectedMissionTerminal;
+    private PadTerminalMarker selectedPadTerminal;
+    private FixedString64Bytes[] storedShips;
+    private bool storedShipsLoadFailed;
+    private Vector2 padScroll;
     private ShuttlePort selectedShuttlePort;
     private CraftingTerminal selectedTerminal;
     private CraftingSchematic selectedSchematic;
@@ -77,8 +85,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     public Transform SelectedTarget => selectionOutline != null ? selectionOutline.Target : null;
     internal double LightingTimeOffset => lightingTimeOffset.Value;
     internal float SunBrightness => sunBrightness.Value;
-    public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || garageOpen || missionTerminalOpen
-        || shuttleTerminalOpen || radialMenuOpen
+    public bool IsCombatInputBlocked => inventoryOpen || characterSheetOpen || craftingOpen || garageOpen || missionTerminalOpen
+        || shuttleTerminalOpen || padTerminalOpen || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
     internal bool IsPlayerInventoryOpen => inventoryOpen;
 
@@ -126,6 +134,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (inventory == null) inventory = GetComponent<PlayerInventory>();
         if (playerChat == null) playerChat = GetComponent<PlayerChat>();
         vehicleInteraction = GetComponent<VehicleInteraction>();
+        playerCombat = GetComponent<PlayerCombat>();
     }
 
     public override void OnNetworkSpawn()
@@ -305,6 +314,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (shuttleTerminalOpen && (selectedShuttlePort == null
             || !selectedShuttlePort.CanInteract(transform.position)))
             shuttleTerminalOpen = false;
+        if (padTerminalOpen && (selectedPadTerminal == null || selectedPadTerminal.Garage == null
+            || !selectedPadTerminal.Garage.CanInteractWithPadTerminal(selectedPadTerminal.PadIndex, transform.position)))
+            padTerminalOpen = false;
 
         if (radialMenuOpen && menuContext != MenuContext.UseItem && !IsWorldMenuTargetValid())
             CloseRadialMenu();
@@ -330,9 +342,17 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             if (keyboard.escapeKey.wasPressedThisFrame)
             {
-                if (missionTerminalOpen)
+                if (characterSheetOpen)
+                {
+                    characterSheetOpen = false;
+                }
+                else if (missionTerminalOpen)
                 {
                     missionTerminalOpen = false;
+                }
+                else if (padTerminalOpen)
+                {
+                    padTerminalOpen = false;
                 }
                 else if (shuttleTerminalOpen)
                 {
@@ -366,6 +386,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 }
             }
 
+            if (keyboard.pKey.wasPressedThisFrame && !radialMenuOpen)
+                characterSheetOpen = !characterSheetOpen;
+
         }
 
         Mouse mouse = Mouse.current;
@@ -377,13 +400,15 @@ public sealed class PlayerInteraction : NetworkBehaviour
             Vector2 guiPosition = new Vector2(mousePosition.x, Screen.height - mousePosition.y);
             if ((vehicleInteraction == null || !vehicleInteraction.IsVehicleMenuOpen)
                 && (vehicleInteraction == null || !vehicleInteraction.IsPointerOverRiderControls(guiPosition))
-                && !PlayerCombat.IsPointerOverActionBar(guiPosition)
+                && (playerCombat == null || !playerCombat.IsPointerOverActionBar(guiPosition))
                 && !SceneLighting.IsPointerOverControls(guiPosition)
+                && !(characterSheetOpen && CharacterSheetPanel.Contains(guiPosition))
                 && !(inventoryOpen && InventoryPanel.Contains(guiPosition))
                 && !(craftingOpen && CraftingPanel.Contains(guiPosition))
                 && !(garageOpen && GaragePanel.Contains(guiPosition))
                 && !(missionTerminalOpen && MissionPanel.Contains(guiPosition))
                 && !(shuttleTerminalOpen && ShuttlePanel.Contains(guiPosition))
+                && !(padTerminalOpen && PadPanel.Contains(guiPosition))
                 && !(inventory != null && inventory.IsSurveyingToolActive && SurveyPanel.Contains(guiPosition))
                 && !(radialMenuOpen && radialBounds.Contains(guiPosition)))
             {
@@ -451,6 +476,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             ShuttlePort shuttlePort = closestCollider.GetComponentInParent<ShuttlePort>();
             GarageTerminal garage = closestCollider.GetComponentInParent<GarageTerminal>();
             MissionTerminalMarker mission = closestCollider.GetComponentInParent<MissionTerminalMarker>();
+            PadTerminalMarker padTerminal = closestCollider.GetComponentInParent<PadTerminalMarker>();
             CombatDummy dummy = closestCollider.GetComponentInParent<CombatDummy>();
             if (vehicle != null)
             {
@@ -475,6 +501,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
             else if (shuttlePort != null && shuttlePort.CanInteract(transform.position))
             {
                 target = shuttlePort.transform;
+            }
+            else if (padTerminal != null && padTerminal.Garage != null
+                && padTerminal.Garage.CanInteractWithPadTerminal(padTerminal.PadIndex, transform.position))
+            {
+                target = padTerminal.transform;
             }
             else if (mission != null && mission.Garage != null
                 && mission.Garage.CanInteractWithMissionTerminal(transform.position))
@@ -528,9 +559,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
         }
 
         if (craftingOpen) DrawCrafting();
+        if (characterSheetOpen) DrawCharacterSheet();
         if (garageOpen) DrawGarage();
         if (missionTerminalOpen) DrawMissionTerminal();
         if (shuttleTerminalOpen) DrawShuttleTerminal();
+        if (padTerminalOpen) DrawPadTerminal();
         if (inventory != null && inventory.IsReady)
         {
             GUI.Label(new Rect(12f, 64f, 600f, 24f), inventory.DeliverySummary);
@@ -545,9 +578,70 @@ public sealed class PlayerInteraction : NetworkBehaviour
     }
 
     private static Rect CraftingPanel => new Rect((Screen.width - 500f) * 0.5f, 90f, 500f, 500f);
+    private static Rect CharacterSheetPanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 150f);
     private static Rect GaragePanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 260f);
     private static Rect MissionPanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 210f);
     private static Rect ShuttlePanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 240f);
+    private static Rect PadPanel => new Rect((Screen.width - 420f) * 0.5f, 90f, 420f, 300f);
+
+    internal void ReceivePadShips(ulong garageId, int padIndex, FixedString64Bytes[] ships, bool success)
+    {
+        if (padTerminalOpen && selectedPadTerminal != null && selectedPadTerminal.Garage != null
+            && selectedPadTerminal.Garage.NetworkObjectId == garageId && selectedPadTerminal.PadIndex == padIndex)
+        {
+            storedShips = ships;
+            storedShipsLoadFailed = !success;
+        }
+    }
+
+    private void DrawPadTerminal()
+    {
+        if (selectedPadTerminal == null || selectedPadTerminal.Garage == null) return;
+        GarageTerminal garage = selectedPadTerminal.Garage;
+        int pad = selectedPadTerminal.PadIndex;
+        GUILayout.BeginArea(PadPanel, GUI.skin.box);
+        GUILayout.Label($"Ship Storage - {garage.PadAssetId(pad)}");
+        GUILayout.Label("Store your landed, unoccupied ship or recall one to this empty pad.");
+        if (inventory != null && GUILayout.Button("Store landed starship"))
+        {
+            storedShips = null;
+            storedShipsLoadFailed = false;
+            inventory.RequestStorePadShip(garage, pad);
+        }
+        GUILayout.Label("Stored ships:");
+        padScroll = GUILayout.BeginScrollView(padScroll);
+        if (storedShipsLoadFailed) GUILayout.Label("Unable to load stored ships. Check the host log.");
+        else if (storedShips == null) GUILayout.Label("Loading...");
+        else if (storedShips.Length == 0) GUILayout.Label("No matching stored ships.");
+        else
+            foreach (FixedString64Bytes id in storedShips)
+                if (inventory != null && GUILayout.Button($"Recall {id}"))
+                {
+                    storedShips = null;
+                    storedShipsLoadFailed = false;
+                    inventory.RequestRecallPadShip(garage, pad, id);
+                    break;
+                }
+        GUILayout.EndScrollView();
+        if (GUILayout.Button("Close")) padTerminalOpen = false;
+        GUILayout.EndArea();
+    }
+
+    private void DrawCharacterSheet()
+    {
+        PlayerIdentity identity = GetComponent<PlayerIdentity>();
+        GUILayout.BeginArea(CharacterSheetPanel, GUI.skin.box);
+        GUILayout.Label("Character Sheet (P)");
+        if (identity != null)
+        {
+            GUILayout.Label($"Name: {identity.PlayerName.Value}");
+            GUILayout.Label($"Race: {identity.PlayerRace.Value}");
+        }
+        else
+            GUILayout.Label("Character identity unavailable.");
+        if (GUILayout.Button("Close")) characterSheetOpen = false;
+        GUILayout.EndArea();
+    }
 
     private void DrawMissionTerminal()
     {
@@ -849,6 +943,18 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void TryOpenInteractionMenu(Transform target, Vector2 guiPosition)
     {
+        PadTerminalMarker pad = target.GetComponent<PadTerminalMarker>();
+        if (pad != null && pad.Garage != null && pad.Garage.CanInteractWithPadTerminal(pad.PadIndex, transform.position))
+        {
+            CloseRadialMenu();
+            selectedPadTerminal = pad;
+            storedShips = null;
+            storedShipsLoadFailed = false;
+            padScroll = Vector2.zero;
+            padTerminalOpen = true;
+            if (inventory != null) inventory.RequestPadShips(pad.Garage, pad.PadIndex);
+            return;
+        }
         MissionTerminalMarker mission = target.GetComponent<MissionTerminalMarker>();
         if (mission != null && mission.Garage != null
             && mission.Garage.CanInteractWithMissionTerminal(transform.position))

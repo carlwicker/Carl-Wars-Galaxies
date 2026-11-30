@@ -15,6 +15,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private Vehicle selectedVehicle;
     private bool menuOpen;
     private bool inventoryOpen;
+    private bool communicationsOpen;
+    private string communicationsStatus = "Contact the starport to request a landing pad.";
     private InventorySlot[] cargoToDestroy;
     private int selectedPlayerSlot = -1;
     private string status = string.Empty;
@@ -28,17 +30,22 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private bool lastReversing;
 
     public bool IsRidingVehicle => mountedVehicleId.Value != Vehicle.NoRider;
-    public bool IsVehicleMenuOpen => menuOpen || inventoryOpen;
+    public bool IsVehicleMenuOpen => menuOpen || inventoryOpen || communicationsOpen;
     private static Rect RiderInventoryButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 100f, 170f, 26f);
     private static Rect RiderTransferButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 130f, 170f, 26f);
     private static Rect RiderWarningButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 160f, 170f, 26f);
+    private static Rect RiderCommunicationsButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 190f, 170f, 26f);
+    private static Rect CommunicationsPanel => new Rect(Mathf.Max(0f, Screen.width - 332f),
+        Mathf.Min(220f, Mathf.Max(0f, Screen.height - 190f)), 320f, 180f);
 
     internal bool IsPointerOverRiderControls(Vector2 position)
     {
         return IsRidingVehicle && !playerInteraction.IsCombatInputBlocked
             && (RiderInventoryButton.Contains(position) || RiderTransferButton.Contains(position)
                 || (TryGetRiddenVehicle(out Vehicle vehicle) && vehicle.CanToggleWarningLights
-                    && RiderWarningButton.Contains(position)));
+                    && RiderWarningButton.Contains(position))
+                || (TryGetRiddenVehicle(out Vehicle ship) && ship.IsStarship
+                    && RiderCommunicationsButton.Contains(position)));
     }
 
     public bool TryGetRiddenVehicle(out Vehicle vehicle)
@@ -63,14 +70,21 @@ public sealed class VehicleInteraction : NetworkBehaviour
     {
         mountedVehicleId.OnValueChanged -= OnMountedVehicleChanged;
         lastDrivingVehicleId = Vehicle.NoRider;
-        if (IsServer && TryGetVehicle(mountedVehicleId.Value, out Vehicle vehicle))
-            vehicle.Dismount(playerInteraction);
+        if (IsServer)
+        {
+            foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
+                if (garage.IsSpawned && garage.IsStarport)
+                    garage.ForgetLandingClearancePlayer(NetworkObjectId);
+            if (TryGetVehicle(mountedVehicleId.Value, out Vehicle vehicle))
+                vehicle.Dismount(playerInteraction);
+        }
         if (visualRaised) playerInteraction.SetVehicleRiderHeight(0f);
     }
 
     private void OnMountedVehicleChanged(ulong previous, ulong current)
     {
         lastDrivingVehicleId = Vehicle.NoRider;
+        communicationsStatus = "Contact the starport to request a landing pad.";
     }
 
     internal void ShowLocalStatus(string message)
@@ -106,9 +120,12 @@ public sealed class VehicleInteraction : NetworkBehaviour
         {
             menuOpen = false;
             inventoryOpen = false;
+            communicationsOpen = false;
             return;
         }
 
+        if (communicationsOpen && (!TryGetRiddenVehicle(out Vehicle communicatingShip) || !communicatingShip.IsStarship))
+            communicationsOpen = false;
         if ((menuOpen || inventoryOpen) && (selectedVehicle == null || !selectedVehicle.isActiveAndEnabled
             || (!IsRiding(selectedVehicle)
                 && !selectedVehicle.IsWithinRange(transform.position, PlayerInteraction.ItemInteractionRange))))
@@ -131,10 +148,16 @@ public sealed class VehicleInteraction : NetworkBehaviour
             HandleRiddenInventoryKey(inventoryVehicle);
         else if (keyboard.lKey.wasPressedThisFrame && IsRidingVehicle)
             ToggleHeadlightsServerRpc(mountedVehicleId.Value);
+        else if (keyboard.cKey.wasPressedThisFrame
+            && (communicationsOpen || !playerInteraction.IsCombatInputBlocked)
+            && TryGetRiddenVehicle(out Vehicle communicationsShip) && communicationsShip.IsStarship)
+            communicationsOpen = !communicationsOpen;
+        if (keyboard.pKey.wasPressedThisFrame) communicationsOpen = false;
         if (keyboard.escapeKey.wasPressedThisFrame)
         {
             menuOpen = false;
             inventoryOpen = false;
+            communicationsOpen = false;
             selectedPlayerSlot = -1;
         }
     }
@@ -162,6 +185,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         selectedVehicle = vehicle;
         menuPosition = position;
         inventoryOpen = false;
+        communicationsOpen = false;
         menuOpen = true;
         cargoToDestroy = null;
         selectedPlayerSlot = -1;
@@ -183,6 +207,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
                     && GUI.Button(RiderWarningButton,
                         $"{lightLabel} {(riddenVehicle.WarningLightsOn ? "off" : "on")}"))
                     ToggleWarningLightsServerRpc(riddenVehicle.NetworkObjectId);
+                if (riddenVehicle.IsStarship && GUI.Button(RiderCommunicationsButton, "Communications (C)"))
+                    communicationsOpen = true;
             }
             GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
                 riddenVehicle.IsOn && riddenVehicle.IsStarship
@@ -192,8 +218,80 @@ public sealed class VehicleInteraction : NetworkBehaviour
             GUI.Box(new Rect(670f, Screen.height - 72f, 50f, 28f),
                 playerMovement != null && playerMovement.IsReverseGear ? "REV" : "FWD");
         }
+        if (communicationsOpen) DrawCommunications();
         if (Time.unscaledTime < statusUntil)
             GUI.Label(new Rect(12f, Screen.height - 105f, 600f, 28f), status);
+    }
+
+    private void DrawCommunications()
+    {
+        GUILayout.BeginArea(CommunicationsPanel, GUI.skin.box);
+        GUILayout.Label("Communications");
+        GUILayout.Label(communicationsStatus, new GUIStyle(GUI.skin.label) { wordWrap = true });
+        if (GUILayout.Button("Request starport landing pad"))
+        {
+            communicationsStatus = "Contacting starport...";
+            RequestLandingClearanceServerRpc(false);
+        }
+        if (TryGetRiddenVehicle(out Vehicle ship)
+            && FindNearestStarport(ship) is GarageTerminal starport
+            && starport.HasShipLandingClearance(ship.NetworkObjectId, NetworkObjectId)
+            && GUILayout.Button("Request a different landing pad"))
+        {
+            communicationsStatus = "Contacting starport...";
+            RequestLandingClearanceServerRpc(true);
+        }
+        if (GUILayout.Button("Close")) communicationsOpen = false;
+        GUILayout.EndArea();
+    }
+
+    [ServerRpc]
+    private void RequestLandingClearanceServerRpc(bool different, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+        if (inventory == null || !inventory.IsReady || !TryGetRiddenVehicle(out Vehicle ship)
+            || !ship.IsSpawned || !ship.IsReady || !ship.IsStarship || !ship.IsOccupied
+            || !ship.CanTransferItems(NetworkObjectId))
+        {
+            SendLandingClearanceResponse("You must be piloting a ready starship to request clearance.");
+            return;
+        }
+        GarageTerminal closest = FindNearestStarport(ship);
+        if (closest == null)
+        {
+            SendLandingClearanceResponse("No starport is available.");
+            return;
+        }
+        closest.TryRequestLandingClearance(ship, NetworkObject, different, out string message);
+        SendLandingClearanceResponse(message);
+    }
+
+    private static GarageTerminal FindNearestStarport(Vehicle ship)
+    {
+        GarageTerminal closest = null;
+        float distance = float.PositiveInfinity;
+        foreach (GarageTerminal candidate in FindObjectsByType<GarageTerminal>())
+        {
+            if (!candidate.IsSpawned || !candidate.isActiveAndEnabled || !candidate.IsStarport) continue;
+            float candidateDistance = (candidate.transform.position - ship.transform.position).sqrMagnitude;
+            if (candidateDistance >= distance) continue;
+            distance = candidateDistance;
+            closest = candidate;
+        }
+        return closest;
+    }
+
+    internal void SendLandingClearanceResponse(string message)
+    {
+        if (!IsServer) return;
+        LandingClearanceResponseClientRpc(new FixedString128Bytes(message), OwnerRpcParams());
+    }
+
+    [ClientRpc]
+    private void LandingClearanceResponseClientRpc(FixedString128Bytes message, ClientRpcParams clientRpcParams = default)
+    {
+        communicationsStatus = message.ToString();
+        ShowLocalStatus(communicationsStatus);
     }
 
     private void DrawMenu()
@@ -308,6 +406,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
     {
         menuOpen = false;
         inventoryOpen = false;
+        communicationsOpen = false;
         selectedPlayerSlot = -1;
         playerInteraction.SetPlayerInventoryOpen(true);
     }
@@ -317,6 +416,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         playerInteraction.SetPlayerInventoryOpen(false);
         selectedVehicle = vehicle;
         menuOpen = false;
+        communicationsOpen = false;
         inventoryOpen = true;
         selectedPlayerSlot = -1;
     }
@@ -511,7 +611,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
     [ServerRpc]
     private void MountServerRpc(ulong id, ServerRpcParams rpcParams = default)
     {
-        if (rpcParams.Receive.SenderClientId != OwnerClientId || IsRidingVehicle) return;
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || inventory == null || !inventory.IsReady
+            || IsRidingVehicle) return;
         if (!TryGetVehicle(id, out Vehicle vehicle) || !vehicle.IsWithinRange(transform.position, InteractionRange)
             || !vehicle.TryMount(playerInteraction))
         {
@@ -529,7 +630,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
     [ServerRpc]
     private void DismountServerRpc(ServerRpcParams rpcParams = default)
     {
-        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsRidingVehicle) return;
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || inventory == null || !inventory.IsReady
+            || !IsRidingVehicle) return;
         if (!TryGetVehicle(mountedVehicleId.Value, out Vehicle vehicle))
         {
             Debug.LogError("Cannot dismount: the mounted vehicle is missing.", this);
@@ -553,6 +655,20 @@ public sealed class VehicleInteraction : NetworkBehaviour
         return vehicle != null && mountedVehicleId.Value == vehicle.NetworkObjectId;
     }
 
+    internal bool TryRestoreRide(Vehicle vehicle, out Vector3 position, out float yaw)
+    {
+        position = default;
+        yaw = 0f;
+        if (!IsServer || IsRidingVehicle || vehicle == null || !vehicle.isActiveAndEnabled
+            || !vehicle.TryRestoreMount(playerInteraction)) return false;
+        position = vehicle.GetMountPosition();
+        yaw = vehicle.GetMountRotation().eulerAngles.y;
+        Teleport(position, Quaternion.Euler(0f, yaw, 0f));
+        vehicle.RefreshRiderCollision();
+        mountedVehicleId.Value = vehicle.NetworkObjectId;
+        return true;
+    }
+
     internal void DismountForDestroyedVehicle(Vehicle vehicle, Vector3 position)
     {
         if (!IsServer || !IsRiding(vehicle))
@@ -574,7 +690,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         Teleport(position, transform.rotation);
     }
 
-    private void Teleport(Vector3 position, Quaternion rotation)
+    internal void Teleport(Vector3 position, Quaternion rotation)
     {
         CharacterController controller = GetComponent<CharacterController>();
         bool wasEnabled = controller.enabled;

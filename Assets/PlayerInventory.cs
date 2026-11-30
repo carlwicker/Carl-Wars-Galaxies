@@ -1,8 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using Unity.Collections;
 using Unity.Netcode;
+using Unity.Netcode.Components;
 using Unity.Services.Authentication;
 using UnityEngine;
 using TMPro;
@@ -99,6 +101,8 @@ public sealed class PlayerInventory : NetworkBehaviour
     private const float DeliveryTransferInterval = 1f;
     private const float DeliveryTileHalfSize = 12f;
     private const float DeliveryRechargeTileOffset = DeliveryTileHalfSize * 2f;
+    private const float LocationSaveInterval = 5f;
+    private const float TransportRestoreWait = 3f;
     private static readonly string[] DeliveryDirections = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
     private readonly NetworkList<InventorySlot> slots = new NetworkList<InventorySlot>(
         null,
@@ -138,11 +142,19 @@ public sealed class PlayerInventory : NetworkBehaviour
     private float nextDeliveryVisualRetry;
 
     private string playerId;
+    private float nextLocationSave;
+    private HostInventoryStore.SavedPlayerLocation lastSavedLocation;
+    private HostInventoryStore.SavedPlayerLocation pendingLocation;
+    private bool locationRestorePending;
+    private bool restoringShuttle;
+    private bool savedBeforeTransportShutdown;
     private string statusMessage = string.Empty;
     private float statusExpiresAt;
 
     public NetworkList<InventorySlot> Slots => slots;
     public bool IsReady => inventoryReady.Value;
+    internal string AuthenticatedPlayerId => playerId;
+    internal bool IsLocationRestorePending => locationRestorePending;
     public bool IsSurveyingToolActive => surveyingToolActive.Value;
     public int Credits => credits.Value;
     public string StatusMessage => Time.unscaledTime < statusExpiresAt ? statusMessage : string.Empty;
@@ -200,6 +212,10 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        if (IsServer && inventoryReady.Value && !savedBeforeTransportShutdown)
+            SaveCurrentLocation(true);
+        if (IsServer && ScheduledShuttle.Instance != null)
+            ScheduledShuttle.Instance.ForgetPassenger(NetworkObjectId);
         if (IsServer && deliveryStage.Value != 0 && TryGetDeliveryBarge(out Vehicle barge))
         {
             HostInventoryStore.SavedVehicle state = barge.CreateSave();
@@ -244,6 +260,24 @@ public sealed class PlayerInventory : NetworkBehaviour
     public void RequestGarageVehicle(int index, bool starport = false)
     {
         if (IsOwner && IsSpawned && IsReady) RequestGarageVehicleServerRpc(index, starport);
+    }
+
+    public void RequestPadShips(GarageTerminal garage, int padIndex)
+    {
+        if (IsOwner && IsSpawned && IsReady && garage != null && garage.IsSpawned)
+            RequestPadShipsServerRpc(garage.NetworkObjectId, padIndex, 0, default);
+    }
+
+    public void RequestStorePadShip(GarageTerminal garage, int padIndex)
+    {
+        if (IsOwner && IsSpawned && IsReady && garage != null && garage.IsSpawned)
+            RequestPadShipsServerRpc(garage.NetworkObjectId, padIndex, 1, default);
+    }
+
+    public void RequestRecallPadShip(GarageTerminal garage, int padIndex, FixedString64Bytes shipId)
+    {
+        if (IsOwner && IsSpawned && IsReady && garage != null && garage.IsSpawned)
+            RequestPadShipsServerRpc(garage.NetworkObjectId, padIndex, 2, shipId);
     }
 
     public void RequestDeliveryMission()
@@ -378,10 +412,13 @@ public sealed class PlayerInventory : NetworkBehaviour
     {
         foreach (GarageTerminal garage in garages)
         {
-            float radius = garage.IsStarport
-                ? (garage.Width * 0.5f + DeliveryTileHalfSize) * Mathf.Sqrt(2f) : 60f;
+            if (garage.IsStarport)
+            {
+                if (garage.IsNearLandingPad(point, DeliveryTileHalfSize * Mathf.Sqrt(2f))) return true;
+                continue;
+            }
             if (Vector2.Distance(new Vector2(point.x, point.z),
-                new Vector2(garage.transform.position.x, garage.transform.position.z)) < radius)
+                new Vector2(garage.transform.position.x, garage.transform.position.z)) < 60f)
                 return true;
         }
         return false;
@@ -480,6 +517,11 @@ public sealed class PlayerInventory : NetworkBehaviour
     {
         if (!IsSpawned) return;
         if (IsOwner) UpdateDeliveryTiles();
+        if (IsServer && inventoryReady.Value && Time.unscaledTime >= nextLocationSave)
+        {
+            nextLocationSave = Time.unscaledTime + LocationSaveInterval;
+            SaveCurrentLocation(false);
+        }
         if (!IsServer || deliveryStage.Value == 0) return;
         if (Time.time < nextDeliveryCheck)
         {
@@ -805,11 +847,75 @@ public sealed class PlayerInventory : NetworkBehaviour
         foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
         {
             if (!garage.IsSpawned || garage.IsStarport != starport || !garage.CanInteract(transform.position)) continue;
-            garage.TrySpawn(index, out string message);
+            garage.TrySpawn(index, playerId, out string message);
             ShowOwnerStatus(message);
             return;
         }
         ShowOwnerStatus(starport ? "Move closer to the starport terminal." : "Move closer to the garage terminal.");
+    }
+
+    [ServerRpc]
+    private void RequestPadShipsServerRpc(ulong garageId, int padIndex, int action, FixedString64Bytes shipId,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (string.IsNullOrWhiteSpace(playerId)
+            || !NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(garageId, out NetworkObject obj)
+            || !obj.TryGetComponent(out GarageTerminal garage) || !garage.IsSpawned
+            || !garage.CanInteractWithPadTerminal(padIndex, transform.position))
+        {
+            ShowOwnerStatus("Move closer to a valid landing pad terminal.");
+            return;
+        }
+        if (action == 1)
+        {
+            garage.TryStoreShip(padIndex, playerId, out string message);
+            ShowOwnerStatus(message);
+        }
+        else if (action == 2)
+        {
+            garage.TryRecallShip(padIndex, playerId, shipId.ToString(), NetworkObject, out string message);
+            ShowOwnerStatus(message);
+        }
+        else if (action != 0)
+        {
+            Debug.LogError($"Invalid pad terminal action {action}.", this);
+            ShowOwnerStatus("Invalid pad terminal request.");
+            return;
+        }
+        try
+        {
+            List<HostInventoryStore.SavedVehicle> ships = HostInventoryStore.LoadStoredShips(playerId, garage.PadAssetId(padIndex));
+            FixedString64Bytes[] ids = new FixedString64Bytes[ships.Count];
+            for (int i = 0; i < ships.Count; i++) ids[i] = new FixedString64Bytes(ships[i].vehicleId);
+            ReceivePadShipsClientRpc(garageId, padIndex, ids, true, new ClientRpcParams
+            {
+                Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } }
+            });
+        }
+        catch (IOException e) { ReportPadListError(garageId, padIndex, e); }
+        catch (UnauthorizedAccessException e) { ReportPadListError(garageId, padIndex, e); }
+        catch (InvalidDataException e) { ReportPadListError(garageId, padIndex, e); }
+        catch (ArgumentException e) { ReportPadListError(garageId, padIndex, e); }
+    }
+
+    private void ReportPadListError(ulong garageId, int padIndex, Exception error)
+    {
+        Debug.LogError($"Could not load stored starships: {error.Message}", this);
+        ShowOwnerStatus("Stored starships could not be loaded. Check the host log.");
+        ReceivePadShipsClientRpc(garageId, padIndex, new FixedString64Bytes[0], false, new ClientRpcParams
+        {
+            Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } }
+        });
+    }
+
+    [ClientRpc]
+    private void ReceivePadShipsClientRpc(ulong garageId, int padIndex, FixedString64Bytes[] ids, bool success,
+        ClientRpcParams clientRpcParams = default)
+    {
+        PlayerInteraction interaction = GetComponent<PlayerInteraction>();
+        if (interaction != null) interaction.ReceivePadShips(garageId, padIndex, ids, success);
+        else Debug.LogError("Cannot display stored starships: player interaction is missing.", this);
     }
 
     [ServerRpc]
@@ -1100,6 +1206,52 @@ public sealed class PlayerInventory : NetworkBehaviour
         });
     }
 
+    internal bool TryChargeLandingFine(int fine)
+    {
+        return TryChargeFine(fine, "Unauthorized landing area");
+    }
+
+    internal bool TryChargeNavigationLightFine(int fine)
+    {
+        return TryChargeFine(fine, "Navigation lights off");
+    }
+
+    private bool TryChargeFine(int fine, string reason)
+    {
+        if (!IsServer || !IsSpawned || !IsReady)
+        {
+            Debug.LogError($"Cannot charge {reason} fine: player inventory is unavailable.", this);
+            return false;
+        }
+        try
+        {
+            credits.Value = HostInventoryStore.ChargeFine(playerId, fine);
+            ShowOwnerStatus($"{reason}: fined {fine} credits. Balance: {credits.Value}.");
+            return true;
+        }
+        catch (IOException exception) { ReportFineError(reason, exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportFineError(reason, exception.Message); }
+        catch (InvalidDataException exception) { ReportFineError(reason, exception.Message); }
+        catch (ArgumentException exception) { ReportFineError(reason, exception.Message); }
+        return false;
+    }
+
+    private void ReportFineError(string reason, string details)
+    {
+        Debug.LogError($"Could not charge {reason} fine for player {playerId}: {details}", this);
+        ShowOwnerStatus($"{reason} fine could not be saved. Check the host log.");
+    }
+
+    internal void WarnUnauthorizedLanding()
+    {
+        ShowOwnerStatus("Unauthorized landing area: 100-credit fines begin after 5 seconds.");
+    }
+
+    internal void WarnNavigationLightsOff()
+    {
+        ShowOwnerStatus("Navigation lights off: 500-credit fines begin after 5 seconds in flight.");
+    }
+
     [ServerRpc]
     private void RequestPowerCubeServerRpc(bool rechargeable, ServerRpcParams rpcParams = default)
     {
@@ -1361,7 +1513,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             }
 
             List<HostInventoryStore.SavedPickup> savedDroppedPickups = HostInventoryStore.LoadDroppedPickups();
-            inventoryReady.Value = true;
+            HostInventoryStore.SavedPlayerLocation location = HostInventoryStore.LoadPlayerLocation(playerId);
             foreach (string pickupId in collectedPickupIds)
             {
                 SetPickupCollectedClientRpc(new FixedString32Bytes(pickupId));
@@ -1381,6 +1533,17 @@ public sealed class PlayerInventory : NetworkBehaviour
                     pickup.experimentPoints, pickup.conductivity, pickup.energyUsed, pickup.potentialEnergy,
                     pickup.coldResistance, pickup.decayResistance, pickup.entangleResistance);
             }
+            if (location == null)
+            {
+                nextLocationSave = Time.unscaledTime + LocationSaveInterval;
+                inventoryReady.Value = true;
+            }
+            else
+            {
+                pendingLocation = location;
+                locationRestorePending = true;
+                StartCoroutine(RestorePlayerLocation());
+            }
         }
         catch (IOException exception)
         {
@@ -1398,6 +1561,250 @@ public sealed class PlayerInventory : NetworkBehaviour
         {
             ReportLoadError(exception.Message);
         }
+    }
+
+    private IEnumerator RestorePlayerLocation()
+    {
+        HostInventoryStore.SavedPlayerLocation location = pendingLocation;
+        float deadline = Time.realtimeSinceStartup + TransportRestoreWait;
+        if (location.transport == "vehicle")
+        {
+            do
+            {
+                foreach (Vehicle vehicle in FindObjectsByType<Vehicle>())
+                {
+                    if (vehicle.VehicleId != location.vehicleId || !vehicle.IsSpawned || !vehicle.IsReady)
+                        continue;
+                    VehicleInteraction interaction = GetComponent<VehicleInteraction>();
+                    if (interaction != null && interaction.TryRestoreRide(vehicle, out Vector3 mount, out float yaw))
+                    {
+                        SendLocationRestore(mount, yaw, false);
+                        yield break;
+                    }
+                    break;
+                }
+                yield return null;
+            } while (IsSpawned && Time.realtimeSinceStartup < deadline);
+        }
+        else if (location.transport == "shuttle")
+        {
+            do
+            {
+                ScheduledShuttle shuttle = ScheduledShuttle.Instance;
+                if (shuttle != null && shuttle.TryRestorePassenger(NetworkObject, out _))
+                {
+                    SendLocationRestore(transform.localPosition, transform.localEulerAngles.y, true);
+                    yield break;
+                }
+                yield return null;
+            } while (IsSpawned && Time.realtimeSinceStartup < deadline);
+        }
+
+        if (!IsSpawned) yield break;
+        Vector3 position = new Vector3(location.x, location.y, location.z);
+        bool transportUnavailable = !string.IsNullOrEmpty(location.transport);
+        Physics.SyncTransforms();
+        if (transportUnavailable || !IsLocationClear(position, null))
+        {
+            if (!TryGroundLocation(position, out position))
+            {
+                Debug.LogError("Cannot restore player location: no clear terrain is near the saved position.", this);
+                ShowOwnerStatus("Could not restore your location. Check the host log.");
+                yield break;
+            }
+            ShowOwnerStatus(transportUnavailable
+                ? "Your saved transport is unavailable; you returned to the ground."
+                : "Your saved location was obstructed; you returned to nearby ground.");
+        }
+        GetComponent<VehicleInteraction>().Teleport(position, Quaternion.Euler(0f, location.yaw, 0f));
+        SendLocationRestore(position, location.yaw, false);
+    }
+
+    private bool TryGroundLocation(Vector3 savedPosition, out Vector3 groundedPosition)
+    {
+        groundedPosition = savedPosition;
+        UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
+        Collider ground = terrain != null ? terrain.GetComponent<Collider>() : null;
+        CharacterController controller = GetComponent<CharacterController>();
+        if (ground == null || !ground.enabled || controller == null) return false;
+        Physics.SyncTransforms();
+        Bounds bounds = ground.bounds;
+        float height = bounds.max.y + controller.height + controller.skinWidth;
+        for (int ring = 0; ring <= 32; ring++)
+        {
+            int samples = ring == 0 ? 1 : 8;
+            for (int sample = 0; sample < samples; sample++)
+            {
+                float angle = sample * Mathf.PI * 0.25f;
+                float radius = ring * 2f;
+                Vector3 origin = new Vector3(savedPosition.x + Mathf.Cos(angle) * radius,
+                    height, savedPosition.z + Mathf.Sin(angle) * radius);
+                if (!ground.Raycast(new Ray(origin, Vector3.down), out RaycastHit hit,
+                    height - bounds.min.y + controller.height)) continue;
+                Vector3 candidate = new Vector3(origin.x,
+                    hit.point.y + controller.height * 0.5f - controller.center.y + controller.skinWidth, origin.z);
+                if (!IsLocationClear(candidate, ground)) continue;
+                groundedPosition = candidate;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool IsLocationClear(Vector3 position, Collider ground)
+    {
+        CharacterController controller = GetComponent<CharacterController>();
+        Vector3 center = position + transform.rotation * controller.center;
+        float halfSegment = Mathf.Max(0f, controller.height * 0.5f - controller.radius);
+        foreach (Collider obstacle in Physics.OverlapCapsule(center + Vector3.up * halfSegment,
+            center - Vector3.up * halfSegment, controller.radius,
+            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+        {
+            if (obstacle != ground && !obstacle.transform.IsChildOf(transform)) return false;
+        }
+        return true;
+    }
+
+    private void SendLocationRestore(Vector3 position, float yaw, bool shuttle)
+    {
+        restoringShuttle = shuttle;
+        RestoreLocationClientRpc(position, yaw, shuttle, new ClientRpcParams
+        {
+            Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } }
+        });
+    }
+
+    [ClientRpc]
+    private void RestoreLocationClientRpc(Vector3 position, float yaw, bool shuttle,
+        ClientRpcParams clientRpcParams = default)
+    {
+        if (!IsOwner) return;
+        if (shuttle)
+        {
+            StartCoroutine(RestoreShuttleSeat(position, yaw));
+            return;
+        }
+        GetComponent<VehicleInteraction>().Teleport(position, Quaternion.Euler(0f, yaw, 0f));
+        TeleportOwnerNetworkTransform();
+        StartCoroutine(ConfirmAfterTransformUpdate());
+    }
+
+    private IEnumerator RestoreShuttleSeat(Vector3 localPosition, float localYaw)
+    {
+        float deadline = Time.realtimeSinceStartup + TransportRestoreWait;
+        while (IsSpawned && (transform.parent == null
+            || transform.parent.GetComponent<ScheduledShuttle>() == null)
+            && Time.realtimeSinceStartup < deadline)
+            yield return null;
+        if (!IsSpawned) yield break;
+        bool aboard = transform.parent != null && transform.parent.GetComponent<ScheduledShuttle>() != null;
+        if (aboard)
+        {
+            CharacterController controller = GetComponent<CharacterController>();
+            bool wasEnabled = controller.enabled;
+            controller.enabled = false;
+            transform.localPosition = localPosition;
+            transform.localRotation = Quaternion.Euler(0f, localYaw, 0f);
+            controller.enabled = wasEnabled;
+            TeleportOwnerNetworkTransform();
+        }
+        if (aboard) StartCoroutine(ConfirmAfterTransformUpdate());
+        else ConfirmLocationRestoreServerRpc(false);
+    }
+
+    private IEnumerator ConfirmAfterTransformUpdate()
+    {
+        int tick = NetworkManager.LocalTime.Tick;
+        while (IsSpawned && NetworkManager.LocalTime.Tick <= tick) yield return null;
+        if (!IsSpawned) yield break;
+        yield return null;
+        if (IsSpawned) ConfirmLocationRestoreServerRpc(true);
+    }
+
+    private void TeleportOwnerNetworkTransform()
+    {
+        NetworkTransform networkTransform = GetComponent<NetworkTransform>();
+        if (networkTransform != null)
+            networkTransform.Teleport(transform.position, transform.rotation, transform.localScale);
+    }
+
+    [ServerRpc]
+    private void ConfirmLocationRestoreServerRpc(bool success, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !locationRestorePending) return;
+        if (restoringShuttle && (!success || transform.parent == null
+            || transform.parent.GetComponent<ScheduledShuttle>() == null))
+        {
+            ScheduledShuttle shuttle = ScheduledShuttle.Instance;
+            if (shuttle != null) shuttle.RemovePassenger(NetworkObject);
+            Vector3 saved = new Vector3(pendingLocation.x, pendingLocation.y, pendingLocation.z);
+            if (!TryGroundLocation(saved, out Vector3 grounded))
+            {
+                Debug.LogError("Cannot restore player location: no clear terrain is near the saved position.", this);
+                ShowOwnerStatus("Could not restore your location. Check the host log.");
+                return;
+            }
+            ShowOwnerStatus("Your saved shuttle is unavailable; you returned to the ground.");
+            GetComponent<VehicleInteraction>().Teleport(grounded, Quaternion.Euler(0f, pendingLocation.yaw, 0f));
+            SendLocationRestore(grounded, pendingLocation.yaw, false);
+            return;
+        }
+        locationRestorePending = false;
+        pendingLocation = null;
+        nextLocationSave = Time.unscaledTime + LocationSaveInterval;
+        inventoryReady.Value = true;
+    }
+
+    private void SaveCurrentLocation(bool force)
+    {
+        if (string.IsNullOrWhiteSpace(playerId)) return;
+        Vector3 position = transform.position;
+        HostInventoryStore.SavedPlayerLocation location = new HostInventoryStore.SavedPlayerLocation
+        {
+            x = position.x, y = position.y, z = position.z, yaw = transform.eulerAngles.y
+        };
+        VehicleInteraction interaction = GetComponent<VehicleInteraction>();
+        if (interaction != null && interaction.IsRidingVehicle)
+        {
+            if (!interaction.TryGetRiddenVehicle(out Vehicle vehicle))
+            {
+                ReportLocationSaveError("The player's mounted vehicle is missing.");
+                return;
+            }
+            location.transport = "vehicle";
+            location.vehicleId = vehicle.VehicleId;
+        }
+        else if ((transform.parent != null && transform.parent.GetComponent<ScheduledShuttle>() != null)
+            || (ScheduledShuttle.Instance != null && ScheduledShuttle.Instance.HasPassenger(NetworkObjectId)))
+            location.transport = "shuttle";
+
+        if (!force && lastSavedLocation != null
+            && lastSavedLocation.transport == location.transport && lastSavedLocation.vehicleId == location.vehicleId
+            && (new Vector3(lastSavedLocation.x, lastSavedLocation.y, lastSavedLocation.z) - position).sqrMagnitude < 0.01f
+            && Mathf.Abs(Mathf.DeltaAngle(lastSavedLocation.yaw, location.yaw)) < 0.5f) return;
+        try
+        {
+            HostInventoryStore.SavePlayerLocation(playerId, location);
+            lastSavedLocation = location;
+        }
+        catch (IOException exception) { ReportLocationSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportLocationSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportLocationSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportLocationSaveError(exception.Message); }
+    }
+
+    internal void SaveBeforeTransportShutdown()
+    {
+        if (!IsServer || !inventoryReady.Value) return;
+        SaveCurrentLocation(true);
+        savedBeforeTransportShutdown = true;
+    }
+
+    private void ReportLocationSaveError(string details)
+    {
+        Debug.LogError($"Could not save player location for {playerId}: {details}", this);
+        if (IsSpawned && NetworkManager != null && !NetworkManager.ShutdownInProgress)
+            ShowOwnerStatus("Your location could not be saved. Check the host log.");
     }
 
     [ServerRpc]

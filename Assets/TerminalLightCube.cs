@@ -2,17 +2,31 @@ using UnityEngine;
 
 internal static class TerminalLightCube
 {
+    private const float HeightOffset = 2f;
+    private const float CubeSize = 0.6f;
+
+    internal static void PositionNameplate(Transform nameplate, Vector3 terminalPosition)
+    {
+        nameplate.position = terminalPosition + Vector3.up * (HeightOffset + CubeSize * 0.5f + 0.5f);
+    }
+
     internal static Material Create(Transform parent, Vector3 position, string name)
     {
+        return Create(parent, position, name, out _);
+    }
+
+    internal static Material Create(Transform parent, Vector3 position, string name, out GameObject cube)
+    {
+        cube = null;
         Color color = new Color(1f, 0.65f, 0.1f);
         Material material = RuntimeGlowMaterial.Create(color, new Color(5f, 2.5f, 0.2f));
         if (material == null) return null;
 
-        GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cube.name = name;
         cube.transform.SetParent(parent, false);
-        cube.transform.position = position + Vector3.up * 2f;
-        cube.transform.localScale = Vector3.one * 0.6f;
+        cube.transform.position = position + Vector3.up * HeightOffset;
+        cube.transform.localScale = Vector3.one * CubeSize;
         Collider collider = cube.GetComponent<Collider>();
         collider.enabled = false;
         Object.Destroy(collider);

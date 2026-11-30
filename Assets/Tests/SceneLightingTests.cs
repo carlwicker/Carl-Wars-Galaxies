@@ -10,6 +10,580 @@ using Object = UnityEngine.Object;
 
 public class SceneLightingTests
 {
+    [Test]
+    public void CharacterProfileRoundTripsAndTruncatesUtf8Safely()
+    {
+        Type profile = Type.GetType("CharacterLoginManager, Assembly-CSharp");
+        bool hadName = PlayerPrefs.HasKey("CharacterName");
+        bool hadRace = PlayerPrefs.HasKey("CharacterRace");
+        string oldName = PlayerPrefs.GetString("CharacterName");
+        string oldRace = PlayerPrefs.GetString("CharacterRace");
+        string localName = (string)profile.GetField("LocalCharacterName").GetValue(null);
+        string localRace = (string)profile.GetField("LocalCharacterRace").GetValue(null);
+        try
+        {
+            profile.GetMethod("Save").Invoke(null, new object[] { "  " + new string('A', 28) + "\U0001F680  ", "Wookiee" });
+            profile.GetField("LocalCharacterName").SetValue(null, "changed");
+            profile.GetField("LocalCharacterRace").SetValue(null, "Human");
+            profile.GetMethod("Load").Invoke(null, null);
+            Assert.That(profile.GetField("LocalCharacterName").GetValue(null), Is.EqualTo(new string('A', 28)));
+            Assert.That(profile.GetField("LocalCharacterRace").GetValue(null), Is.EqualTo("Wookiee"));
+            profile.GetMethod("Save").Invoke(null, new object[] { "   ", "Human" });
+            Assert.That(profile.GetField("LocalCharacterName").GetValue(null), Is.EqualTo("Citizen"));
+        }
+        finally
+        {
+            if (hadName) PlayerPrefs.SetString("CharacterName", oldName);
+            else PlayerPrefs.DeleteKey("CharacterName");
+            if (hadRace) PlayerPrefs.SetString("CharacterRace", oldRace);
+            else PlayerPrefs.DeleteKey("CharacterRace");
+            PlayerPrefs.Save();
+            profile.GetField("LocalCharacterName").SetValue(null, localName);
+            profile.GetField("LocalCharacterRace").SetValue(null, localRace);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StarportCreatesUnlitLandingMarkersAndWalkingNpcs()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        try
+        {
+            GameObject starport = Array.Find(scene.GetRootGameObjects(), item => item.name == "Starport");
+            Assert.That(starport, Is.Not.Null);
+            Transform standardTerminal = starport.transform.Find("Starship spawn terminal");
+            Assert.That(standardTerminal, Is.Not.Null);
+            string[] ids = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
+            Vector2[] sizes = { new Vector2(14f, 18f), new Vector2(18f, 22f), new Vector2(15f, 17f), new Vector2(30f, 90f) };
+            var footprints = new System.Collections.Generic.List<Rect>();
+            for (int i = 0; i < ids.Length; i++)
+            for (int number = 1; number <= 3; number++)
+            {
+                Transform pad = starport.transform.Find($"{ids[i]} Landing Pad {number}");
+                Assert.That(pad, Is.Not.Null);
+                Bounds bounds = pad.GetComponent<MeshFilter>().sharedMesh.bounds;
+                Assert.That(bounds.size.x, Is.EqualTo(sizes[i].x).Within(0.01f));
+                Assert.That(bounds.size.z, Is.EqualTo(sizes[i].y).Within(0.01f));
+                Rect footprint = new Rect(bounds.min.x, bounds.min.z, bounds.size.x, bounds.size.z);
+                foreach (Rect other in footprints) Assert.That(footprint.Overlaps(other), Is.False);
+                footprints.Add(footprint);
+                Assert.That(pad.childCount, Is.EqualTo(4));
+                int corners = 0;
+                foreach (Transform lamp in pad)
+                {
+                    Light light = lamp.GetComponent<Light>();
+                    Assert.That(light, Is.Not.Null);
+                    Assert.That(light.enabled, Is.False);
+                    Assert.That(light.color, Is.EqualTo(Color.white));
+                    Assert.That(lamp.GetComponent<Collider>(), Is.Null);
+                    Vector3 offset = lamp.localPosition - bounds.center;
+                    Assert.That(Mathf.Abs(offset.x) + lamp.localScale.x * 0.5f,
+                        Is.EqualTo(bounds.extents.x).Within(0.01f));
+                    Assert.That(Mathf.Abs(offset.z) + lamp.localScale.z * 0.5f,
+                        Is.EqualTo(bounds.extents.z).Within(0.01f));
+                    int corner = (offset.x > 0f ? 2 : 0) + (offset.z > 0f ? 1 : 0);
+                    corners |= 1 << corner;
+                }
+                Assert.That(corners, Is.EqualTo(15));
+                Transform terminal = starport.transform.Find($"{ids[i]} Pad {number} Ship Terminal");
+                Assert.That(terminal, Is.Not.Null);
+                Assert.That(terminal.localScale, Is.EqualTo(standardTerminal.localScale));
+                Assert.That(Quaternion.Angle(terminal.localRotation, Quaternion.Euler(0f, 90f, 0f)),
+                    Is.LessThan(0.01f));
+                Assert.That(terminal.GetComponent<Collider>(), Is.Not.Null);
+                Type markerType = Type.GetType("PadTerminalMarker, Assembly-CSharp");
+                Component marker = terminal.GetComponent(markerType);
+                Assert.That(marker, Is.Not.Null);
+                Assert.That(markerType.GetProperty("PadIndex").GetValue(marker), Is.EqualTo(i * 3 + number - 1));
+                Vector3 terminalLocal = starport.transform.InverseTransformPoint(terminal.position);
+                Assert.That(terminalLocal.x - terminal.localScale.z * 0.5f, Is.GreaterThan(bounds.max.x));
+                Transform terminalLight = starport.transform.Find($"{ids[i]} Pad {number} terminal light cube");
+                Assert.That(terminalLight, Is.Not.Null);
+                Assert.That(terminalLight.position.x, Is.EqualTo(terminal.position.x).Within(0.001f));
+                Assert.That(terminalLight.position.z, Is.EqualTo(terminal.position.z).Within(0.001f));
+                Assert.That(terminalLight.position.y, Is.GreaterThan(terminal.position.y + 1f));
+                Assert.That(terminalLight.GetComponent<Collider>(), Is.Null);
+                Light lightCube = terminalLight.GetComponent<Light>();
+                Assert.That(lightCube, Is.Not.Null);
+                Assert.That(lightCube.enabled, Is.True);
+                Assert.That(terminalLight.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
+                    Is.GreaterThan(1f));
+                AssertNameplateAboveLight(terminal.Find("Pad terminal nameplate"), terminalLight);
+            }
+            Assert.That(footprints.Count, Is.EqualTo(12));
+            GameObject referenceCapsule = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            Mesh capsuleMesh = referenceCapsule.GetComponent<MeshFilter>().sharedMesh;
+            Object.Destroy(referenceCapsule);
+            for (int i = 1; i <= 4; i++)
+            {
+                Transform npc = starport.transform.Find($"Starport NPC {i}");
+                Assert.That(npc, Is.Not.Null);
+                Transform body = npc.Find("Body");
+                Assert.That(body, Is.Not.Null);
+                Assert.That(body.GetComponent<MeshFilter>().sharedMesh, Is.EqualTo(capsuleMesh));
+                Assert.That(body.localPosition, Is.EqualTo(Vector3.up));
+                Assert.That(body.localScale, Is.EqualTo(Vector3.one));
+                Assert.That(npc.GetComponentsInChildren<Collider>().Length, Is.Zero);
+            }
+            Type type = Type.GetType("StarportEnvironment, Assembly-CSharp");
+            MethodInfo position = type.GetMethod("NpcPosition", BindingFlags.Static | BindingFlags.NonPublic);
+            Vector3 start = (Vector3)position.Invoke(null, new object[] { 0, 0d });
+            Vector3 later = (Vector3)position.Invoke(null, new object[] { 0, 10d });
+            Assert.That(Vector3.Distance(start, later), Is.GreaterThan(1f));
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StarportStrobesWarnForShipsWithoutClearance()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        GameObject shipObject = null;
+        try
+        {
+            GameObject starport = Array.Find(scene.GetRootGameObjects(), item => item.name == "Starport");
+            Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
+            Component environment = starport.GetComponent(environmentType);
+            MethodInfo clear = environmentType.GetMethod("ClearPadOccupancy", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo mark = environmentType.GetMethod("MarkStarship", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo refresh = environmentType.GetMethod("RefreshLandingStrobes", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo setClearance = environmentType.GetMethod("SetPadClearance", BindingFlags.Instance | BindingFlags.NonPublic);
+            Transform first = starport.transform.Find("starship_scout Landing Pad 1");
+            Transform second = starport.transform.Find("starship_scout Landing Pad 2");
+            Vector3 firstCenter = first.TransformPoint(first.GetComponent<MeshFilter>().sharedMesh.bounds.center);
+            Vector3 secondCenter = second.TransformPoint(second.GetComponent<MeshFilter>().sharedMesh.bounds.center);
+            shipObject = new GameObject("Starport strobe test ship");
+            Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+            Component ship = shipObject.AddComponent(vehicleType);
+            ((Behaviour)ship).enabled = false;
+            object ready = vehicleType.GetField("ready", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ship);
+            ready.GetType().GetProperty("Value").SetValue(ready, true);
+            FieldInfo starship = vehicleType.GetField("isStarship", BindingFlags.Instance | BindingFlags.NonPublic);
+            starship.SetValue(ship, true);
+            shipObject.transform.position = firstCenter + Vector3.up * 300f;
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { ship });
+            refresh.Invoke(environment, new object[] { 0d });
+            AssertPadLights(first, true, Color.red);
+            AssertPadLights(second, false);
+            refresh.Invoke(environment, new object[] { 0.3d });
+            AssertPadLights(first, false, Color.red);
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.red);
+            setClearance.Invoke(environment, new object[] { 0, true });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.red);
+            Assert.That(first.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
+            clear.Invoke(environment, null);
+            refresh.Invoke(environment, new object[] { 0.3d });
+            AssertPadLights(first, false, Color.green);
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.green);
+            mark.Invoke(environment, new object[] { ship });
+            setClearance.Invoke(environment, new object[] { 0, false });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.red);
+            shipObject.transform.position = secondCenter;
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { ship });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, false);
+            AssertPadLights(second, true, Color.red);
+            starship.SetValue(ship, false);
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { ship });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(second, false);
+        }
+        finally
+        {
+            if (shipObject != null) Object.Destroy(shipObject);
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    private static void AssertPadLights(Transform pad, bool lit)
+    {
+        AssertPadLights(pad, lit, Color.white);
+    }
+
+    private static void AssertPadLights(Transform pad, bool lit, Color color)
+    {
+        foreach (Transform lamp in pad)
+        {
+            Assert.That(lamp.GetComponent<Light>().enabled, Is.EqualTo(lit));
+            Assert.That(lamp.GetComponent<Light>().color, Is.EqualTo(color));
+            Color emission = lamp.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor");
+            Assert.That(emission, Is.EqualTo(lit ? color * 8f : Color.black));
+        }
+    }
+
+    [Test]
+    public void LandingClearanceExpiresOnlyBeforeLandingAndReleasesAfterDeparture()
+    {
+        Type type = Type.GetType("GarageTerminal, Assembly-CSharp");
+        MethodInfo release = type.GetMethod("ShouldReleaseClearance", BindingFlags.Static | BindingFlags.NonPublic);
+        object[] state = { true, false, false, 119d, 120d, false };
+        Assert.That((bool)release.Invoke(null, state), Is.False);
+        state[3] = 120d;
+        Assert.That((bool)release.Invoke(null, state), Is.True);
+
+        state[1] = true;
+        state[2] = true;
+        Assert.That((bool)release.Invoke(null, state), Is.False);
+        Assert.That(state[5], Is.True);
+        state[2] = false;
+        state[3] = 500d;
+        Assert.That((bool)release.Invoke(null, state), Is.False);
+        state[1] = false;
+        Assert.That((bool)release.Invoke(null, state), Is.True);
+        state[0] = false;
+        state[1] = true;
+        Assert.That((bool)release.Invoke(null, state), Is.True);
+    }
+
+    [Test]
+    public void UnauthorizedStayUsesContinuousFiveSecondIntervalsAndRetriesFailures()
+    {
+        Type tracker = Type.GetType("LandingPenaltyTracker, Assembly-CSharp");
+        BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        MethodInfo getStay = tracker.GetMethod("GetUnauthorizedStay", flags);
+        MethodInfo penalty = tracker.GetMethod("GetLandingPenalty", flags);
+        MethodInfo record = tracker.GetMethod("RecordLandingPenalty", flags);
+        object stay = getStay.Invoke(null, new object[] { null, null, 0, "pilot", 100d });
+        Type stayType = stay.GetType();
+        FieldInfo nextPenalty = stayType.GetField("NextPenalty");
+        FieldInfo nextAttempt = stayType.GetField("NextAttempt");
+        Assert.That(nextPenalty.GetValue(stay), Is.EqualTo(105d));
+        Assert.That(penalty.Invoke(null, new object[] { 104.99d, nextPenalty.GetValue(stay), 0d, true, true }).ToString(), Is.EqualTo("None"));
+        Assert.That(penalty.Invoke(null, new object[] { 105d, nextPenalty.GetValue(stay), 0d, true, true }).ToString(), Is.EqualTo("Fine"));
+        Assert.That(penalty.Invoke(null, new object[] { 105d, nextPenalty.GetValue(stay), 0d, false, false }).ToString(), Is.EqualTo("Damage"));
+        Assert.That(penalty.Invoke(null, new object[] { 105d, nextPenalty.GetValue(stay), 0d, true, false }).ToString(), Is.EqualTo("None"));
+        Assert.That(getStay.Invoke(null, new object[] { stay, null, 0, "pilot", 105d }), Is.SameAs(stay));
+        record.Invoke(null, new object[] { stay, 105d, true });
+        Assert.That(nextPenalty.GetValue(stay), Is.EqualTo(110d));
+        record.Invoke(null, new object[] { stay, 110d, false });
+        Assert.That(nextPenalty.GetValue(stay), Is.EqualTo(110d));
+        Assert.That(penalty.Invoke(null, new object[] { 110.5d, nextPenalty.GetValue(stay), nextAttempt.GetValue(stay), true, true }).ToString(), Is.EqualTo("None"));
+        Assert.That(penalty.Invoke(null, new object[] { 111d, nextPenalty.GetValue(stay), nextAttempt.GetValue(stay), true, true }).ToString(), Is.EqualTo("Fine"));
+        object newPad = getStay.Invoke(null, new object[] { stay, null, 1, "pilot", 111d });
+        Assert.That(newPad, Is.Not.SameAs(stay));
+        Assert.That(nextPenalty.GetValue(newPad), Is.EqualTo(116d));
+        object newPilot = getStay.Invoke(null, new object[] { stay, null, 0, "other", 111d });
+        Assert.That(newPilot, Is.Not.SameAs(stay));
+        object reentry = getStay.Invoke(null, new object[] { null, null, 0, "pilot", 111d });
+        Assert.That(nextPenalty.GetValue(reentry), Is.EqualTo(116d));
+    }
+
+    [UnityTest]
+    public IEnumerator DifferentPadRequestTransfersClearanceOnlyWhenAnotherPadIsAvailable()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        Type baseType = Type.GetType("Unity.Netcode.NetworkVariableBase, Unity.Netcode.Runtime");
+        FieldInfo ignoreWarning = baseType.GetField("IgnoreInitializeWarning", BindingFlags.Static | BindingFlags.NonPublic);
+        bool oldIgnoreWarning = (bool)ignoreWarning.GetValue(null);
+        GameObject shipObject = null;
+        GameObject playerObject = null;
+        GameObject otherPlayerObject = null;
+        try
+        {
+            GameObject starport = Array.Find(scene.GetRootGameObjects(), item => item.name == "Starport");
+            Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+            Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
+            Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+            Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+            Component garage = starport.GetComponent(garageType);
+            Component environment = starport.GetComponent(environmentType);
+            BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            object reservations = garageType.GetField("landingClearances", fields).GetValue(garage);
+            object players = garageType.GetField("clearancePlayers", fields).GetValue(garage);
+            MethodInfo add = reservations.GetType().GetMethod("Add");
+            PropertyInfo item = reservations.GetType().GetProperty("Item");
+            MethodInfo hasClearance = garageType.GetMethod("HasShipLandingClearance", fields);
+            ignoreWarning.SetValue(null, true);
+            for (int i = 0; i < 12; i++)
+            {
+                add.Invoke(reservations, new object[] { ulong.MaxValue });
+                add.Invoke(players, new object[] { ulong.MaxValue });
+            }
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 17UL }), Is.False);
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { ulong.MaxValue, 17UL }), Is.False);
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, ulong.MaxValue }), Is.False);
+            Array clearanceShips = Array.CreateInstance(vehicleType, 12);
+            double[] deadlines = new double[12];
+            bool[] landed = new bool[12];
+            garageType.GetField("clearanceShips", fields).SetValue(garage, clearanceShips);
+            garageType.GetField("clearanceDeadlines", fields).SetValue(garage, deadlines);
+            garageType.GetField("clearanceLanded", fields).SetValue(garage, landed);
+
+            shipObject = new GameObject("Clearance reassignment ship");
+            shipObject.transform.position = starport.transform.position + Vector3.up * 300f;
+            Component ship = shipObject.AddComponent(vehicleType);
+            ((Behaviour)ship).enabled = false;
+            vehicleType.GetMethod("ConfigureSpawn").Invoke(ship, new object[] { "test-ship", "starship_scout" });
+            networkObjectType.GetProperty("NetworkObjectId").SetValue(shipObject.GetComponent(networkObjectType), 42UL);
+            playerObject = new GameObject("Clearance reassignment player");
+            playerObject.transform.position = shipObject.transform.position;
+            Component player = playerObject.AddComponent(networkObjectType);
+            networkObjectType.GetProperty("NetworkObjectId").SetValue(player, 17UL);
+            otherPlayerObject = new GameObject("Other clearance player");
+            otherPlayerObject.transform.position = shipObject.transform.position;
+            Component otherPlayer = otherPlayerObject.AddComponent(networkObjectType);
+            networkObjectType.GetProperty("NetworkObjectId").SetValue(otherPlayer, 18UL);
+            MethodInfo assign = garageType.GetMethod("TryAssignLandingClearance", fields);
+
+            object[] request = { ship, player, true, 100d, null };
+            Assert.That((bool)assign.Invoke(garage, request), Is.False);
+            Assert.That((string)request[4], Does.Contain("before requesting"));
+            request[2] = false;
+            Assert.That((bool)assign.Invoke(garage, request), Is.True, request[4] as string);
+            Assert.That(item.GetValue(reservations, new object[] { 0 }), Is.EqualTo(42UL));
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 17UL }), Is.True);
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 18UL }), Is.False);
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 43UL, 17UL }), Is.False);
+            Assert.That(deadlines[0], Is.EqualTo(220d));
+            request[3] = 110d;
+            Assert.That((bool)assign.Invoke(garage, request), Is.True);
+            Assert.That(deadlines[0], Is.EqualTo(220d));
+
+            garageType.GetMethod("ForgetLandingClearancePlayer", fields).Invoke(garage, new object[] { 17UL });
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 17UL }), Is.False);
+            request[2] = true;
+            Assert.That((bool)assign.Invoke(garage, request), Is.False);
+            request[2] = false;
+            Assert.That((bool)assign.Invoke(garage, request), Is.True);
+
+            request[1] = otherPlayer;
+            request[2] = true;
+            Assert.That((bool)assign.Invoke(garage, request), Is.False);
+            Assert.That((string)request[4], Does.Contain("before requesting"));
+            Assert.That(item.GetValue(reservations, new object[] { 0 }), Is.EqualTo(42UL));
+            request[2] = false;
+            Assert.That((bool)assign.Invoke(garage, request), Is.True);
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 18UL }), Is.True);
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 17UL }), Is.False);
+            Assert.That(deadlines[0], Is.EqualTo(220d));
+            request[1] = player;
+            request[2] = true;
+            Assert.That((bool)assign.Invoke(garage, request), Is.False);
+            request[1] = otherPlayer;
+            request[2] = true;
+            request[3] = 150d;
+            Assert.That((bool)assign.Invoke(garage, request), Is.True, request[4] as string);
+            Assert.That((string)request[4], Does.Contain("pad 2"));
+            Assert.That(item.GetValue(reservations, new object[] { 0 }), Is.EqualTo(ulong.MaxValue));
+            Assert.That(item.GetValue(reservations, new object[] { 1 }), Is.EqualTo(42UL));
+            Assert.That(clearanceShips.GetValue(0), Is.Null);
+            Assert.That(clearanceShips.GetValue(1), Is.EqualTo(ship));
+            Assert.That(item.GetValue(players, new object[] { 1 }), Is.EqualTo(18UL));
+            Assert.That(deadlines[1], Is.EqualTo(270d));
+            Assert.That(landed[1], Is.False);
+
+            item.SetValue(reservations, 101UL, new object[] { 0 });
+            item.SetValue(reservations, 102UL, new object[] { 2 });
+            landed[1] = true;
+            request[3] = 160d;
+            Assert.That((bool)assign.Invoke(garage, request), Is.False);
+            Assert.That((string)request[4], Does.Contain("Current clearance remains"));
+            Assert.That(item.GetValue(reservations, new object[] { 1 }), Is.EqualTo(42UL));
+            Assert.That(deadlines[1], Is.EqualTo(270d));
+            Assert.That(landed[1], Is.True);
+            item.SetValue(reservations, ulong.MaxValue, new object[] { 2 });
+            Assert.That((bool)assign.Invoke(garage, request), Is.True);
+            Assert.That(item.GetValue(reservations, new object[] { 1 }), Is.EqualTo(ulong.MaxValue));
+            Assert.That(item.GetValue(reservations, new object[] { 2 }), Is.EqualTo(42UL));
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 18UL }), Is.True);
+            Assert.That(deadlines[2], Is.EqualTo(280d));
+            Assert.That(landed[2], Is.False);
+
+            environmentType.GetMethod("Update", fields).Invoke(environment, null);
+            environmentType.GetMethod("RefreshLandingStrobes", fields).Invoke(environment, new object[] { 0d });
+            AssertPadLights(starport.transform.Find("starship_scout Landing Pad 2"), false);
+            AssertPadLights(starport.transform.Find("starship_scout Landing Pad 3"), true, Color.green);
+            garageType.GetMethod("ClearLandingClearance", fields).Invoke(garage, new object[] { 2 });
+            Assert.That((bool)hasClearance.Invoke(garage, new object[] { 42UL, 18UL }), Is.False);
+        }
+        finally
+        {
+            if (shipObject != null) Object.Destroy(shipObject);
+            if (playerObject != null) Object.Destroy(playerObject);
+            if (otherPlayerObject != null) Object.Destroy(otherPlayerObject);
+            ignoreWarning.SetValue(null, oldIgnoreWarning);
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator ReservedPadFlashesGreenAndCannotBeUsedForAnotherSpawn()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        Type baseType = Type.GetType("Unity.Netcode.NetworkVariableBase, Unity.Netcode.Runtime");
+        FieldInfo ignoreWarning = baseType.GetField("IgnoreInitializeWarning", BindingFlags.Static | BindingFlags.NonPublic);
+        bool oldIgnoreWarning = (bool)ignoreWarning.GetValue(null);
+        var ships = new System.Collections.Generic.List<GameObject>();
+        try
+        {
+            GameObject starport = Array.Find(scene.GetRootGameObjects(), item => item.name == "Starport");
+            Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+            Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
+            Component garage = starport.GetComponent(garageType);
+            Component environment = starport.GetComponent(environmentType);
+            object reservations = garageType.GetField("landingClearances", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(garage);
+            MethodInfo add = reservations.GetType().GetMethod("Add");
+            PropertyInfo item = reservations.GetType().GetProperty("Item");
+            ignoreWarning.SetValue(null, true);
+            for (int i = 0; i < 12; i++) add.Invoke(reservations, new object[] { ulong.MaxValue });
+            item.SetValue(reservations, 100UL, new object[] { 0 });
+
+            MethodInfo update = environmentType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo refresh = environmentType.GetMethod("RefreshLandingStrobes", BindingFlags.Instance | BindingFlags.NonPublic);
+            update.Invoke(environment, null);
+            refresh.Invoke(environment, new object[] { 0d });
+            Transform first = starport.transform.Find("starship_scout Landing Pad 1");
+            Transform second = starport.transform.Find("starship_scout Landing Pad 2");
+            Material firstMaterial = first.GetComponent<Renderer>().sharedMaterial;
+            Material secondMaterial = second.GetComponent<Renderer>().sharedMaterial;
+            Assert.That(firstMaterial, Is.SameAs(secondMaterial));
+            Assert.That(firstMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
+            Assert.That(secondMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
+            AssertPadLights(first, true, Color.green);
+            AssertPadLights(second, false);
+
+            Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+            Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+            MethodInfo clear = environmentType.GetMethod("ClearPadOccupancy", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo mark = environmentType.GetMethod("MarkStarship", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo unauthorizedPad = garageType.GetMethod("FindUnauthorizedPad", BindingFlags.Instance | BindingFlags.NonPublic);
+            Component[] vehicles = new Component[2];
+            Vector3 center = first.TransformPoint(first.GetComponent<MeshFilter>().sharedMesh.bounds.center);
+            for (int i = 0; i < vehicles.Length; i++)
+            {
+                GameObject ship = new GameObject("Clearance test ship");
+                ships.Add(ship);
+                ship.transform.position = center + Vector3.up * 300f;
+                vehicles[i] = ship.AddComponent(vehicleType);
+                ((Behaviour)vehicles[i]).enabled = false;
+                vehicleType.GetField("isStarship", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(vehicles[i], true);
+                object ready = vehicleType.GetField("ready", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicles[i]);
+                ready.GetType().GetProperty("Value").SetValue(ready, true);
+                networkObjectType.GetProperty("NetworkObjectId").SetValue(ship.GetComponent(networkObjectType), 100UL + (ulong)i);
+            }
+            Assert.That(unauthorizedPad.Invoke(garage, new object[] { vehicles[0] }), Is.EqualTo(-1));
+            Assert.That(unauthorizedPad.Invoke(garage, new object[] { vehicles[1] }), Is.EqualTo(0));
+            ships[1].transform.position = second.TransformPoint(second.GetComponent<MeshFilter>().sharedMesh.bounds.center);
+            Assert.That(unauthorizedPad.Invoke(garage, new object[] { vehicles[1] }), Is.EqualTo(1));
+            ships[1].transform.position = center + Vector3.up * 300f;
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { vehicles[0] });
+            refresh.Invoke(environment, new object[] { 0d });
+            AssertPadLights(first, true, Color.green);
+
+            object[] heightArgs = { center, 0f };
+            MethodInfo groundHeight = vehicleType.GetMethod("TryGetFlightGroundHeight");
+            Assert.That((bool)groundHeight.Invoke(vehicles[0], heightArgs), Is.True);
+            ships[0].transform.position = new Vector3(center.x, (float)heightArgs[1], center.z);
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { vehicles[0] });
+            refresh.Invoke(environment, new object[] { 0d });
+            AssertPadLights(first, true, Color.yellow);
+            refresh.Invoke(environment, new object[] { 0.3d });
+            AssertPadLights(first, false, Color.yellow);
+            mark.Invoke(environment, new object[] { vehicles[1] });
+            refresh.Invoke(environment, new object[] { 0d });
+            AssertPadLights(first, true, Color.red);
+            refresh.Invoke(environment, new object[] { 0.3d });
+            AssertPadLights(first, false, Color.red);
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { vehicles[0] });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.yellow);
+            ships[0].transform.position = center + Vector3.up * 300f;
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { vehicles[0] });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.green);
+            clear.Invoke(environment, null);
+            mark.Invoke(environment, new object[] { vehicles[1] });
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.red);
+            clear.Invoke(environment, null);
+            refresh.Invoke(environment, new object[] { 0.4d });
+            AssertPadLights(first, true, Color.green);
+
+            MethodInfo find = environmentType.GetMethod("TryFindSpawnPosition");
+            object[] args = { "starship_scout", new Vector3Int(4, 2, 8), Vector3.zero, null };
+            Assert.That((bool)find.Invoke(environment, args), Is.True);
+            Assert.That((string)args[3], Is.EqualTo("landing pad 2"));
+            item.SetValue(reservations, 101UL, new object[] { 1 });
+            item.SetValue(reservations, 102UL, new object[] { 2 });
+            Assert.That((bool)find.Invoke(environment, args), Is.False);
+            item.SetValue(reservations, ulong.MaxValue, new object[] { 0 });
+            update.Invoke(environment, null);
+            refresh.Invoke(environment, new object[] { 0d });
+            Assert.That(first.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
+            AssertPadLights(first, false);
+            Assert.That((bool)find.Invoke(environment, args), Is.True);
+            Assert.That((string)args[3], Is.EqualTo("landing pad 1"));
+        }
+        finally
+        {
+            foreach (GameObject ship in ships) Object.Destroy(ship);
+            ignoreWarning.SetValue(null, oldIgnoreWarning);
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StarportUsesEachFreeMatchingPadAndReportsWhenBlocked()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        var blockers = new System.Collections.Generic.List<GameObject>();
+        try
+        {
+            GameObject starport = Array.Find(scene.GetRootGameObjects(), item => item.name == "Starport");
+            Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
+            Component environment = starport.GetComponent(environmentType);
+            MethodInfo find = environmentType.GetMethod("TryFindSpawnPosition");
+            var positions = new System.Collections.Generic.List<Vector3>();
+            for (int i = 0; i < 3; i++)
+            {
+                object[] args = { "starship_scout", new Vector3Int(4, 2, 8), Vector3.zero, null };
+                Assert.That((bool)find.Invoke(environment, args), Is.True, args[3] as string);
+                Vector3 position = (Vector3)args[2];
+                Assert.That(positions.Contains(position), Is.False);
+                positions.Add(position);
+                GameObject blocker = new GameObject("Occupied pad test");
+                blockers.Add(blocker);
+                blocker.transform.position = position + Vector3.up;
+                blocker.AddComponent<BoxCollider>();
+            }
+            object[] blocked = { "starship_scout", new Vector3Int(4, 2, 8), Vector3.zero, null };
+            Assert.That((bool)find.Invoke(environment, blocked), Is.False);
+            Assert.That(blocked[3], Does.Contain("occupied or blocked"));
+            object[] other = { "starship_freighter", new Vector3Int(8, 3, 12), Vector3.zero, null };
+            Assert.That((bool)find.Invoke(environment, other), Is.True, other[3] as string);
+        }
+        finally
+        {
+            foreach (GameObject blocker in blockers) Object.Destroy(blocker);
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
     [UnityTest]
     public IEnumerator SampleSceneLightsEachTerminalWithoutStreetLightCubes()
     {
@@ -21,13 +595,13 @@ public class SceneLightingTests
             GameObject[] roots = scene.GetRootGameObjects();
             var terminals = new[]
             {
-                ("Crafting Terminal", "Terminal body", "Crafting terminal light cube"),
-                ("Power Cube Terminal", "Power cube terminal body", "Power cube terminal light cube"),
-                ("Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube"),
-                ("Vehicle Garage", "Delivery Mission Terminal", "Mission terminal light cube"),
-                ("Starport", "Starship spawn terminal", "Starport terminal light cube"),
-                ("North Shuttleport", "North Shuttleport Ticket Terminal", "Shuttle terminal light cube"),
-                ("South Shuttleport", "South Shuttleport Ticket Terminal", "Shuttle terminal light cube")
+                ("Crafting Terminal", "Terminal body", "Crafting terminal light cube", "Terminal nameplate"),
+                ("Power Cube Terminal", "Power cube terminal body", "Power cube terminal light cube", "Power cube terminal nameplate"),
+                ("Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube", "Vehicle spawn terminal/Garage terminal nameplate"),
+                ("Vehicle Garage", "Delivery Mission Terminal", "Mission terminal light cube", "Delivery Mission Terminal/Mission terminal nameplate"),
+                ("Starport", "Starship spawn terminal", "Starport terminal light cube", "Starship spawn terminal/Garage terminal nameplate"),
+                ("North Shuttleport", "North Shuttleport Ticket Terminal", "Shuttle terminal light cube", "North Shuttleport Ticket Terminal/Shuttle Ticket Terminal Nameplate"),
+                ("South Shuttleport", "South Shuttleport Ticket Terminal", "Shuttle terminal light cube", "South Shuttleport Ticket Terminal/Shuttle Ticket Terminal Nameplate")
             };
             foreach (GameObject root in roots)
             {
@@ -35,6 +609,12 @@ public class SceneLightingTests
                 foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
                     Assert.That(child.name, Is.Not.EqualTo("Street Light"));
             }
+            GameObject powerTerminal = Array.Find(roots, item => item.name == "Power Cube Terminal");
+            Assert.That(powerTerminal, Is.Not.Null);
+            Transform referenceBody = powerTerminal.transform.Find("Power cube terminal body");
+            Assert.That(referenceBody, Is.Not.Null);
+            Transform referenceScreen = referenceBody.Find("Power cube display");
+            Assert.That(referenceScreen, Is.Not.Null);
             foreach (var terminal in terminals)
             {
                 GameObject root = Array.Find(roots, item => item.name == terminal.Item1);
@@ -50,12 +630,57 @@ public class SceneLightingTests
                 Assert.That(cube.GetComponent<Light>().enabled, Is.True);
                 Assert.That(cube.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
                     Is.GreaterThan(1f));
+                AssertNameplateAboveLight(root.transform.Find(terminal.Item4), cube);
+                Transform screen = body == referenceBody ? referenceScreen : body.Find("Terminal screen");
+                AssertScreenMatches(body, screen, referenceScreen);
+            }
+            GameObject starport = Array.Find(roots, item => item.name == "Starport");
+            Assert.That(starport, Is.Not.Null);
+            string[] shipTypes = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
+            foreach (string shipType in shipTypes)
+            for (int number = 1; number <= 3; number++)
+            {
+                Transform body = starport.transform.Find($"{shipType} Pad {number} Ship Terminal");
+                Assert.That(body, Is.Not.Null);
+                AssertScreenMatches(body, body.Find("Terminal screen"), referenceScreen);
             }
         }
         finally
         {
             SceneManager.UnloadSceneAsync(scene);
         }
+    }
+
+    private static void AssertScreenMatches(Transform body, Transform screen, Transform referenceScreen)
+    {
+        Assert.That(screen, Is.Not.Null);
+        Assert.That(screen.GetComponent<Collider>(), Is.Null);
+        Assert.That(screen.GetComponent<MeshFilter>().sharedMesh,
+            Is.EqualTo(referenceScreen.GetComponent<MeshFilter>().sharedMesh));
+        Material material = screen.GetComponent<Renderer>().sharedMaterial;
+        Assert.That(body.GetComponent<Renderer>().sharedMaterial.color, Is.EqualTo(Color.gray));
+        Assert.That(material.color, Is.EqualTo(referenceScreen.GetComponent<Renderer>().sharedMaterial.color));
+        Assert.That(material.color.g, Is.GreaterThan(material.color.r));
+        Assert.That(material.color.g, Is.GreaterThan(material.color.b));
+        Color emission = material.GetColor("_EmissionColor");
+        Assert.That(material.IsKeywordEnabled("_EMISSION"), Is.True);
+        Assert.That(emission.g, Is.GreaterThan(1f));
+        Assert.That(emission.g, Is.GreaterThan(emission.r));
+        Assert.That(emission.g, Is.GreaterThan(emission.b));
+        Assert.That(Vector3.Distance(screen.localPosition, referenceScreen.localPosition), Is.LessThan(0.001f));
+        Assert.That(Vector3.Distance(screen.lossyScale, referenceScreen.lossyScale), Is.LessThan(0.001f));
+        Assert.That(body.GetComponent<Collider>(), Is.Not.Null);
+    }
+
+    private static void AssertNameplateAboveLight(Transform nameplate, Transform cube)
+    {
+        Assert.That(nameplate, Is.Not.Null);
+        Assert.That(nameplate.position.x, Is.EqualTo(cube.position.x).Within(0.001f));
+        Assert.That(nameplate.position.z, Is.EqualTo(cube.position.z).Within(0.001f));
+        Transform background = nameplate.Find("Nameplate Background");
+        Assert.That(background, Is.Not.Null);
+        Assert.That(background.GetComponent<Renderer>().bounds.min.y,
+            Is.GreaterThan(cube.GetComponent<Renderer>().bounds.max.y));
     }
 
     [UnityTest]

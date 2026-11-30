@@ -4,6 +4,7 @@ using UnityEngine;
 public sealed class PowerCubeVendor : MonoBehaviour
 {
     private Material terminalLightMaterial;
+    private Material screenMaterial;
 
     public bool CanInteract(Vector3 playerPosition)
     {
@@ -21,19 +22,11 @@ public sealed class PowerCubeVendor : MonoBehaviour
         body.GetComponent<Renderer>().material.color = Color.gray;
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Power cube terminal light cube");
 
-        GameObject display = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        display.name = "Power cube display";
-        display.transform.SetParent(transform, false);
-        display.transform.localPosition = new Vector3(0f, 1.25f, 0.42f);
-        display.transform.localScale = new Vector3(0.6f, 0.6f, 0.08f);
-        display.GetComponent<Renderer>().material.color = new Color(0.2f, 0.8f, 1f);
-        Collider displayCollider = display.GetComponent<Collider>();
-        displayCollider.enabled = false;
-        Destroy(displayCollider);
+        screenMaterial = TerminalScreen.Create(body.transform, "Power cube display");
 
         GameObject label = new GameObject("Power cube terminal nameplate");
         label.transform.SetParent(transform, false);
-        label.transform.localPosition = Vector3.up * 2.5f;
+        TerminalLightCube.PositionNameplate(label.transform, body.transform.position);
         label.transform.localScale = Vector3.one * 0.08f;
         TextMeshPro text = label.AddComponent<TextMeshPro>();
         text.font = TMP_Settings.defaultFontAsset;
@@ -48,5 +41,26 @@ public sealed class PowerCubeVendor : MonoBehaviour
     private void OnDestroy()
     {
         if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
+        if (screenMaterial != null) Destroy(screenMaterial);
+    }
+}
+
+internal static class TerminalScreen
+{
+    internal static Material Create(Transform body, string name = "Terminal screen")
+    {
+        Material material = RuntimeGlowMaterial.Create(new Color(0.1f, 1f, 0.2f), new Color(0.1f, 5f, 0.2f));
+        if (material == null) return null;
+        GameObject display = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        display.name = name;
+        display.transform.SetParent(body, false);
+        display.transform.localPosition = new Vector3(0f, 0.125f, 0.525f);
+        Vector3 bodyScale = body.localScale;
+        display.transform.localScale = new Vector3(0.6f / bodyScale.x, 0.6f / bodyScale.y, 0.08f / bodyScale.z);
+        display.GetComponent<Renderer>().sharedMaterial = material;
+        Collider collider = display.GetComponent<Collider>();
+        collider.enabled = false;
+        Object.Destroy(collider);
+        return material;
     }
 }

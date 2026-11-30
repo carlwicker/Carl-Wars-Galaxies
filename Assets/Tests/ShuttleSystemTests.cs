@@ -264,11 +264,12 @@ public class ShuttleSystemTests
     }
 
     [UnityTest]
-    public IEnumerator ShuttleportStrobesFlashOnlyWhileShuttleIsOverThatPad()
+    public IEnumerator ShuttleportStrobesWarnForPlayerShipsAndRemainWhiteForShuttles()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
+        GameObject shipObject = null;
         try
         {
             Type portType = Type.GetType("ShuttlePort, Assembly-CSharp");
@@ -284,6 +285,34 @@ public class ShuttleSystemTests
             }
             Assert.That(ports[0], Is.Not.Null);
             Assert.That(ports[1], Is.Not.Null);
+            Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+            shipObject = new GameObject("Shuttleport penalty test ship");
+            Component ship = shipObject.AddComponent(vehicleType);
+            ((Behaviour)ship).enabled = false;
+            MethodInfo unauthorizedPad = portType.GetMethod("FindUnauthorizedPad",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            MethodInfo warningShip = portType.GetMethod("IsPlayerStarshipOverPad",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            FieldInfo starship = vehicleType.GetField("isStarship", BindingFlags.NonPublic | BindingFlags.Instance);
+            object ready = vehicleType.GetField("ready", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(ship);
+            shipObject.transform.position = ports[0].transform.TransformPoint(0f, 0f, 0f);
+            Assert.That(unauthorizedPad.Invoke(ports[0], new object[] { ship }), Is.EqualTo(0));
+            Assert.That(unauthorizedPad.Invoke(ports[1], new object[] { ship }), Is.EqualTo(-1));
+            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
+            starship.SetValue(ship, true);
+            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
+            ready.GetType().GetProperty("Value").SetValue(ready, true);
+            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.True);
+            Assert.That(warningShip.Invoke(ports[1], new object[] { ship }), Is.False);
+            shipObject.transform.position = ports[0].transform.TransformPoint(25f, 300f, 0f);
+            Assert.That(unauthorizedPad.Invoke(ports[0], new object[] { ship }), Is.EqualTo(0));
+            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.True);
+            shipObject.transform.position = ports[0].transform.TransformPoint(25.1f, 300f, 0f);
+            Assert.That(unauthorizedPad.Invoke(ports[0], new object[] { ship }), Is.EqualTo(-1));
+            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
+            shipObject.transform.position = ports[0].transform.position;
+            starship.SetValue(ship, false);
+            Assert.That(warningShip.Invoke(ports[0], new object[] { ship }), Is.False);
             foreach (Component port in ports)
             {
                 for (int i = 1; i <= 4; i++)
@@ -296,38 +325,53 @@ public class ShuttleSystemTests
             }
 
             Vector3 overFirst = ports[0].transform.position + Vector3.up * 50f;
-            update.Invoke(ports[0], new object[] { true, overFirst, 0d });
-            update.Invoke(ports[1], new object[] { true, overFirst, 0d });
+            update.Invoke(ports[0], new object[] { true, overFirst, false, 0d });
+            update.Invoke(ports[1], new object[] { true, overFirst, false, 0d });
             AssertPadStrobes(ports[0], true);
             AssertPadStrobes(ports[1], false);
-            update.Invoke(ports[0], new object[] { true, overFirst, 0.3d });
+            update.Invoke(ports[0], new object[] { true, overFirst, false, 0.3d });
             AssertPadStrobes(ports[0], false);
-            update.Invoke(ports[0], new object[] { true, overFirst, 0.4d });
+            update.Invoke(ports[0], new object[] { true, overFirst, false, 0.4d });
             AssertPadStrobes(ports[0], true);
-            update.Invoke(ports[0], new object[] { false, overFirst, 0.4d });
+            update.Invoke(ports[0], new object[] { true, overFirst, true, 0.4d });
+            AssertPadStrobes(ports[0], true, Color.red);
+            update.Invoke(ports[0], new object[] { true, overFirst, true, 0.3d });
+            AssertPadStrobes(ports[0], false, Color.red);
+            update.Invoke(ports[0], new object[] { false, overFirst, true, 0.4d });
+            AssertPadStrobes(ports[0], true, Color.red);
+            update.Invoke(ports[0], new object[] { true, overFirst, false, 0.4d });
+            AssertPadStrobes(ports[0], true);
+            update.Invoke(ports[0], new object[] { false, overFirst, false, 0.4d });
             AssertPadStrobes(ports[0], false);
 
             Vector3 edge = ports[1].transform.TransformPoint(25f, 50f, 0f);
-            update.Invoke(ports[1], new object[] { true, edge, 0d });
+            update.Invoke(ports[1], new object[] { true, edge, false, 0d });
             AssertPadStrobes(ports[1], true);
             Vector3 outside = ports[1].transform.TransformPoint(25.1f, 50f, 0f);
-            update.Invoke(ports[1], new object[] { true, outside, 0d });
+            update.Invoke(ports[1], new object[] { true, outside, false, 0d });
             AssertPadStrobes(ports[1], false);
         }
         finally
         {
+            if (shipObject != null) UnityEngine.Object.Destroy(shipObject);
             SceneManager.UnloadSceneAsync(scene);
         }
     }
 
     private void AssertPadStrobes(Component port, bool lit)
     {
+        AssertPadStrobes(port, lit, Color.white);
+    }
+
+    private void AssertPadStrobes(Component port, bool lit, Color color)
+    {
         for (int i = 1; i <= 4; i++)
         {
             Transform cube = port.transform.Find($"Landing Strobe {i}");
             Assert.That(cube.GetComponent<Light>().enabled, Is.EqualTo(lit));
-            float emission = cube.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent;
-            Assert.That(emission, lit ? Is.GreaterThan(1f) : Is.EqualTo(0f));
+            Assert.That(cube.GetComponent<Light>().color, Is.EqualTo(color));
+            Color emission = cube.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor");
+            Assert.That(emission, Is.EqualTo(lit ? color * 8f : Color.black));
         }
     }
 

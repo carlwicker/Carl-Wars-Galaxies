@@ -5,6 +5,7 @@ public sealed class CraftingTerminal : MonoBehaviour
 {
     public const float InteractionRange = 5f;
     private Material terminalLightMaterial;
+    private Material screenMaterial;
 
     private void Awake()
     {
@@ -14,11 +15,12 @@ public sealed class CraftingTerminal : MonoBehaviour
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         body.GetComponent<Renderer>().material.color = Color.gray;
+        screenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Crafting terminal light cube");
 
         GameObject label = new GameObject("Terminal nameplate");
         label.transform.SetParent(transform, false);
-        label.transform.localPosition = Vector3.up * 2.5f;
+        TerminalLightCube.PositionNameplate(label.transform, body.transform.position);
         label.transform.localScale = Vector3.one * 0.08f;
         TextMeshPro text = label.AddComponent<TextMeshPro>();
         text.font = TMP_Settings.defaultFontAsset;
@@ -38,5 +40,6 @@ public sealed class CraftingTerminal : MonoBehaviour
     private void OnDestroy()
     {
         if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
+        if (screenMaterial != null) Destroy(screenMaterial);
     }
 }

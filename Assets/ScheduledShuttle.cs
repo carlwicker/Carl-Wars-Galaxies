@@ -184,6 +184,19 @@ public sealed class ScheduledShuttle : NetworkBehaviour
         if (player == null || !CanBoardAt(portIndex)
             || !TryGetPort(portIndex, out ShuttlePort port) || !port.CanInteract(player.transform.position))
             return false;
+        return TryAddPassenger(player, out message);
+    }
+
+    internal bool TryRestorePassenger(NetworkObject player, out string message)
+    {
+        message = "The saved shuttle is unavailable or full.";
+        if (!IsServer || !IsSpawned || !routeInitialized || passengerIds.Count >= MaximumPassengers
+            || player == null) return false;
+        return TryAddPassenger(player, out message);
+    }
+
+    private bool TryAddPassenger(NetworkObject player, out string message)
+    {
         if (player.transform.parent != null)
         {
             message = "You are already aboard a vehicle.";
@@ -207,10 +220,21 @@ public sealed class ScheduledShuttle : NetworkBehaviour
     public void RemovePassenger(NetworkObject player)
     {
         if (!IsServer || player == null) return;
-        for (int i = passengerIds.Count - 1; i >= 0; i--)
-            if (passengerIds[i] == player.NetworkObjectId) passengerIds.RemoveAt(i);
+        ForgetPassenger(player.NetworkObjectId);
         if (player.transform.parent == transform && !player.TryRemoveParent(true))
             Debug.LogError($"Could not remove passenger {player.NetworkObjectId} from the shuttle.", this);
+    }
+
+    internal void ForgetPassenger(ulong playerId)
+    {
+        if (!IsServer) return;
+        for (int i = passengerIds.Count - 1; i >= 0; i--)
+            if (passengerIds[i] == playerId) passengerIds.RemoveAt(i);
+    }
+
+    internal bool HasPassenger(ulong playerId)
+    {
+        return passengerIds.Contains(playerId);
     }
 
     private void DisembarkPassengers(Vector3 landingPosition)
@@ -439,6 +463,13 @@ public sealed class ScheduledShuttle : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        if (IsServer && NetworkManager != null && NetworkManager.ShutdownInProgress)
+        {
+            foreach (ulong passengerId in passengerIds)
+                if (NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(passengerId, out NetworkObject passenger)
+                    && passenger.TryGetComponent(out PlayerInventory inventory))
+                    inventory.SaveBeforeTransportShutdown();
+        }
         if (instance == this) instance = null;
         if (thrusterDust != null) thrusterDust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         if (thrusterDustRemainders != null) Array.Clear(thrusterDustRemainders, 0, thrusterDustRemainders.Length);

@@ -66,6 +66,8 @@ public static class HostInventoryStore
     {
         public string vehicleId;
         public string assetId;
+        public string ownerPlayerId;
+        public bool stored;
         public float x;
         public float y;
         public float z;
@@ -88,11 +90,25 @@ public static class HostInventoryStore
     }
 
     [Serializable]
+    public sealed class SavedPlayerLocation
+    {
+        public float x;
+        public float y;
+        public float z;
+        public float yaw;
+        public string transport;
+        public string vehicleId;
+    }
+
+    [Serializable]
     private sealed class PlayerSave
     {
         public string playerId;
         public List<SavedItem> items = new List<SavedItem>();
         public int credits;
+        // Distinguishes legacy saves from a valid position at the origin.
+        public bool hasLocation;
+        public SavedPlayerLocation location;
     }
 
     [Serializable]
@@ -132,11 +148,68 @@ public static class HostInventoryStore
             if (player == null) throw new InvalidDataException("The host save contains an invalid player.");
             if (player.playerId == playerId)
             {
-                if (player.credits < 0) throw new InvalidDataException("The player's credit balance is invalid.");
                 return player.credits;
             }
         }
         return 0;
+    }
+
+    public static SavedPlayerLocation LoadPlayerLocation(string playerId)
+    {
+        return GetPlayerLocation(ReadSaveData(), playerId);
+    }
+
+    private static SavedPlayerLocation GetPlayerLocation(SaveData data, string playerId)
+    {
+        foreach (PlayerSave player in data.players)
+        {
+            if (player == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (player.playerId != playerId || !player.hasLocation) continue;
+            ValidatePlayerLocation(player.location);
+            return player.location;
+        }
+        return null;
+    }
+
+    public static void SavePlayerLocation(string playerId, SavedPlayerLocation location)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new InvalidDataException("Cannot save a location without a player ID.");
+        ValidatePlayerLocation(location);
+        SaveData data = ReadSaveData();
+        SetPlayerLocation(data, playerId, location);
+        WriteSaveData(data);
+    }
+
+    private static void SetPlayerLocation(SaveData data, string playerId, SavedPlayerLocation location)
+    {
+        PlayerSave player = null;
+        foreach (PlayerSave entry in data.players)
+        {
+            if (entry == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (entry.playerId == playerId) { player = entry; break; }
+        }
+        if (player == null)
+        {
+            player = new PlayerSave { playerId = playerId };
+            data.players.Add(player);
+        }
+        player.hasLocation = true;
+        player.location = location;
+    }
+
+    private static void ValidatePlayerLocation(SavedPlayerLocation location)
+    {
+        if (location == null || float.IsNaN(location.x) || float.IsInfinity(location.x)
+            || float.IsNaN(location.y) || float.IsInfinity(location.y)
+            || float.IsNaN(location.z) || float.IsInfinity(location.z)
+            || float.IsNaN(location.yaw) || float.IsInfinity(location.yaw))
+            throw new InvalidDataException("The player's saved location is invalid.");
+        if (!string.IsNullOrEmpty(location.transport) && location.transport != "vehicle"
+            && location.transport != "shuttle")
+            throw new InvalidDataException("The player's saved transport is invalid.");
+        if (location.transport == "vehicle" && string.IsNullOrWhiteSpace(location.vehicleId))
+            throw new InvalidDataException("The player's saved vehicle ID is missing.");
     }
 
     public static bool TryPurchaseShuttleTicket(
@@ -157,8 +230,6 @@ public static class HostInventoryStore
             player = new PlayerSave { playerId = playerId };
             data.players.Add(player);
         }
-        if (player.credits < 0)
-            throw new InvalidDataException("The player's credit balance is invalid.");
         if (player.credits < fare)
         {
             updatedCredits = player.credits;
@@ -188,11 +259,45 @@ public static class HostInventoryStore
             player = new PlayerSave { playerId = playerId };
             data.players.Add(player);
         }
-        if (player.credits < 0 || player.credits > int.MaxValue - reward)
-            throw new InvalidDataException("The player's credit balance cannot accept this reward.");
-        player.credits += reward;
+        AddDeliveryReward(player, reward);
         SetVehicle(data, vehicle);
         WriteSaveData(data);
+        return player.credits;
+    }
+
+    private static void AddDeliveryReward(PlayerSave player, int reward)
+    {
+        if (player.credits > int.MaxValue - reward)
+            throw new InvalidDataException("The player's credit balance cannot accept this reward.");
+        player.credits += reward;
+    }
+
+    public static int ChargeFine(string playerId, int fine)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || fine <= 0)
+            throw new InvalidDataException("Invalid fine.");
+        SaveData data = ReadSaveData();
+        int balance = ApplyFine(data, playerId, fine);
+        WriteSaveData(data);
+        return balance;
+    }
+
+    private static int ApplyFine(SaveData data, string playerId, int fine)
+    {
+        PlayerSave player = null;
+        foreach (PlayerSave entry in data.players)
+        {
+            if (entry == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (entry.playerId == playerId) { player = entry; break; }
+        }
+        if (player == null)
+        {
+            player = new PlayerSave { playerId = playerId };
+            data.players.Add(player);
+        }
+        if (player.credits < int.MinValue + fine)
+            throw new InvalidDataException("The player's credit balance cannot accept this fine.");
+        player.credits -= fine;
         return player.credits;
     }
 
@@ -229,11 +334,41 @@ public static class HostInventoryStore
 
     public static List<SavedVehicle> LoadSpawnedVehicles()
     {
+        return GetSpawnedVehicles(ReadSaveData());
+    }
+
+    private static List<SavedVehicle> GetSpawnedVehicles(SaveData data)
+    {
         List<SavedVehicle> result = new List<SavedVehicle>();
-        foreach (SavedVehicle vehicle in ReadSaveData().vehicles)
+        foreach (SavedVehicle vehicle in data.vehicles)
         {
             if (vehicle == null) throw new InvalidDataException("The host save contains an invalid vehicle.");
-            if (!vehicle.destroyed && !string.IsNullOrEmpty(vehicle.assetId)) result.Add(vehicle);
+            if (!vehicle.destroyed && !vehicle.stored && !string.IsNullOrEmpty(vehicle.assetId)) result.Add(vehicle);
+        }
+        return result;
+    }
+
+    public static List<SavedVehicle> LoadStoredShips(string playerId, string assetId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(assetId))
+            throw new InvalidDataException("Cannot list stored ships without a player and ship type.");
+        return GetStoredShips(ReadSaveData(), playerId, assetId);
+    }
+
+    private static List<SavedVehicle> GetStoredShips(SaveData data, string playerId, string assetId)
+    {
+        List<SavedVehicle> result = new List<SavedVehicle>();
+        foreach (SavedVehicle vehicle in data.vehicles)
+        {
+            if (vehicle == null) throw new InvalidDataException("The host save contains an invalid vehicle.");
+            if (vehicle.stored && !vehicle.destroyed && vehicle.ownerPlayerId == playerId
+                && vehicle.assetId == assetId)
+            {
+                if (string.IsNullOrWhiteSpace(vehicle.vehicleId)
+                    || System.Text.Encoding.UTF8.GetByteCount(vehicle.vehicleId) > 61)
+                    throw new InvalidDataException("A stored ship has an invalid ID.");
+                result.Add(vehicle);
+            }
         }
         return result;
     }

@@ -28,6 +28,44 @@ public class CombatTests
     }
 
     [UnityTest]
+    public IEnumerator QuickActionsHideInVehiclesAndShuttlesWithoutBlockingClicks()
+    {
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type vehicleType = Type.GetType("VehicleInteraction, Assembly-CSharp");
+        Type combatType = Type.GetType("PlayerCombat, Assembly-CSharp");
+        Type shuttleType = Type.GetType("ScheduledShuttle, Assembly-CSharp");
+        player = new GameObject("Quick Actions Test Player");
+        Component networkObject = player.AddComponent(networkObjectType);
+        networkObjectType.GetField("AutoObjectParentSync").SetValue(networkObject, false);
+        Component vehicle = player.AddComponent(vehicleType);
+        Component combat = player.AddComponent(combatType);
+        PropertyInfo visible = combatType.GetProperty("IsQuickActionsVisible", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo hitTest = combatType.GetMethod("IsPointerOverActionBar", BindingFlags.Instance | BindingFlags.NonPublic);
+        Rect bar = (Rect)combatType.GetProperty("ActionBar", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+        object mounted = vehicleType.GetField("mountedVehicleId", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vehicle);
+        MethodInfo reset = mounted.GetType().GetMethod("Reset");
+
+        Assert.That((bool)visible.GetValue(combat), Is.True);
+        Assert.That((bool)hitTest.Invoke(combat, new object[] { bar.center }), Is.True);
+        reset.Invoke(mounted, new object[] { 42UL });
+        Assert.That((bool)visible.GetValue(combat), Is.False);
+        Assert.That((bool)hitTest.Invoke(combat, new object[] { bar.center }), Is.False);
+        reset.Invoke(mounted, new object[] { ulong.MaxValue });
+        Assert.That((bool)visible.GetValue(combat), Is.True);
+        Assert.That((bool)hitTest.Invoke(combat, new object[] { bar.center }), Is.True);
+
+        obstacle = new GameObject("Quick Actions Test Shuttle");
+        obstacle.AddComponent(shuttleType);
+        player.transform.SetParent(obstacle.transform);
+        Assert.That((bool)visible.GetValue(combat), Is.False);
+        Assert.That((bool)hitTest.Invoke(combat, new object[] { bar.center }), Is.False);
+        player.transform.SetParent(null);
+        Assert.That((bool)visible.GetValue(combat), Is.True);
+        Assert.That((bool)hitTest.Invoke(combat, new object[] { bar.center }), Is.True);
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator ChatBubbleStaysAboveHamBarsAtDifferentZooms()
     {
         Type hamType = Type.GetType("PlayerHAM, Assembly-CSharp");

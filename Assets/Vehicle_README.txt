@@ -1,6 +1,77 @@
 Vehicle Prototype
 =================
 
+Choose a name and species at the session login. The most recent selection is
+remembered locally on this device; it is not an account or multiple-character
+save. Press P in game to open the character sheet. Race is descriptive only:
+it does not yet change the character's appearance or abilities.
+
+Player position and facing are saved by the host every five seconds when
+changed and when the player disconnects. Rejoining the same host restores the
+last location. A player who left aboard a vehicle or shuttle returns aboard it
+if it is available and has room, without another shuttle fare; otherwise they
+return to clear terrain below or near their saved position. Saves belong to that host,
+so joining a different host does not carry the location over. Existing saves
+without a location use the normal starting position.
+
+The starport has four ambient capsule NPCs walking around the landing pads.
+Their paths use shared session time but they are visual placeholders: they
+cannot be interacted with and do not avoid players or vehicles.
+The starport has three landing pads for each starship type. Each pad is 5 meters
+larger on every side than the matching ship: Scout 14 x 18 m, Freighter 18 x
+22 m, Interceptor 15 x 17 m and Destroyer 30 x 90 m. Spawn a ship at the
+starport terminal; it uses an available matching pad. A ship above a pad or an
+obstacle on it blocks spawning there; the terminal reports when all three are
+blocked. A starship's rechargeable cubes charge only while it is landed and
+fits within its own currently authorized starport pad.
+Each pad has a Ship Storage terminal with a light cube and nameplate above it.
+To store your landed, unoccupied starship, switch off its power, headlights,
+and navigation lights, then select and click the terminal within the action circle. Newly
+spawned starships belong to the spawning player; the first player to store an
+older unowned starship claims it. Ships owned by someone else cannot be stored
+or recalled by you. Use an empty, unreserved matching pad's terminal to recall
+a stored ship. Its cargo, components, energy and damage are preserved, and it
+automatically receives landing clearance so the pad flashes yellow and its
+rechargeable cubes can charge. Stored ships persist in the host's save and do
+not appear in the world until recalled. Ownership is host-local; clearance
+remains session-only.
+All terminals are grey with glowing green screens. Screens are decorative and
+do not change how terminals are used.
+When a starship without clearance is on or above a pad, its corner lights flash
+red for everyone, even if another ship is cleared for that pad. The red warning
+ends when the unauthorized ship leaves. Ship power and pilot occupancy do not
+affect the lights.
+While piloting a starship, press C or select Communications to request a pad
+from the nearest starport at any distance. An available matching pad is reserved
+and its corner landing lights flash green for everyone until the cleared ship
+lands, then flash yellow while it remains landed. The lights return to green
+if it takes off, unless an unauthorized ship is on or above the pad, which
+always makes them flash red.
+Once the current pilot has requested a pad and been assigned one, Request a
+different landing pad becomes available. A new pilot must first request the
+ship's existing clearance before changing it. If no alternative is available,
+the current clearance remains unchanged; a successful switch starts a fresh
+two-minute landing window.
+The reservation prevents other clearance requests and ship spawns from using
+that pad. Land within two minutes or clearance expires; after landing it stays
+reserved until the ship leaves the pad or is destroyed. Clearance is session-only.
+An unauthorized ship on or above a starport pad, or any player starship on or
+above a shuttleport, gives its most recent pilot a warning, then costs that
+player 100 credits every 5 seconds, even after they exit the ship. Credits can
+become negative; delivery rewards reduce the debt. If that pilot disconnects,
+each 5-second penalty instead damages the ship by 5% of its maximum chassis
+integrity until it is destroyed. Enforcement stops when the ship leaves the
+area or receives clearance for its starport pad. Scheduled shuttles are exempt.
+Pilot attribution and penalty timers are session-only; saved credits and ship
+damage persist.
+While a player pilots an airborne starship with navigation lights off, the host
+warns them and fines them 500 credits after five seconds, then every five
+seconds until they switch the lights on or land. The timer resets when the
+violation ends or the pilot changes; unoccupied ships and scheduled shuttles
+are not fined. These fines can occur alongside unauthorized landing fines.
+Shuttleport landing lights flash red whenever a player starship is on or above
+the pad, taking priority over the scheduled shuttle's white landing lights.
+
 The day/night cycle lasts ten real minutes: five minutes of day followed by
 five minutes of night. Sunrise and sunset each fade over 30 seconds.
 
@@ -23,6 +94,7 @@ has no accessible engine or power slots and receives no cubes.
 Vehicles are saved by the host alongside the original scene vehicles; restored
 vehicles keep their saved power slots. Installed rechargeable cubes charge from empty to full in two minutes
 while the entire vehicle footprint is over the tile at ground/hover height.
+Starships cannot charge at vehicle garages or delivery recharge tiles.
 They charge even while the vehicle is on; the garage supplies their operating
 power while they charge. Regular power cubes do not recharge. Charge state and
 cube type persist through transfers and host saves.

@@ -141,8 +141,15 @@ public sealed class Vehicle : NetworkBehaviour
     private ulong recentlyDetachedBargeId = NoRider;
     private bool destroyed;
     private bool despawnDestroyedOnUpdate;
+    private string lastPilotPlayerId;
+    private string ownerPlayerId;
+    private readonly NavigationLightFineTracker navigationLightFines = new NavigationLightFineTracker();
+    private bool missingNavigationPilotReported;
 
     public string VehicleName => vehicleName;
+    public string VehicleId => vehicleId;
+    internal string OwnerPlayerId => ownerPlayerId;
+    public string AssetId => spawnedAssetId.Value.ToString();
     public bool IsReady => ready.Value;
     public bool HasEngine
     {
@@ -194,7 +201,10 @@ public sealed class Vehicle : NetworkBehaviour
     public bool HeadlightsOn => headlightsOn.Value;
     public bool CanToggleWarningLights => canTowBarge || isStarship;
     public bool WarningLightsOn => warningLightsOn.Value;
+    internal bool AreStoragePowerAndLightsOff => !poweredOn.Value && !headlightsOn.Value
+        && !warningLightsOn.Value && !braking.Value && !reversing.Value;
     public bool IsOccupied => riderId.Value != NoRider;
+    internal string LastPilotPlayerId => lastPilotPlayerId;
     public bool CanTransferItems(ulong requesterId) => !IsOccupied || riderId.Value == requesterId;
     public bool IsFreightBarge => isFreightBarge;
     public bool IsStarship => isStarship;
@@ -624,8 +634,24 @@ public sealed class Vehicle : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        navigationLightFines.Reset();
         if (IsServer)
         {
+            if (NetworkManager != null && NetworkManager.ShutdownInProgress && IsOccupied
+                && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(riderId.Value, out NetworkObject rider)
+                && rider.TryGetComponent(out PlayerInventory riderInventory))
+            {
+                riderInventory.SaveBeforeTransportShutdown();
+                if (!riderInventory.IsLocationRestorePending)
+                {
+                    CharacterController riderController = rider.GetComponent<CharacterController>();
+                    float footOffset = riderController != null
+                        ? riderController.height * 0.5f - riderController.center.y : 1f;
+                    parkedPosition.Value = rider.transform.position - Vector3.up * footOffset;
+                    parkedYaw.Value = rider.transform.eulerAngles.y;
+                    if (!destroyed && ready.Value) TrySave(CreateSave());
+                }
+            }
             if (!destroyed && isFreightBarge && towingVehicleId.Value != NoRider && ready.Value)
                 TrySave(CreateSave());
             if (TryGetLinkedVehicle(towedBargeId.Value, out Vehicle barge))
@@ -733,6 +759,15 @@ public sealed class Vehicle : NetworkBehaviour
         if (!IsSpawned || !ready.Value || geometry == null) return;
 
         RefreshRiderCollision();
+        if (IsServer && IsOccupied
+            && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(riderId.Value, out NetworkObject restoringRider)
+            && restoringRider.TryGetComponent(out PlayerInventory restoringInventory)
+            && restoringInventory.IsLocationRestorePending)
+        {
+            hasRiderSample = false;
+            transform.SetPositionAndRotation(parkedPosition.Value, Quaternion.Euler(0f, parkedYaw.Value, 0f));
+            return;
+        }
         float distanceTravelled = 0f;
         if (IsOccupied && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(riderId.Value, out NetworkObject rider))
         {
@@ -802,6 +837,8 @@ public sealed class Vehicle : NetworkBehaviour
                 transform.SetPositionAndRotation(parkedPosition.Value, Quaternion.Euler(0f, parkedYaw.Value, 0f));
         }
 
+        if (IsServer && isStarship) UpdateNavigationLightFine();
+
         if (IsServer)
         {
             if (canTowBarge && !HasTowedBarge) TryAttachNearbyBarge();
@@ -822,11 +859,11 @@ public sealed class Vehicle : NetworkBehaviour
                     else if (canRechargePower && CanRechargeAt(garage)) charging = true;
                     if (charging && repairing) break;
                 }
-                if (canRechargePower && !charging)
+                if (canRechargePower && !charging && !isStarship)
                 {
                     foreach (PlayerInventory inventory in FindObjectsByType<PlayerInventory>())
                     {
-                        if (!inventory.ContainsDeliveryRechargeTile(transform, dimensions)) continue;
+                        if (!CanRechargeAtDeliveryTile(inventory)) continue;
                         charging = true;
                         break;
                     }
@@ -1082,8 +1119,15 @@ public sealed class Vehicle : NetworkBehaviour
 
     private bool CanRechargeAt(GarageTerminal garage)
     {
-        return !garage.IsRepairGarage && (!garage.IsStarport || isStarship)
-            && garage.ContainsVehicle(transform, dimensions);
+        if (garage.IsRepairGarage) return false;
+        return isStarship
+            ? garage.IsStarport && garage.ContainsAuthorizedStarship(this, dimensions)
+            : !garage.IsStarport && garage.ContainsVehicle(transform, dimensions);
+    }
+
+    private bool CanRechargeAtDeliveryTile(PlayerInventory inventory)
+    {
+        return !isStarship && inventory.ContainsDeliveryRechargeTile(transform, dimensions);
     }
 
     private bool CanRechargePower()
@@ -1777,6 +1821,7 @@ public sealed class Vehicle : NetworkBehaviour
         {
             vehicleId = vehicleId,
             assetId = spawnedAssetId.Value.ToString(),
+            ownerPlayerId = ownerPlayerId,
             x = parkedPosition.Value.x,
             y = parkedPosition.Value.y,
             z = parkedPosition.Value.z,
@@ -1864,6 +1909,7 @@ public sealed class Vehicle : NetworkBehaviour
 
     public void ApplySave(HostInventoryStore.SavedVehicle state)
     {
+        ownerPlayerId = state.ownerPlayerId;
         engineInstalled.Value = state.engineInstalled;
         engineQuality.Value = state.engineQuality;
         engineSpeed.Value = state.engineSpeed;
@@ -1976,12 +2022,76 @@ public sealed class Vehicle : NetworkBehaviour
     {
         if (!CanToggleWarningLights || !IsServer || !IsReady || (IsOccupied && riderId.Value != requesterId)) return false;
         warningLightsOn.Value = !warningLightsOn.Value;
+        if (warningLightsOn.Value) navigationLightFines.Reset();
         return true;
+    }
+
+    private void UpdateNavigationLightFine()
+    {
+        if (!IsFlyingWithoutNavigationLights()
+            || !NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(riderId.Value, out NetworkObject pilot))
+        {
+            navigationLightFines.Reset();
+            missingNavigationPilotReported = false;
+            return;
+        }
+        if (!pilot.TryGetComponent(out PlayerInventory inventory))
+        {
+            if (!missingNavigationPilotReported)
+                Debug.LogError("Cannot charge navigation light fines: pilot inventory is missing.", this);
+            missingNavigationPilotReported = true;
+            navigationLightFines.Reset();
+            return;
+        }
+        missingNavigationPilotReported = false;
+        if (!inventory.IsReady)
+        {
+            navigationLightFines.Reset();
+            return;
+        }
+        double now = NetworkManager.ServerTime.Time;
+        int fine = navigationLightFines.Update(riderId.Value, now, out bool started);
+        if (started) inventory.WarnNavigationLightsOff();
+        if (fine > 0) navigationLightFines.RecordAttempt(now, inventory.TryChargeNavigationLightFine(fine));
+    }
+
+    private bool IsFlyingWithoutNavigationLights()
+    {
+        return isStarship && IsOccupied && !warningLightsOn.Value && !IsLanded();
     }
 
     public bool TryMount(PlayerInteraction player)
     {
-        if (isFreightBarge || !IsServer || !IsReady || IsOccupied || (isStarship && !IsLanded())) return false;
+        if (player == null || isFreightBarge || !IsServer || !IsReady || IsOccupied
+            || (isStarship && !IsLanded())) return false;
+        return TryRestoreMount(player);
+    }
+
+    internal void SetStoredShipOwner(string playerId)
+    {
+        ownerPlayerId = playerId;
+    }
+
+    internal bool TryStoreStarship(string playerId)
+    {
+        if (!IsServer || !IsSpawned || !IsReady || !isStarship || IsOccupied || !AreStoragePowerAndLightsOff
+            || string.IsNullOrWhiteSpace(playerId)
+            || (!string.IsNullOrEmpty(ownerPlayerId) && ownerPlayerId != playerId)) return false;
+        HostInventoryStore.SavedVehicle state = CreateSave();
+        state.ownerPlayerId = playerId;
+        state.stored = true;
+        if (!TrySave(state)) return false;
+        ownerPlayerId = playerId;
+        vehicleStateSavePending = false;
+        NetworkObject.Despawn();
+        return true;
+    }
+
+    internal bool TryRestoreMount(PlayerInteraction player)
+    {
+        if (player == null || isFreightBarge || !IsServer || !IsReady || IsOccupied) return false;
+        PlayerInventory pilotInventory = player.GetComponent<PlayerInventory>();
+        lastPilotPlayerId = pilotInventory != null ? pilotInventory.AuthenticatedPlayerId : null;
         riderId.Value = player.NetworkObjectId;
         return true;
     }
@@ -2046,9 +2156,11 @@ public sealed class Vehicle : NetworkBehaviour
     {
         if (IsServer)
         {
+            navigationLightFines.Reset();
             braking.Value = false;
             reversing.Value = false;
         }
+
         hasRiderSample = false;
         RefreshRiderCollision();
     }
@@ -2509,5 +2621,39 @@ public sealed class Vehicle : NetworkBehaviour
         if (brakeLightMaterial != null) Destroy(brakeLightMaterial);
         if (reverseLightMaterial != null) Destroy(reverseLightMaterial);
         base.OnDestroy();
+    }
+}
+
+internal sealed class NavigationLightFineTracker
+{
+    private const double Interval = 5.0;
+    private const int Fine = 500;
+    private ulong pilot = Vehicle.NoRider;
+    private double nextFine;
+    private double nextAttempt;
+
+    internal int Update(ulong currentPilot, double now, out bool started)
+    {
+        started = pilot != currentPilot;
+        if (started)
+        {
+            pilot = currentPilot;
+            nextFine = now + Interval;
+            nextAttempt = 0;
+        }
+        return now >= nextFine && now >= nextAttempt ? Fine : 0;
+    }
+
+    internal void RecordAttempt(double now, bool applied)
+    {
+        if (applied) nextFine += Interval;
+        else nextAttempt = now + 1.0;
+    }
+
+    internal void Reset()
+    {
+        pilot = Vehicle.NoRider;
+        nextFine = 0;
+        nextAttempt = 0;
     }
 }

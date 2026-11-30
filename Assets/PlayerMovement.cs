@@ -17,6 +17,7 @@ public class PlayerMovement : NetworkBehaviour
     private CharacterController controller;
     private PlayerChat playerChat;
     private VehicleInteraction vehicleInteraction;
+    private PlayerInventory inventory;
     private CameraFollow cameraFollow;
     private Vector3 velocity;
     private bool missingVehicleReported;
@@ -34,6 +35,7 @@ public class PlayerMovement : NetworkBehaviour
         controller = GetComponent<CharacterController>();
         playerChat = GetComponent<PlayerChat>();
         vehicleInteraction = GetComponent<VehicleInteraction>();
+        inventory = GetComponent<PlayerInventory>();
     }
 
     public override void OnNetworkSpawn()
@@ -81,6 +83,7 @@ public class PlayerMovement : NetworkBehaviour
     private void Update()
     {
         if (!IsOwner) return;
+        if (inventory != null && !inventory.IsReady) return;
 
         if (transform.parent != null && transform.parent.GetComponent<ScheduledShuttle>() != null)
         {

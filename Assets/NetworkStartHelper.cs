@@ -9,19 +9,27 @@ using UnityEngine;
 public class NetworkStartHelper : MonoBehaviour
 {
     private const int MaxPlayers = 8;
-    private const float LoginPanelWidth = 360f;
-    private const float LoginPanelHeight = 240f;
+    private const float LoginPanelWidth = 400f;
+    private const float LoginPanelHeight = 360f;
     private const float SessionPanelWidth = 240f;
     private const float SessionPanelHeight = 86f;
     private const float ScreenEdgePadding = 12f;
 
     [SerializeField] private string playerName = "Citizen";
+    private int raceIndex;
     private string joinCode = string.Empty;
     private string sessionCode = string.Empty;
     private string sessionStatus;
     private bool isConnecting;
     private bool servicesInitialized;
     private ISession currentSession;
+
+    private void Awake()
+    {
+        CharacterLoginManager.Load();
+        playerName = CharacterLoginManager.LocalCharacterName;
+        raceIndex = Array.IndexOf(CharacterLoginManager.Races, CharacterLoginManager.LocalCharacterRace);
+    }
 
     private void OnGUI()
     {
@@ -41,8 +49,10 @@ public class NetworkStartHelper : MonoBehaviour
             LoginPanelHeight);
 
         GUILayout.BeginArea(panel, GUI.skin.box);
-        GUILayout.Label("Enter your player name");
+        GUILayout.Label("Character name");
         playerName = GUILayout.TextField(playerName, 32);
+        GUILayout.Label("Race");
+        raceIndex = GUILayout.SelectionGrid(raceIndex, CharacterLoginManager.Races, 3);
         GUILayout.Space(6f);
         GUILayout.Label("Host: create a session and share its code.");
         if (GUILayout.Button(isConnecting ? "Connecting..." : "Host", GUILayout.Height(30f))
@@ -115,10 +125,8 @@ public class NetworkStartHelper : MonoBehaviour
             return;
         }
 
-        string enteredName = playerName.Trim();
-        CharacterLoginManager.LocalCharacterName = string.IsNullOrEmpty(enteredName)
-            ? "Citizen"
-            : enteredName;
+        CharacterLoginManager.Save(playerName, CharacterLoginManager.Races[raceIndex]);
+        playerName = CharacterLoginManager.LocalCharacterName;
 
         isConnecting = true;
         sessionStatus = "Connecting to Unity services...";

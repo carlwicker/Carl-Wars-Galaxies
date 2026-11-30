@@ -1,4 +1,3 @@
-using System.Text;
 using TMPro;
 using Unity.Collections;
 using Unity.Netcode;
@@ -14,6 +13,10 @@ public sealed class PlayerIdentity : NetworkBehaviour
         "Player",
         NetworkVariableReadPermission.Everyone,
         NetworkVariableWritePermission.Owner);
+    public NetworkVariable<FixedString32Bytes> PlayerRace = new NetworkVariable<FixedString32Bytes>(
+        "Human",
+        NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Owner);
 
     public override void OnNetworkSpawn()
     {
@@ -25,7 +28,8 @@ public sealed class PlayerIdentity : NetworkBehaviour
             string characterName = string.IsNullOrWhiteSpace(CharacterLoginManager.LocalCharacterName)
                 ? $"Player {OwnerClientId}"
                 : CharacterLoginManager.LocalCharacterName.Trim();
-            PlayerName.Value = TruncateNameToFit(characterName);
+            PlayerName.Value = CharacterLoginManager.NormalizeName(characterName);
+            PlayerRace.Value = CharacterLoginManager.LocalCharacterRace;
         }
     }
 
@@ -59,20 +63,4 @@ public sealed class PlayerIdentity : NetworkBehaviour
         }
     }
 
-    private static string TruncateNameToFit(string value)
-    {
-        const int maxUtf8Bytes = 29;
-        int length = value.Length;
-
-        while (length > 0 && Encoding.UTF8.GetByteCount(value.Substring(0, length)) > maxUtf8Bytes)
-        {
-            length--;
-            if (length > 0 && char.IsHighSurrogate(value[length - 1]) && char.IsLowSurrogate(value[length]))
-            {
-                length--;
-            }
-        }
-
-        return value.Substring(0, length);
-    }
 }
