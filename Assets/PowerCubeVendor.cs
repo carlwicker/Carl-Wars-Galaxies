@@ -3,6 +3,8 @@ using UnityEngine;
 
 public sealed class PowerCubeVendor : MonoBehaviour
 {
+    private Material terminalLightMaterial;
+
     public bool CanInteract(Vector3 playerPosition)
     {
         return isActiveAndEnabled
@@ -12,11 +14,12 @@ public sealed class PowerCubeVendor : MonoBehaviour
     private void Awake()
     {
         GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        body.name = "Vending machine body";
+        body.name = "Power cube terminal body";
         body.transform.SetParent(transform, false);
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         body.GetComponent<Renderer>().material.color = Color.gray;
+        terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Power cube terminal light cube");
 
         GameObject display = GameObject.CreatePrimitive(PrimitiveType.Cube);
         display.name = "Power cube display";
@@ -28,7 +31,7 @@ public sealed class PowerCubeVendor : MonoBehaviour
         displayCollider.enabled = false;
         Destroy(displayCollider);
 
-        GameObject label = new GameObject("Vending machine nameplate");
+        GameObject label = new GameObject("Power cube terminal nameplate");
         label.transform.SetParent(transform, false);
         label.transform.localPosition = Vector3.up * 2.5f;
         label.transform.localScale = Vector3.one * 0.08f;
@@ -37,8 +40,13 @@ public sealed class PowerCubeVendor : MonoBehaviour
         text.fontSize = 32;
         text.alignment = TextAlignmentOptions.Center;
         text.rectTransform.sizeDelta = new Vector2(20, 3);
-        text.text = "Free Power Cubes";
+        text.text = "Power Cube Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+    }
+
+    private void OnDestroy()
+    {
+        if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
     }
 }

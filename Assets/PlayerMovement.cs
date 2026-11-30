@@ -24,6 +24,7 @@ public class PlayerMovement : NetworkBehaviour
     private Vehicle controlledVehicle;
     private float vehicleSpeed;
     private bool reverseGear;
+    private bool wasOnShuttle;
     public bool IsBraking { get; private set; }
     public bool IsReversing { get; private set; }
     private readonly Matrix4x4 isoMatrix = Matrix4x4.Rotate(Quaternion.Euler(0, 45f, 0));
@@ -80,6 +81,22 @@ public class PlayerMovement : NetworkBehaviour
     private void Update()
     {
         if (!IsOwner) return;
+
+        if (transform.parent != null && transform.parent.GetComponent<ScheduledShuttle>() != null)
+        {
+            velocity = Vector3.zero;
+            vehicleSpeed = 0f;
+            SetDrivingSignals(null, false, false);
+            wasOnShuttle = true;
+            return;
+        }
+        if (wasOnShuttle)
+        {
+            velocity = Vector3.zero;
+            vehicleSpeed = 0f;
+            controlledVehicle = null;
+            wasOnShuttle = false;
+        }
 
         if (playerChat == null || !playerChat.IsChatActive)
         {

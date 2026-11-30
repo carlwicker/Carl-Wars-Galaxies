@@ -2,7 +2,7 @@
 
 ## Included Vehicle Archetypes
 
-### 🏍️ Hover Bike
+### 🏍️ 74-Z Speeder Bike
 - **ID:** `hover_bike`
 - **Size:** 1×1×4 cubes
 - **Cargo Slots:** 4
@@ -105,7 +105,7 @@ hovers with it and produces its own heavy dust and hover glow.
 
 | Vehicle | Color | Hex |
 |---------|-------|-----|
-| Hover Bike | (0.08, 0.28, 0.38) | #142C61 |
+| 74-Z Speeder Bike | (0.08, 0.28, 0.38) | #142C61 |
 | Airspeeder | (0.12, 0.35, 0.42) | #1F596B |
 | HT-77 Heavy Transport | (0.25, 0.25, 0.28) | #404047 |
 | Scout Speeder | (0.1, 0.5, 0.3) | #198047 |

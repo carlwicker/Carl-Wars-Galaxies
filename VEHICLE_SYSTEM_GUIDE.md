@@ -1,5 +1,10 @@
 # Carl Wars Galaxies - Vehicle Asset System
 
+Terminal light cubes mark the crafting, power cube, vehicle, delivery,
+starport, and shuttle ticket terminals.
+The vehicle garage can spawn the 74-Z Speeder Bike; its menu uses the
+display names from the vehicle asset definitions.
+
 ## Starport
 
 The 100 x 100 starport is north of the starting area, at approximately
@@ -20,12 +25,17 @@ The HM-77 is an unpowered trailer and does not receive starter cubes.
 While riding a vehicle or starship, use **Player inventory** for personal items
 or **Transfer items** to move items between your inventory and its engine, power,
 and cargo slots. Press I to open or close the transfer screen.
-Thrusters emit blue exhaust while powered and red/yellow flames during ascent.
-Their ground dust starts at 0.2 meters and grows while fading over one second.
+All starship and shuttle thrusters use the shared destroyer effects: blue exhaust
+while flying, red/yellow flames and thruster audio during ascent, and blue flames
+at orbital height. Effects stop when the unit is powered off or docked.
+Starship and shuttle thrusters raise ground dust when flying near the surface.
+The dust starts at 0.2 meters and grows while fading over one second.
 Its final size increases from 2 meters higher up to 5 meters near the ground,
 with extra dust while landing and near the ground.
-At touchdown, every engine produces a wide outward-spreading dust cloud that
+At touchdown, every thruster produces a wide outward-spreading dust cloud that
 grows and fades, even if the ground is uneven or the ship is unpowered.
+Starships and the shuttle also play a spatial touchdown thud when they land.
+After landing, each thruster releases steam with a delayed spatial sound.
 Destroyers have white flashing warning lights. Toggle them from the vehicle
 menu or the warning lights button while riding.
 Rechargeable power cubes recharge while a starship is fully within the
@@ -34,6 +44,18 @@ also be landed to recharge at garages or delivery recharge tiles.
 Power cubes last four times longer at the same idle time and travel distance.
 Consumption scales with vehicle mass and towing load; the inventory shows idle
 and per-distance rates before charging.
+
+## Planetary shuttle
+
+The SampleScene has North and South Shuttleports near (0, 320) and (0, -320).
+Select either port's ticket terminal to buy a one-way ticket for 100 credits or
+a return ticket for 180 credits (two rides). Select **Board shuttle** while it
+is docked at that port; boarding consumes one ride. The shuttle rises to orbit,
+cruises to the other port, and lands before passengers disembark. It waits at
+each port before departing, and its thrusters and flashing navigation lights
+remain visible throughout the route.
+Landing-pad strobes flash and glow while the shuttle is above or docked on
+that port's tile, including during ascent and descent.
 
 ## HM-77 deliveries
 
@@ -105,7 +127,7 @@ VehicleSpawnerExample.SpawnVehicleByAssetId("hover_airspeeder");
 
 | ID | Name | Size | Slots | Role |
 |----|------|------|-------|------|
-| `hover_bike` | Hover Bike | 1×1×4 | 4 | Fast personal transport |
+| `hover_bike` | 74-Z Speeder Bike | 1×1×4 | 4 | Fast personal transport |
 | `hover_airspeeder` | Airspeeder | 1×3×5 | 14 | Utility/multi-passenger |
 | `scout_speeder` | Scout Speeder | 1×2×3 | 6 | Exploration |
 | `cargo_hauler` | Cargo Hauler | 2×2×6 | 24 | Heavy transport |

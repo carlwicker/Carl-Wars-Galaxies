@@ -116,7 +116,7 @@ Ready to use out-of-the-box:
 
 | ID | Name | Size | Slots | Role |
 |----|------|------|-------|------|
-| `hover_bike` | Hover Bike | 1×1×4 | 4 | Fast personal |
+| `hover_bike` | 74-Z Speeder Bike | 1×1×4 | 4 | Fast personal |
 | `hover_airspeeder` | Airspeeder | 1×3×5 | 14 | Utility |
 | `scout_speeder` | Scout Speeder | 1×2×3 | 6 | Exploration |
 | `cargo_hauler` | Cargo Hauler | 2×2×6 | 24 | Transport |

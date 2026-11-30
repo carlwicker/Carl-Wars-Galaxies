@@ -4,11 +4,60 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 public class SceneLightingTests
 {
+    [UnityTest]
+    public IEnumerator SampleSceneLightsEachTerminalWithoutStreetLightCubes()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        try
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            var terminals = new[]
+            {
+                ("Crafting Terminal", "Terminal body", "Crafting terminal light cube"),
+                ("Power Cube Terminal", "Power cube terminal body", "Power cube terminal light cube"),
+                ("Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube"),
+                ("Vehicle Garage", "Delivery Mission Terminal", "Mission terminal light cube"),
+                ("Starport", "Starship spawn terminal", "Starport terminal light cube"),
+                ("North Shuttleport", "North Shuttleport Ticket Terminal", "Shuttle terminal light cube"),
+                ("South Shuttleport", "South Shuttleport Ticket Terminal", "Shuttle terminal light cube")
+            };
+            foreach (GameObject root in roots)
+            {
+                Assert.That(root.name, Is.Not.EqualTo("Street Lights"));
+                foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                    Assert.That(child.name, Is.Not.EqualTo("Street Light"));
+            }
+            foreach (var terminal in terminals)
+            {
+                GameObject root = Array.Find(roots, item => item.name == terminal.Item1);
+                Assert.That(root, Is.Not.Null, terminal.Item1);
+                Transform body = root.transform.Find(terminal.Item2);
+                Transform cube = root.transform.Find(terminal.Item3);
+                Assert.That(body, Is.Not.Null, terminal.Item2);
+                Assert.That(cube, Is.Not.Null, terminal.Item3);
+                Assert.That(cube.position.x, Is.EqualTo(body.position.x).Within(0.001f));
+                Assert.That(cube.position.z, Is.EqualTo(body.position.z).Within(0.001f));
+                Assert.That(cube.position.y, Is.GreaterThan(body.position.y + 1f));
+                Assert.That(cube.GetComponent<Collider>(), Is.Null);
+                Assert.That(cube.GetComponent<Light>().enabled, Is.True);
+                Assert.That(cube.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
+                    Is.GreaterThan(1f));
+            }
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
     [UnityTest]
     public IEnumerator GroundRespondsToSunAndVehicleHeadlights()
     {

@@ -8,11 +8,23 @@ using UnityEngine;
 public sealed class GarageTerminal : NetworkBehaviour
 {
     public static readonly string[] VehicleAssets =
-        { "m68", "hover_airspeeder", "big_droid", "hm77", "m86", "scout_speeder", "cargo_hauler" };
-    public static readonly string[] VehicleNames =
-        { "M-68", "Airspeeder", "HT-77 Heavy Transport", "HM-77", "M86 Landspeeder", "Scout Speeder", "Cargo Hauler" };
+        { "m68", "hover_airspeeder", "big_droid", "hm77", "m86", "scout_speeder", "cargo_hauler", "hover_bike" };
     public static readonly string[] StarshipAssets = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
-    public static readonly string[] StarshipNames = { "Starship Scout", "Starship Freighter", "Starship Interceptor", "Destroyer" };
+
+    public static string[] GetSpawnNames(bool starport)
+    {
+        string[] assets = starport ? StarshipAssets : VehicleAssets;
+        string[] names = new string[assets.Length];
+        for (int i = 0; i < assets.Length; i++)
+        {
+            if (VehicleAssetLoader.TryGetVehicleAsset(assets[i], out VehicleAssetData.VehicleDefinition asset)
+                && !string.IsNullOrWhiteSpace(asset.name))
+                names[i] = asset.name;
+            else
+                Debug.LogError($"Garage cannot display vehicle asset '{assets[i]}': definition or name missing.");
+        }
+        return names;
+    }
     public float Width => starport ? 100f : 50f;
     private float Length => starport ? 100f : 20f;
     [SerializeField] private GameObject vehiclePrefab;
@@ -22,6 +34,7 @@ public sealed class GarageTerminal : NetworkBehaviour
     private Mesh tileMesh;
     private Material tileMaterial;
     private Material terminalLightMaterial;
+    private Material missionLightMaterial;
 
     public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, starport ? -52f : -12f);
     public Vector3 MissionTerminalPosition => transform.TransformPoint(4f, 0f, -12f);
@@ -102,6 +115,8 @@ public sealed class GarageTerminal : NetworkBehaviour
         body.transform.position = terminalPosition + Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         body.GetComponent<Renderer>().material.color = Color.gray;
+        terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
+            starport ? "Starport terminal light cube" : "Vehicle terminal light cube");
         GameObject label = new GameObject("Garage terminal nameplate");
         label.transform.SetParent(body.transform, false);
         label.transform.localPosition = new Vector3(0f, 0.8f, 0f);
@@ -116,24 +131,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         label.AddComponent<LookAtCamera>();
 
         if (starport)
-        {
-            GameObject lightCube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            lightCube.name = "Starport terminal light cube";
-            lightCube.transform.SetParent(transform, false);
-            lightCube.transform.position = terminalPosition + Vector3.up * 3f;
-            lightCube.transform.localScale = Vector3.one * 0.6f;
-            Destroy(lightCube.GetComponent<Collider>());
-            terminalLightMaterial = lightCube.GetComponent<Renderer>().material;
-            terminalLightMaterial.color = new Color(1f, 0.65f, 0.1f);
-            terminalLightMaterial.EnableKeyword("_EMISSION");
-            terminalLightMaterial.SetColor("_EmissionColor", new Color(5f, 2.5f, 0.2f));
-            Light light = lightCube.AddComponent<Light>();
-            light.type = LightType.Point;
-            light.color = new Color(1f, 0.65f, 0.1f);
-            light.intensity = 5f;
-            light.range = 10f;
             return;
-        }
 
         GameObject mission = GameObject.CreatePrimitive(PrimitiveType.Cube);
         mission.name = "Delivery Mission Terminal";
@@ -144,6 +142,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         mission.transform.position = missionPosition + Vector3.up;
         mission.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         mission.GetComponent<Renderer>().material.color = Color.gray;
+        missionLightMaterial = TerminalLightCube.Create(transform, mission.transform.position, "Mission terminal light cube");
         mission.AddComponent<MissionTerminalMarker>().Garage = this;
         GameObject missionLabel = new GameObject("Mission terminal nameplate");
         missionLabel.transform.SetParent(mission.transform, false);
@@ -279,6 +278,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         if (tileMesh != null) Destroy(tileMesh);
         if (tileMaterial != null) Destroy(tileMaterial);
         if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
+        if (missionLightMaterial != null) Destroy(missionLightMaterial);
         base.OnDestroy();
     }
 }

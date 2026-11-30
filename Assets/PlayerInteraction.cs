@@ -48,8 +48,12 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private bool craftingOpen;
     private bool garageOpen;
     private bool missionTerminalOpen;
+    private bool shuttleTerminalOpen;
     private GarageTerminal selectedGarage;
+    private string[] garageSpawnNames;
+    private Vector2 garageScroll;
     private MissionTerminalMarker selectedMissionTerminal;
+    private ShuttlePort selectedShuttlePort;
     private CraftingTerminal selectedTerminal;
     private CraftingSchematic selectedSchematic;
     private int selectedMetal = -1;
@@ -73,7 +77,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     public Transform SelectedTarget => selectionOutline != null ? selectionOutline.Target : null;
     internal double LightingTimeOffset => lightingTimeOffset.Value;
     internal float SunBrightness => sunBrightness.Value;
-    public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || garageOpen || missionTerminalOpen || radialMenuOpen
+    public bool IsCombatInputBlocked => inventoryOpen || craftingOpen || garageOpen || missionTerminalOpen
+        || shuttleTerminalOpen || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
     internal bool IsPlayerInventoryOpen => inventoryOpen;
 
@@ -297,6 +302,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (missionTerminalOpen && (selectedMissionTerminal == null || selectedMissionTerminal.Garage == null
             || !selectedMissionTerminal.Garage.CanInteractWithMissionTerminal(transform.position)))
             missionTerminalOpen = false;
+        if (shuttleTerminalOpen && (selectedShuttlePort == null
+            || !selectedShuttlePort.CanInteract(transform.position)))
+            shuttleTerminalOpen = false;
 
         if (radialMenuOpen && menuContext != MenuContext.UseItem && !IsWorldMenuTargetValid())
             CloseRadialMenu();
@@ -325,6 +333,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 if (missionTerminalOpen)
                 {
                     missionTerminalOpen = false;
+                }
+                else if (shuttleTerminalOpen)
+                {
+                    shuttleTerminalOpen = false;
                 }
                 else if (garageOpen)
                 {
@@ -371,6 +383,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 && !(craftingOpen && CraftingPanel.Contains(guiPosition))
                 && !(garageOpen && GaragePanel.Contains(guiPosition))
                 && !(missionTerminalOpen && MissionPanel.Contains(guiPosition))
+                && !(shuttleTerminalOpen && ShuttlePanel.Contains(guiPosition))
                 && !(inventory != null && inventory.IsSurveyingToolActive && SurveyPanel.Contains(guiPosition))
                 && !(radialMenuOpen && radialBounds.Contains(guiPosition)))
             {
@@ -435,6 +448,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             GlowCube glowCube = closestCollider.GetComponentInParent<GlowCube>();
             CraftingTerminal terminal = closestCollider.GetComponentInParent<CraftingTerminal>();
             PowerCubeVendor vendor = closestCollider.GetComponentInParent<PowerCubeVendor>();
+            ShuttlePort shuttlePort = closestCollider.GetComponentInParent<ShuttlePort>();
             GarageTerminal garage = closestCollider.GetComponentInParent<GarageTerminal>();
             MissionTerminalMarker mission = closestCollider.GetComponentInParent<MissionTerminalMarker>();
             CombatDummy dummy = closestCollider.GetComponentInParent<CombatDummy>();
@@ -457,6 +471,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
             else if (vendor != null && vendor.CanInteract(transform.position))
             {
                 target = vendor.transform;
+            }
+            else if (shuttlePort != null && shuttlePort.CanInteract(transform.position))
+            {
+                target = shuttlePort.transform;
             }
             else if (mission != null && mission.Garage != null
                 && mission.Garage.CanInteractWithMissionTerminal(transform.position))
@@ -512,6 +530,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (craftingOpen) DrawCrafting();
         if (garageOpen) DrawGarage();
         if (missionTerminalOpen) DrawMissionTerminal();
+        if (shuttleTerminalOpen) DrawShuttleTerminal();
         if (inventory != null && inventory.IsReady)
         {
             GUI.Label(new Rect(12f, 64f, 600f, 24f), inventory.DeliverySummary);
@@ -528,6 +547,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private static Rect CraftingPanel => new Rect((Screen.width - 500f) * 0.5f, 90f, 500f, 500f);
     private static Rect GaragePanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 260f);
     private static Rect MissionPanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 210f);
+    private static Rect ShuttlePanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 240f);
 
     private void DrawMissionTerminal()
     {
@@ -544,15 +564,43 @@ public sealed class PlayerInteraction : NetworkBehaviour
         GUILayout.EndArea();
     }
 
+    private void DrawShuttleTerminal()
+    {
+        if (selectedShuttlePort == null) return;
+        GUILayout.BeginArea(ShuttlePanel, GUI.skin.box);
+        GUILayout.Label($"{selectedShuttlePort.PortName} - Shuttle Tickets");
+        GUILayout.Label(inventory != null ? $"Balance: {inventory.Credits} credits" : string.Empty);
+        GUILayout.Label(ScheduledShuttle.Instance != null
+            ? ScheduledShuttle.Instance.GetPortStatus(selectedShuttlePort.PortIndex)
+            : "Shuttle service unavailable.");
+        if (inventory != null)
+        {
+            if (GUILayout.Button($"One-way ticket - {PlayerInventory.ShuttleOneWayFare} credits"))
+                inventory.RequestShuttleTicket(selectedShuttlePort.PortIndex, false);
+            if (GUILayout.Button($"Return ticket (2 rides) - {PlayerInventory.ShuttleReturnFare} credits"))
+                inventory.RequestShuttleTicket(selectedShuttlePort.PortIndex, true);
+            if (GUILayout.Button("Board shuttle (use a ticket)"))
+                inventory.RequestBoardShuttle(selectedShuttlePort.PortIndex);
+        }
+        if (GUILayout.Button("Close")) shuttleTerminalOpen = false;
+        GUILayout.EndArea();
+    }
+
     private void DrawGarage()
     {
         GUILayout.BeginArea(GaragePanel, GUI.skin.box);
         bool starport = selectedGarage != null && selectedGarage.IsStarport;
-        string[] names = starport ? GarageTerminal.StarshipNames : GarageTerminal.VehicleNames;
+        string[] assets = starport ? GarageTerminal.StarshipAssets : GarageTerminal.VehicleAssets;
         GUILayout.Label(starport ? "Spawn a starship" : "Spawn a vehicle");
-        for (int i = 0; i < names.Length; i++)
-            if (GUILayout.Button(names[i]) && inventory != null)
+        garageScroll = GUILayout.BeginScrollView(garageScroll);
+        for (int i = 0; i < garageSpawnNames.Length; i++)
+        {
+            if (garageSpawnNames[i] == null)
+                GUILayout.Label($"Unavailable: {assets[i]}");
+            else if (GUILayout.Button(garageSpawnNames[i]) && inventory != null)
                 inventory.RequestGarageVehicle(i, starport);
+        }
+        GUILayout.EndScrollView();
         if (GUILayout.Button("Close")) garageOpen = false;
         GUILayout.EndArea();
     }
@@ -810,11 +858,21 @@ public sealed class PlayerInteraction : NetworkBehaviour
             missionTerminalOpen = true;
             return;
         }
+        ShuttlePort shuttlePort = target.GetComponent<ShuttlePort>();
+        if (shuttlePort != null && shuttlePort.CanInteract(transform.position))
+        {
+            CloseRadialMenu();
+            selectedShuttlePort = shuttlePort;
+            shuttleTerminalOpen = true;
+            return;
+        }
         GarageTerminal garage = target.GetComponent<GarageTerminal>();
         if (garage != null && garage.CanInteract(transform.position))
         {
             CloseRadialMenu();
             selectedGarage = garage;
+            garageSpawnNames = GarageTerminal.GetSpawnNames(garage.IsStarport);
+            garageScroll = Vector2.zero;
             garageOpen = true;
             return;
         }

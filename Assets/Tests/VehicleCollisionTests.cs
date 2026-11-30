@@ -998,12 +998,61 @@ public class VehicleCollisionTests
         }
     }
 
+    [Test]
+    public void GarageNamesFollowVehicleDefinitionsIncludingSpeederBike()
+    {
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+        MethodInfo getAsset = loader.GetMethod("TryGetVehicleAsset");
+        MethodInfo getNames = garageType.GetMethod("GetSpawnNames");
+        foreach (bool starport in new[] { false, true })
+        {
+            string[] ids = (string[])garageType.GetField(starport ? "StarshipAssets" : "VehicleAssets").GetValue(null);
+            string[] names = (string[])getNames.Invoke(null, new object[] { starport });
+            Assert.That(names, Has.Length.EqualTo(ids.Length));
+            for (int i = 0; i < ids.Length; i++)
+            {
+                object[] args = { ids[i], null };
+                Assert.That((bool)getAsset.Invoke(null, args), Is.True, ids[i]);
+                Assert.That(names[i], Is.EqualTo(args[1].GetType().GetField("name").GetValue(args[1])));
+            }
+        }
+
+        string[] vehicles = (string[])garageType.GetField("VehicleAssets").GetValue(null);
+        int bikeIndex = Array.IndexOf(vehicles, "hover_bike");
+        Assert.That(bikeIndex, Is.GreaterThanOrEqualTo(0));
+        object[] bikeArgs = { "hover_bike", null };
+        Assert.That((bool)getAsset.Invoke(null, bikeArgs), Is.True);
+        object bike = bikeArgs[1];
+        FieldInfo name = bike.GetType().GetField("name");
+        Assert.That(name.GetValue(bike), Is.EqualTo("74-Z Speeder Bike"));
+        try
+        {
+            name.SetValue(bike, "Renamed Bike");
+            string[] renamed = (string[])getNames.Invoke(null, new object[] { false });
+            Assert.That(renamed[bikeIndex], Is.EqualTo("Renamed Bike"));
+        }
+        finally
+        {
+            name.SetValue(bike, "74-Z Speeder Bike");
+        }
+        loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })
+            .Invoke(null, new object[] { vehicle, "hover_bike" });
+        Assert.That(vehicleType.GetProperty("VehicleName").GetValue(vehicle), Is.EqualTo("74-Z Speeder Bike"));
+        Assert.That(vehicleType.GetProperty("CargoSlotCount").GetValue(vehicle), Is.EqualTo(4));
+        Assert.That(vehicleObject.GetComponentInChildren<BoxCollider>().size, Is.EqualTo(new Vector3(1f, 1f, 4f)));
+    }
+
     [UnityTest]
     public IEnumerator SampleSceneContainsVisibleGarageAndVehiclePrefab()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
         yield return null;
         testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        GameObject bike = Array.Find(testScene.GetRootGameObjects(), root => root.name == "74-Z Speeder Bike");
+        Assert.That(bike, Is.Not.Null);
+        Assert.That(vehicleType.GetProperty("VehicleName").GetValue(bike.GetComponent(vehicleType)),
+            Is.EqualTo("74-Z Speeder Bike"));
         GameObject cameraObject = null;
         GameObject volumeObject = null;
         foreach (GameObject root in testScene.GetRootGameObjects())

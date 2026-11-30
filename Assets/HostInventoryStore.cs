@@ -139,6 +139,39 @@ public static class HostInventoryStore
         return 0;
     }
 
+    public static bool TryPurchaseShuttleTicket(
+        string playerId, int fare, List<SavedItem> items, out int updatedCredits)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || fare <= 0 || items == null)
+            throw new InvalidDataException("Invalid shuttle ticket purchase.");
+
+        SaveData data = ReadSaveData();
+        PlayerSave player = null;
+        foreach (PlayerSave entry in data.players)
+        {
+            if (entry == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (entry.playerId == playerId) { player = entry; break; }
+        }
+        if (player == null)
+        {
+            player = new PlayerSave { playerId = playerId };
+            data.players.Add(player);
+        }
+        if (player.credits < 0)
+            throw new InvalidDataException("The player's credit balance is invalid.");
+        if (player.credits < fare)
+        {
+            updatedCredits = player.credits;
+            return false;
+        }
+
+        player.items = CloneItems(items);
+        player.credits -= fare;
+        WriteSaveData(data);
+        updatedCredits = player.credits;
+        return true;
+    }
+
     public static int CompleteDelivery(string playerId, int reward, SavedVehicle vehicle)
     {
         if (string.IsNullOrWhiteSpace(playerId) || reward <= 0)

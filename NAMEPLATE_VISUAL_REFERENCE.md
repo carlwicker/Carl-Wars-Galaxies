@@ -5,7 +5,7 @@
 ### Before (Inconsistent)
 ```
 Vehicle Nameplate: [Default colors - no background]
-  "Hover Bike" (gray text, no background)
+  "74-Z Speeder Bike" (gray text, no background)
 
 Chat Bubble: [Yellow text with black background]
   "[Player says something]" (yellow text)
@@ -17,9 +17,9 @@ Pickup: [White text with black background]
 ### After (Unified)
 ```
 Vehicle Nameplate: [WHITE TEXT ON BLACK BACKGROUND]
-  ┌─────────────────┐
-  │   Hover Bike    │  ← White text
-  └─────────────────┘  ← Black background
+  ┌───────────────────┐
+  │ 74-Z Speeder Bike │  ← White text
+  └───────────────────┘  ← Black background
   
 Chat Bubble: [WHITE TEXT ON BLACK BACKGROUND]
   ┌──────────────────────────────────┐
@@ -88,9 +88,9 @@ Text Length → Background Size:
             │ Vehicle      │
             └──────────────┘
 
-"Hover Bike" → ┌─────────────────────┐
-               │ Hover Bike          │
-               └─────────────────────┘
+"74-Z Speeder Bike" → ┌─────────────────────┐
+                      │ 74-Z Speeder Bike   │
+                      └─────────────────────┘
 ```
 
 ## Usage Pattern

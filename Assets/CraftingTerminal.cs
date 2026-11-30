@@ -4,6 +4,7 @@ using UnityEngine;
 public sealed class CraftingTerminal : MonoBehaviour
 {
     public const float InteractionRange = 5f;
+    private Material terminalLightMaterial;
 
     private void Awake()
     {
@@ -13,6 +14,7 @@ public sealed class CraftingTerminal : MonoBehaviour
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         body.GetComponent<Renderer>().material.color = Color.gray;
+        terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Crafting terminal light cube");
 
         GameObject label = new GameObject("Terminal nameplate");
         label.transform.SetParent(transform, false);
@@ -31,5 +33,10 @@ public sealed class CraftingTerminal : MonoBehaviour
     public bool IsWithinRange(Vector3 position)
     {
         return (position - transform.position).sqrMagnitude <= InteractionRange * InteractionRange;
+    }
+
+    private void OnDestroy()
+    {
+        if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
     }
 }

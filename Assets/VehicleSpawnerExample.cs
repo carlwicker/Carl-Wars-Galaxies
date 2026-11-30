@@ -120,7 +120,7 @@ public class VehicleSpawnerExample : MonoBehaviour
         GUILayout.BeginArea(new Rect(10, 10, 300, 200));
         GUILayout.Label("Vehicle Spawner Test", GUI.skin.box);
 
-        if (GUILayout.Button("Spawn Hover Bike"))
+        if (GUILayout.Button("Spawn 74-Z Speeder Bike"))
             SpawnVehicleByAssetId("hover_bike");
 
         if (GUILayout.Button("Spawn Airspeeder"))

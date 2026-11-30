@@ -1,6 +1,19 @@
 {
   "vehicles": [
     {
+      "id": "hover_bike",
+      "name": "74-Z Speeder Bike",
+      "description": "Fast personal reconnaissance and light courier transport",
+      "dimensions": { "width": 1, "height": 1, "length": 4 },
+      "cargoSlots": 4,
+      "chassisIntegrity": 400,
+      "color": { "r": 0.08, "g": 0.28, "b": 0.38, "a": 1.0 },
+      "physics": { "hoverRiseSpeed": 3.0, "hoverDropSpeed": 2.0 },
+      "dedicatedSlots": { "engine": 1, "power": 1 },
+      "tags": ["personal", "fast", "light"],
+      "cost": 50000
+    },
+    {
       "id": "starship_scout",
       "name": "Starship Scout",
       "description": "Light exploration starship",

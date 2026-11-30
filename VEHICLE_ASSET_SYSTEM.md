@@ -77,7 +77,7 @@ Edit `VehicleAssets.json` and add a new entry:
 | Property | Type | Example | Notes |
 |----------|------|---------|-------|
 | `id` | string | `"hover_bike"` | Unique key, lowercase with underscores |
-| `name` | string | `"Hover Bike"` | Display name in-game |
+| `name` | string | `"74-Z Speeder Bike"` | Display name in-game |
 | `description` | string | `"Fast personal transport"` | Lore/mechanic description |
 | `dimensions.width` | int | `1` | X-axis size (cubes) |
 | `dimensions.height` | int | `1` | Y-axis size (cubes) |

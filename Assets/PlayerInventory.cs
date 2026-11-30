@@ -90,6 +90,10 @@ public sealed class PlayerInventory : NetworkBehaviour
     public const int MaximumSlots = 24;
     public const int MaximumStackSize = 99;
     public const string DeliveryCargoId = "delivery_cargo";
+    public const string ShuttleTicketId = "shuttle_ticket";
+    public const string ShuttleReturnTicketId = "shuttle_return_ticket";
+    public const int ShuttleOneWayFare = 100;
+    public const int ShuttleReturnFare = 180;
     private const int DeliveryQuantity = 1000;
     private const int DeliveryTransferBatch = 50;
     private const float DeliveryTransferInterval = 1f;
@@ -140,6 +144,7 @@ public sealed class PlayerInventory : NetworkBehaviour
     public NetworkList<InventorySlot> Slots => slots;
     public bool IsReady => inventoryReady.Value;
     public bool IsSurveyingToolActive => surveyingToolActive.Value;
+    public int Credits => credits.Value;
     public string StatusMessage => Time.unscaledTime < statusExpiresAt ? statusMessage : string.Empty;
     public bool HasDeliveryMission => deliveryStage.Value != 0;
     internal bool TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)
@@ -249,6 +254,17 @@ public sealed class PlayerInventory : NetworkBehaviour
     public void RequestCancelDelivery()
     {
         if (IsOwner && IsSpawned && IsReady) RequestCancelDeliveryServerRpc();
+    }
+
+    public void RequestShuttleTicket(int portIndex, bool returnTicket)
+    {
+        if (IsOwner && IsSpawned && IsReady)
+            RequestShuttleTicketServerRpc(portIndex, returnTicket);
+    }
+
+    public void RequestBoardShuttle(int portIndex)
+    {
+        if (IsOwner && IsSpawned && IsReady) RequestBoardShuttleServerRpc(portIndex);
     }
 
     [ServerRpc]
@@ -796,6 +812,122 @@ public sealed class PlayerInventory : NetworkBehaviour
         ShowOwnerStatus(starport ? "Move closer to the starport terminal." : "Move closer to the garage terminal.");
     }
 
+    [ServerRpc]
+    private void RequestShuttleTicketServerRpc(int portIndex, bool returnTicket,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        ShuttlePort selectedPort = null;
+        foreach (ShuttlePort port in FindObjectsByType<ShuttlePort>())
+        {
+            if (port.IsSpawned && port.PortIndex == portIndex && port.CanInteract(transform.position))
+            {
+                selectedPort = port;
+                break;
+            }
+        }
+        if (selectedPort == null)
+        {
+            ShowOwnerStatus("Move closer to a shuttleport ticket terminal.");
+            return;
+        }
+
+        List<HostInventoryStore.SavedItem> items = CreateSavedItems();
+        int fare = returnTicket ? ShuttleReturnFare : ShuttleOneWayFare;
+        string ticketId = returnTicket ? ShuttleReturnTicketId : ShuttleTicketId;
+        string ticketName = returnTicket ? "Return Shuttle Ticket" : "One-way Shuttle Ticket";
+        int rides = returnTicket ? 2 : 1;
+        if (!TryAddItem(items, ticketId, ticketName, rides))
+        {
+            ShowOwnerStatus("Your inventory is full.");
+            return;
+        }
+
+        try
+        {
+            if (!HostInventoryStore.TryPurchaseShuttleTicket(playerId, fare, items, out int balance))
+            {
+                ShowOwnerStatus($"Not enough credits. This ticket costs {fare}.");
+                return;
+            }
+            credits.Value = balance;
+        }
+        catch (IOException exception) { ReportSaveError(exception.Message); return; }
+        catch (UnauthorizedAccessException exception) { ReportSaveError(exception.Message); return; }
+        catch (InvalidDataException exception) { ReportSaveError(exception.Message); return; }
+        catch (ArgumentException exception) { ReportSaveError(exception.Message); return; }
+
+        ApplySavedItems(items);
+        ShowOwnerStatus(returnTicket
+            ? "Return ticket purchased: 2 shuttle rides added to your inventory."
+            : "One-way shuttle ticket purchased.");
+    }
+
+    [ServerRpc]
+    private void RequestBoardShuttleServerRpc(int portIndex, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        ShuttlePort port = null;
+        foreach (ShuttlePort candidate in FindObjectsByType<ShuttlePort>())
+        {
+            if (candidate.IsSpawned && candidate.PortIndex == portIndex
+                && candidate.CanInteract(transform.position))
+            {
+                port = candidate;
+                break;
+            }
+        }
+        if (port == null)
+        {
+            ShowOwnerStatus("Move closer to a shuttleport ticket terminal.");
+            return;
+        }
+
+        ScheduledShuttle shuttle = ScheduledShuttle.Instance;
+        if (shuttle == null || !shuttle.CanBoardAt(portIndex))
+        {
+            ShowOwnerStatus("The shuttle is not boarding at this port.");
+            return;
+        }
+
+        List<HostInventoryStore.SavedItem> items = CreateSavedItems();
+        if (!TryRedeemShuttleTicket(items, out string ticketMessage))
+        {
+            ShowOwnerStatus(ticketMessage);
+            return;
+        }
+        if (!shuttle.TryBoardPlayer(NetworkObject, portIndex, out string boardMessage))
+        {
+            ShowOwnerStatus(boardMessage);
+            return;
+        }
+        if (!TrySave(items))
+        {
+            shuttle.RemovePassenger(NetworkObject);
+            return;
+        }
+
+        ApplySavedItems(items);
+        ShowOwnerStatus("Ticket redeemed. You are aboard; the shuttle will depart shortly.");
+    }
+
+    internal static bool TryRedeemShuttleTicket(
+        List<HostInventoryStore.SavedItem> items, out string message)
+    {
+        for (int i = 0; i < items.Count; i++)
+        {
+            HostInventoryStore.SavedItem item = items[i];
+            if (item.itemId != ShuttleTicketId && item.itemId != ShuttleReturnTicketId) continue;
+            item.count--;
+            if (item.count <= 0) items.RemoveAt(i);
+            else items[i] = item;
+            message = "Ticket redeemed.";
+            return true;
+        }
+        message = "You need a shuttle ticket to board.";
+        return false;
+    }
+
     public void RequestUse(int slotIndex)
     {
         if (IsOwner && IsSpawned && IsReady)
@@ -985,7 +1117,7 @@ public sealed class PlayerInventory : NetworkBehaviour
 
         if (!vendorNearby)
         {
-            ShowOwnerStatus("Move closer to a power cube vending machine.");
+            ShowOwnerStatus("Move closer to the power cube terminal.");
             return;
         }
 
@@ -1324,6 +1456,11 @@ public sealed class PlayerInventory : NetworkBehaviour
                 surveyingToolActive.Value ? "Surveying tool activated." : "Surveying tool deactivated."));
             return;
         }
+        if (IsShuttleTicket(selectedItem.ItemId.ToString()))
+        {
+            ShowStatusClientRpc(new FixedString128Bytes("Shuttle tickets are redeemed at a shuttleport terminal."));
+            return;
+        }
 
         List<HostInventoryStore.SavedItem> updatedItems = CreateSavedItems();
         if (selectedItem.Count <= 1)
@@ -1349,6 +1486,11 @@ public sealed class PlayerInventory : NetworkBehaviour
 
         InventorySlot selectedItem = slots[slotIndex];
         if (selectedItem.Count <= 0) return;
+        if (IsShuttleTicket(selectedItem.ItemId.ToString()))
+        {
+            ShowStatusClientRpc(new FixedString128Bytes("Shuttle tickets cannot be dropped."));
+            return;
+        }
 
         string pickupId = $"drop-{Guid.NewGuid():N}".Substring(0, 29);
         Vector3 position = GetDropPosition();
@@ -1643,6 +1785,11 @@ public sealed class PlayerInventory : NetworkBehaviour
             && a.experimentPoints == b.experimentPoints && a.energyUsed == b.energyUsed
             && a.potentialEnergy == b.potentialEnergy && a.coldResistance == b.coldResistance
             && a.decayResistance == b.decayResistance && a.entangleResistance == b.entangleResistance;
+    }
+
+    private static bool IsShuttleTicket(string itemId)
+    {
+        return itemId == ShuttleTicketId || itemId == ShuttleReturnTicketId;
     }
 
     public static bool SameItem(InventorySlot a, InventorySlot b)

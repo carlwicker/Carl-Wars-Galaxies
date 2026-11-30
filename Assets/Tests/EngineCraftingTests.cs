@@ -48,6 +48,12 @@ public class EngineCraftingTests
             UnityEngine.Object[] vendors = UnityEngine.Object.FindObjectsByType(vendorType, FindObjectsInactive.Exclude);
             Assert.That(vendors.Length, Is.EqualTo(1));
             Component vendor = (Component)vendors[0];
+            Assert.That(vendor.name, Is.EqualTo("Power Cube Terminal"));
+            Type textType = Type.GetType("TMPro.TextMeshPro, Unity.TextMeshPro");
+            Assert.That(textType, Is.Not.Null);
+            Component label = vendor.GetComponentInChildren(textType);
+            Assert.That(label, Is.Not.Null);
+            Assert.That(textType.GetProperty("text").GetValue(label), Is.EqualTo("Power Cube Terminal"));
             Assert.That(Vector3.Distance(terminal.transform.position, vendor.transform.position), Is.LessThanOrEqualTo(4f));
             Assert.That(vendor.GetComponentInChildren<Collider>(), Is.Not.Null);
             Assert.That(Resources.Load("EngineSchematic", schematicType), Is.Not.Null);
