@@ -1087,7 +1087,7 @@ public class VehicleCollisionTests
             garageType.GetField("ground", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(terminal, groundCollider);
             Physics.SyncTransforms();
             MethodInfo contains = garageType.GetMethod("ContainsVehicle");
-            vehicleObject.transform.position = origin + new Vector3(23f, 0f, 0f);
+            vehicleObject.transform.position = origin + new Vector3(5.5f, 0f, 0f);
             Assert.That((bool)contains.Invoke(terminal, new object[] { vehicleObject.transform, new Vector3Int(1, 1, 4) }), Is.True);
             vehicleObject.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
             vehicleObject.transform.position += Vector3.right * 0.1f;
@@ -1261,6 +1261,19 @@ public class VehicleCollisionTests
             Assert.That((bool)canRecharge.Invoke(vehicle, new[] { inventory }), Is.False);
             apply.Invoke(null, new object[] { vehicle, "m68" });
             Assert.That((bool)canRecharge.Invoke(vehicle, new[] { inventory }), Is.True);
+
+            MethodInfo contains = inventoryType.GetMethod("IsVehicleOnDeliveryRechargeTile",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            Vector3Int largestVehicle = new Vector3Int(5, 5, 15);
+            foreach (Vector3 direction in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+            {
+                vehicleObject.transform.position = origin + direction * 5f;
+                Assert.That((bool)contains.Invoke(null,
+                    new object[] { vehicleObject.transform, largestVehicle, origin }), Is.True);
+                vehicleObject.transform.position = origin + direction * 5.01f;
+                Assert.That((bool)contains.Invoke(null,
+                    new object[] { vehicleObject.transform, largestVehicle, origin }), Is.False);
+            }
         }
         finally
         {
@@ -1365,7 +1378,7 @@ public class VehicleCollisionTests
         {
             Component candidate = item as Component;
             if ((bool)isRepairGarage.GetValue(candidate)) repairGarage = candidate;
-            else if (!(bool)garageType.GetProperty("IsStarport").GetValue(candidate)) terminal = candidate;
+            else if (candidate.gameObject.name == "Vehicle Garage") terminal = candidate;
         }
         Assert.That(terminal, Is.Not.Null);
         Assert.That(garageType.GetField("vehiclePrefab", BindingFlags.Instance | BindingFlags.NonPublic)
@@ -1395,10 +1408,8 @@ public class VehicleCollisionTests
             Vector3 unloadRecharge = (Vector3)unloadArgs[4];
             Assert.That(Vector2.Distance(new Vector2(load.x, load.z), new Vector2(unload.x, unload.z)),
                 Is.GreaterThanOrEqualTo(120f));
-            Assert.That(Vector2.Distance(new Vector2(load.x, load.z),
-                new Vector2(loadRecharge.x, loadRecharge.z)), Is.EqualTo(24f).Within(0.01f));
-            Assert.That(Vector2.Distance(new Vector2(unload.x, unload.z),
-                new Vector2(unloadRecharge.x, unloadRecharge.z)), Is.EqualTo(24f).Within(0.01f));
+            AssertAdjacentRecharge(load, loadRecharge);
+            AssertAdjacentRecharge(unload, unloadRecharge);
 
             MethodInfo isOnRechargeTile = inventoryType.GetMethod("IsVehicleOnDeliveryRechargeTile",
                 BindingFlags.Static | BindingFlags.NonPublic);
@@ -1416,8 +1427,8 @@ public class VehicleCollisionTests
         Transform tile = terminal.transform.Find("Blue garage tile");
         Assert.That(tile, Is.Not.Null);
         Mesh mesh = tile.GetComponent<MeshFilter>().sharedMesh;
-        Assert.That(mesh.bounds.size.x, Is.EqualTo(50f).Within(0.01f));
-        Assert.That(mesh.bounds.size.z, Is.EqualTo(20f).Within(0.01f));
+        Assert.That(mesh.bounds.size.x, Is.EqualTo(15f).Within(0.01f));
+        Assert.That(mesh.bounds.size.z, Is.EqualTo(25f).Within(0.01f));
         MeshRenderer tileRenderer = tile.GetComponent<MeshRenderer>();
         Assert.That(tileRenderer.sharedMaterial.IsKeywordEnabled("_EMISSION"), Is.True);
         Color glowColor = tileRenderer.sharedMaterial.GetColor("_EmissionColor");
@@ -1435,6 +1446,14 @@ public class VehicleCollisionTests
         Assert.That(repairGlow.g, Is.GreaterThan(repairGlow.r).And.GreaterThan(repairGlow.b));
         Assert.That(repairRenderer.sharedMaterial.color.g, Is.LessThan(0.2f));
         AssertGarageGlow(repairTile, repairRenderer, true);
+    }
+
+    private static void AssertAdjacentRecharge(Vector3 delivery, Vector3 recharge)
+    {
+        float dx = Mathf.Abs(delivery.x - recharge.x);
+        float dz = Mathf.Abs(delivery.z - recharge.z);
+        Assert.That((Mathf.Abs(dx - 19.5f) < 0.01f && dz < 0.01f)
+            || (dx < 0.01f && Mathf.Abs(dz - 24.5f) < 0.01f), Is.True);
     }
 
     [Test]
@@ -1584,11 +1603,11 @@ public class VehicleCollisionTests
         {
             MethodInfo create = tileType.GetMethod("Create");
             tile = (GameObject)create.Invoke(null, new object[]
-                { ground.GetComponent<Collider>(), origin + Vector3.up, 12f, "LOAD", Color.cyan });
+                { ground.GetComponent<Collider>(), origin + Vector3.up, new Vector2(7.5f, 12.5f), "RECHARGE", Color.green });
             Assert.That(tile, Is.Not.Null);
             Mesh mesh = tile.GetComponent<MeshFilter>().sharedMesh;
-            Assert.That(mesh.bounds.size.x, Is.EqualTo(24f).Within(0.01f));
-            Assert.That(mesh.bounds.size.z, Is.EqualTo(24f).Within(0.01f));
+            Assert.That(mesh.bounds.size.x, Is.EqualTo(15f).Within(0.01f));
+            Assert.That(mesh.bounds.size.z, Is.EqualTo(25f).Within(0.01f));
             foreach (Vector3 vertex in mesh.vertices)
                 Assert.That(vertex.y, Is.EqualTo(0.1f).Within(0.01f));
         }
@@ -1685,20 +1704,25 @@ public class VehicleCollisionTests
         }
     }
 
-    [Test]
-    public void AllStarshipsCreateNavigationLights()
+    [UnityTest]
+    public IEnumerator AllStarshipsCreateFlashingWhiteNavigationLights()
     {
         Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
         MethodInfo applyAsset = loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
         MethodInfo createLights = vehicleType.GetMethod("CreateWarningLights",
             BindingFlags.Instance | BindingFlags.NonPublic);
-        foreach (string assetId in new[]
-            { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" })
+        MethodInfo updateLights = vehicleType.GetMethod("UpdateWarningLights",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+        string[] assetIds = (string[])garageType.GetField("StarshipAssets").GetValue(null);
+        var ships = new System.Collections.Generic.List<Component>();
+        try
         {
-            GameObject shipObject = new GameObject(assetId);
-            try
+            foreach (string assetId in assetIds)
             {
+                GameObject shipObject = new GameObject(assetId);
                 Component ship = shipObject.AddComponent(vehicleType);
+                ships.Add(ship);
                 applyAsset.Invoke(null, new object[] { ship, assetId });
                 Assert.That((bool)vehicleType.GetProperty("IsStarship").GetValue(ship), Is.True, assetId);
                 Assert.That((bool)vehicleType.GetProperty("CanToggleWarningLights").GetValue(ship), Is.True, assetId);
@@ -1710,12 +1734,47 @@ public class VehicleCollisionTests
                 Assert.That(lights.GetComponentsInChildren<Light>().Length,
                     Is.EqualTo(assetId == "starship_destroyer" ? 16 : 10), assetId);
                 foreach (Transform light in lights)
+                {
                     Assert.That(light.name, Does.StartWith("Navigation Light"), assetId);
+                    Assert.That(light.GetComponent<Light>().color, Is.EqualTo(Color.white), assetId);
+                    Assert.That(light.GetComponent<Light>().enabled, Is.False, assetId);
+                    Assert.That(light.GetComponent<Renderer>().sharedMaterial.color, Is.EqualTo(Color.white), assetId);
+                }
+                SetNetworkValue(ship, "warningLightsOn", true);
             }
-            finally
+
+            bool sawLit = false;
+            bool sawUnlitAfterLit = false;
+            float deadline = Time.realtimeSinceStartup + 3f;
+            while (Time.realtimeSinceStartup < deadline && !sawUnlitAfterLit)
             {
-                UnityEngine.Object.DestroyImmediate(shipObject);
+                bool? phase = null;
+                foreach (Component ship in ships)
+                {
+                    updateLights.Invoke(ship, null);
+                    Material lampMaterial = (Material)vehicleType.GetField("warningLightMaterial",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ship);
+                    Color emission = lampMaterial.GetColor("_EmissionColor");
+                    bool lit = emission != Color.black;
+                    if (phase.HasValue) Assert.That(lit, Is.EqualTo(phase.Value));
+                    else phase = lit;
+                    if (lit) Assert.That(emission, Is.EqualTo(Color.white * 12f));
+                    foreach (Light light in ship.transform.Find("Vehicle Geometry/Vehicle Visuals/Navigation Lights")
+                        .GetComponentsInChildren<Light>())
+                        Assert.That(light.enabled, Is.EqualTo(lit));
+                }
+                bool firstLit = phase == true;
+                sawUnlitAfterLit = sawLit && !firstLit;
+                sawLit |= firstLit;
+                yield return null;
             }
+            Assert.That(sawLit && sawUnlitAfterLit, Is.True,
+                "Enabled navigation lights must flash white and turn off between pulses.");
+        }
+        finally
+        {
+            foreach (Component ship in ships)
+                if (ship != null) UnityEngine.Object.DestroyImmediate(ship.gameObject);
         }
     }
 
@@ -1868,6 +1927,7 @@ public class VehicleCollisionTests
         {
             inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
         }
+
     }
 
     [UnityTest]
@@ -1980,8 +2040,8 @@ public class VehicleCollisionTests
         yield return null;
 
         string[] ships = (string[])garageType.GetField("StarshipAssets").GetValue(null);
-        object[] request = { Array.IndexOf(ships, "starship_destroyer"), "test-pilot", null };
-        Assert.That((bool)garageType.GetMethod("TrySpawn").Invoke(starport, request), Is.True, request[2] as string);
+        object[] request = { Array.IndexOf(ships, "starship_destroyer"), "test-pilot", 123UL, null };
+        Assert.That((bool)garageType.GetMethod("TrySpawn").Invoke(starport, request), Is.True, request[3] as string);
 
         Component destroyer = null;
         foreach (UnityEngine.Object item in UnityEngine.Object.FindObjectsByType(vehicleType))
@@ -2008,6 +2068,18 @@ public class VehicleCollisionTests
                 landingPad = candidate;
         }
         Assert.That(landingPad, Is.Not.Null);
+        Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
+        Component environment = starport.GetComponent(environmentType);
+        int padIndex = (int)environmentType.GetMethod("FindPadUnderShip", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(environment, new object[] { destroyer.transform.position });
+        ulong shipNetworkId = (ulong)networkObjectType.GetProperty("NetworkObjectId")
+            .GetValue(destroyer.GetComponent(networkObjectType));
+        MethodInfo hasClearance = garageType.GetMethod("HasLandingClearance", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That((bool)hasClearance.Invoke(starport, new object[] { padIndex, shipNetworkId }), Is.True);
+        MethodInfo hasPlayerClearance = garageType.GetMethod("HasShipLandingClearance", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That((bool)hasPlayerClearance.Invoke(starport, new object[] { shipNetworkId, 123UL }), Is.True);
+        MethodInfo unauthorized = garageType.GetMethod("FindUnauthorizedPad", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That(unauthorized.Invoke(starport, new object[] { destroyer }), Is.EqualTo(-1));
         Light[] strobes = landingPad.GetComponentsInChildren<Light>();
         Assert.That(strobes.Length, Is.EqualTo(4));
         bool sawLit = false;
@@ -2018,7 +2090,10 @@ public class VehicleCollisionTests
             yield return null;
             bool lit = strobes[0].enabled;
             foreach (Light strobe in strobes)
+            {
                 Assert.That(strobe.enabled, Is.EqualTo(lit));
+                Assert.That(strobe.color, Is.EqualTo(Color.yellow));
+            }
             sawLit |= lit;
             sawUnlit |= !lit;
         }
@@ -2321,6 +2396,18 @@ public class VehicleCollisionTests
         finally
         {
             inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
+        }
+
+        destroyer.transform.position += Vector3.right * 1000f;
+        garageType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(starport, null);
+        Assert.That((bool)hasClearance.Invoke(starport, new object[] { padIndex, shipNetworkId }), Is.False);
+        environmentType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(environment, null);
+        environmentType.GetMethod("RefreshLandingStrobes", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(environment, new object[] { 0d });
+        foreach (Light strobe in strobes)
+        {
+            Assert.That(strobe.enabled, Is.True);
+            Assert.That(strobe.color, Is.EqualTo(Color.white));
         }
     }
 

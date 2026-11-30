@@ -14,6 +14,10 @@ public class NetworkStartHelper : MonoBehaviour
     private const float SessionPanelWidth = 240f;
     private const float SessionPanelHeight = 86f;
     private const float ScreenEdgePadding = 12f;
+    internal static Rect SessionStatusDefaultRect => new Rect(
+        Screen.width - SessionPanelWidth - ScreenEdgePadding,
+        PlayerHAM.RespawnButton.y - 6f - SessionPanelHeight,
+        SessionPanelWidth, SessionPanelHeight);
 
     [SerializeField] private string playerName = "Citizen";
     private int raceIndex;
@@ -81,11 +85,8 @@ public class NetworkStartHelper : MonoBehaviour
 
     private void DrawSessionStatus()
     {
-        Rect panel = UIDragManager.GetRect("session-status", new Rect(
-            Screen.width - SessionPanelWidth - ScreenEdgePadding,
-            Screen.height - SessionPanelHeight - ScreenEdgePadding,
-            SessionPanelWidth,
-            SessionPanelHeight), new Rect(0f, 0f, SessionPanelWidth - 60f, 24f));
+        Rect panel = UIDragManager.GetRect("session-status", SessionStatusDefaultRect,
+            new Rect(0f, 0f, SessionPanelWidth - 60f, 24f));
 
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.BeginHorizontal();

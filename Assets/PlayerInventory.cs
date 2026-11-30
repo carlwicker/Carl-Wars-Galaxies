@@ -100,7 +100,8 @@ public sealed class PlayerInventory : NetworkBehaviour
     private const int DeliveryTransferBatch = 50;
     private const float DeliveryTransferInterval = 1f;
     private const float DeliveryTileHalfSize = 12f;
-    private const float DeliveryRechargeTileOffset = DeliveryTileHalfSize * 2f;
+    private const float DeliveryRechargeOffsetX = DeliveryTileHalfSize + GarageTerminal.RechargePadWidth * 0.5f;
+    private const float DeliveryRechargeOffsetZ = DeliveryTileHalfSize + GarageTerminal.RechargePadLength * 0.5f;
     private const float LocationSaveInterval = 5f;
     private const float TransportRestoreWait = 3f;
     private static readonly string[] DeliveryDirections = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
@@ -383,7 +384,7 @@ public sealed class PlayerInventory : NetworkBehaviour
         result = default;
         recharge = default;
         Bounds bounds = ground.bounds;
-        float margin = DeliveryTileHalfSize + (requireRecharge ? DeliveryRechargeTileOffset : 0f) + 20f;
+        float margin = DeliveryTileHalfSize + (requireRecharge ? DeliveryRechargeOffsetZ : 0f) + 20f;
         if (bounds.size.x <= 2f * margin || bounds.size.z <= 2f * margin) return false;
         GarageTerminal[] garages = FindObjectsByType<GarageTerminal>();
         PlayerInventory[] players = FindObjectsByType<PlayerInventory>();
@@ -397,7 +398,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             if (difference.sqrMagnitude < minimumDistance * minimumDistance) continue;
             Vector3 candidate = center.point;
             if (IsDeliveryLocationNearGarage(candidate, garages) || IsDeliveryLocationNearActiveRoute(candidate, players)
-                || !IsDeliveryTileAreaClear(ground, candidate))
+                || !IsDeliveryTileAreaClear(ground, candidate, new Vector2(DeliveryTileHalfSize, DeliveryTileHalfSize)))
                 continue;
             if (requireRecharge && !TryFindAdjacentRechargeLocation(ground, candidate, garages, players, out recharge))
                 continue;
@@ -447,10 +448,10 @@ public sealed class PlayerInventory : NetworkBehaviour
     {
         Vector3[] offsets =
         {
-            Vector3.right * DeliveryRechargeTileOffset,
-            Vector3.left * DeliveryRechargeTileOffset,
-            Vector3.forward * DeliveryRechargeTileOffset,
-            Vector3.back * DeliveryRechargeTileOffset
+            Vector3.right * DeliveryRechargeOffsetX,
+            Vector3.left * DeliveryRechargeOffsetX,
+            Vector3.forward * DeliveryRechargeOffsetZ,
+            Vector3.back * DeliveryRechargeOffsetZ
         };
         Bounds bounds = ground.bounds;
         foreach (Vector3 offset in offsets)
@@ -461,7 +462,8 @@ public sealed class PlayerInventory : NetworkBehaviour
             Vector3 candidate = hit.point;
             if (IsDeliveryLocationNearGarage(candidate, garages)
                 || IsDeliveryLocationNearActiveRoute(candidate, players)
-                || !IsDeliveryTileAreaClear(ground, candidate))
+                || !IsDeliveryTileAreaClear(ground, candidate,
+                    new Vector2(GarageTerminal.RechargePadWidth * 0.5f, GarageTerminal.RechargePadLength * 0.5f)))
                 continue;
             rechargeCenter = candidate;
             return true;
@@ -470,20 +472,19 @@ public sealed class PlayerInventory : NetworkBehaviour
         return false;
     }
 
-    private static bool IsDeliveryTileAreaClear(Collider ground, Vector3 center)
+    private static bool IsDeliveryTileAreaClear(Collider ground, Vector3 center, Vector2 halfSize)
     {
         Bounds bounds = ground.bounds;
         for (int dx = -1; dx <= 1; dx++)
         for (int dz = -1; dz <= 1; dz++)
         {
-            Vector3 sample = center + new Vector3(dx * DeliveryTileHalfSize, bounds.size.y + 4f,
-                dz * DeliveryTileHalfSize);
+            Vector3 sample = center + new Vector3(dx * halfSize.x, bounds.size.y + 4f, dz * halfSize.y);
             if (!ground.Raycast(new Ray(sample, Vector3.down), out RaycastHit hit, bounds.size.y + 8f)
                 || hit.normal.y < 0.9f || Mathf.Abs(hit.point.y - center.y) > 4f)
                 return false;
         }
         Collider[] obstacles = Physics.OverlapBox(center + Vector3.up * 8f,
-            new Vector3(DeliveryTileHalfSize + 5f, 10f, DeliveryTileHalfSize + 5f),
+            new Vector3(halfSize.x + 5f, 10f, halfSize.y + 5f),
             Quaternion.identity, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
         foreach (Collider obstacle in obstacles)
             if (obstacle != ground) return false;
@@ -505,8 +506,8 @@ public sealed class PlayerInventory : NetworkBehaviour
         for (int z = -1; z <= 1; z += 2)
         {
             Vector3 corner = vehicle.TransformPoint(x * dimensions.x * 0.5f, 0f, z * dimensions.z * 0.5f);
-            if (Mathf.Abs(corner.x - tileCenter.x) > DeliveryTileHalfSize
-                || Mathf.Abs(corner.z - tileCenter.z) > DeliveryTileHalfSize)
+            if (Mathf.Abs(corner.x - tileCenter.x) > GarageTerminal.RechargePadWidth * 0.5f
+                || Mathf.Abs(corner.z - tileCenter.z) > GarageTerminal.RechargePadLength * 0.5f)
                 return false;
         }
         return Mathf.Abs(vehicle.position.y - tileCenter.y) <= 2f;
@@ -798,28 +799,30 @@ public sealed class PlayerInventory : NetworkBehaviour
         {
             if (loadTile != null) Destroy(loadTile);
             renderedLoadPosition = deliveryLoadPosition.Value;
-            loadTile = DeliveryTileVisual.Create(ground, renderedLoadPosition, DeliveryTileHalfSize,
+            loadTile = DeliveryTileVisual.Create(ground, renderedLoadPosition, Vector2.one * DeliveryTileHalfSize,
                 "LOAD", new Color(0.1f, 0.8f, 1f));
         }
         if (needsUnload)
         {
             if (unloadTile != null) Destroy(unloadTile);
             renderedUnloadPosition = deliveryUnloadPosition.Value;
-            unloadTile = DeliveryTileVisual.Create(ground, renderedUnloadPosition, DeliveryTileHalfSize,
+            unloadTile = DeliveryTileVisual.Create(ground, renderedUnloadPosition, Vector2.one * DeliveryTileHalfSize,
                 "UNLOAD", new Color(1f, 0.55f, 0.08f));
         }
         if (needsLoadRecharge)
         {
             if (loadRechargeTile != null) Destroy(loadRechargeTile);
             renderedLoadRechargePosition = deliveryLoadRechargePosition.Value;
-            loadRechargeTile = DeliveryTileVisual.Create(ground, renderedLoadRechargePosition, DeliveryTileHalfSize,
+            loadRechargeTile = DeliveryTileVisual.Create(ground, renderedLoadRechargePosition,
+                new Vector2(GarageTerminal.RechargePadWidth, GarageTerminal.RechargePadLength) * 0.5f,
                 "RECHARGE", new Color(0.25f, 1f, 0.2f));
         }
         if (needsUnloadRecharge)
         {
             if (unloadRechargeTile != null) Destroy(unloadRechargeTile);
             renderedUnloadRechargePosition = deliveryUnloadRechargePosition.Value;
-            unloadRechargeTile = DeliveryTileVisual.Create(ground, renderedUnloadRechargePosition, DeliveryTileHalfSize,
+            unloadRechargeTile = DeliveryTileVisual.Create(ground, renderedUnloadRechargePosition,
+                new Vector2(GarageTerminal.RechargePadWidth, GarageTerminal.RechargePadLength) * 0.5f,
                 "RECHARGE", new Color(0.25f, 1f, 0.2f));
         }
         if ((deliveryStage.Value == 1 && (loadTile == null || loadRechargeTile == null))
@@ -846,7 +849,7 @@ public sealed class PlayerInventory : NetworkBehaviour
         foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
         {
             if (!garage.IsSpawned || garage.IsStarport != starport || !garage.CanInteract(transform.position)) continue;
-            garage.TrySpawn(index, playerId, out string message);
+            garage.TrySpawn(index, playerId, NetworkObjectId, out string message);
             ShowOwnerStatus(message);
             return;
         }
@@ -2298,7 +2301,7 @@ public sealed class DeliveryTileVisual : MonoBehaviour
     private Mesh tileMesh;
     private Material tileMaterial;
 
-    public static GameObject Create(Collider ground, Vector3 center, float halfSize, string label, Color color)
+    public static GameObject Create(Collider ground, Vector3 center, Vector2 halfSize, string label, Color color)
     {
         const int subdivisions = 24;
         Vector3[] vertices = new Vector3[(subdivisions + 1) * (subdivisions + 1)];
@@ -2307,8 +2310,8 @@ public sealed class DeliveryTileVisual : MonoBehaviour
         for (int z = 0; z <= subdivisions; z++)
         for (int x = 0; x <= subdivisions; x++)
         {
-            Vector3 point = new Vector3(center.x - halfSize + 2f * halfSize * x / subdivisions,
-                bounds.max.y + 2f, center.z - halfSize + 2f * halfSize * z / subdivisions);
+            Vector3 point = new Vector3(center.x - halfSize.x + 2f * halfSize.x * x / subdivisions,
+                bounds.max.y + 2f, center.z - halfSize.y + 2f * halfSize.y * z / subdivisions);
             if (!ground.Raycast(new Ray(point, Vector3.down), out RaycastHit hit, bounds.size.y + 4f))
             {
                 Debug.LogError($"Cannot draw {label} tile: a terrain sample was not found.");

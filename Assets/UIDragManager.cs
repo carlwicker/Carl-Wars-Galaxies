@@ -11,6 +11,7 @@ public sealed class UIDragManager : MonoBehaviour
     private static bool isLocked = true;
 
     public static bool IsLocked => isLocked;
+    internal static Rect LockButton => new Rect(Screen.width - 140f, Screen.height - 42f, 128f, 30f);
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Initialize()
@@ -72,8 +73,7 @@ public sealed class UIDragManager : MonoBehaviour
 
     private void OnGUI()
     {
-        Rect lockButton = new Rect(Screen.width - 140f, Screen.height - 42f, 128f, 30f);
-        if (GUI.Button(lockButton, isLocked ? "UI: Locked" : "UI: Unlocked"))
+        if (GUI.Button(LockButton, isLocked ? "UI: Locked" : "UI: Unlocked"))
         {
             isLocked = !isLocked;
             if (isLocked) activePanel = null;

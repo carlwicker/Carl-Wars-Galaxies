@@ -12,6 +12,23 @@ public class CombatTests
     private GameObject obstacle;
     private Component manager;
 
+    [Test]
+    public void RespawnButtonIsAboveUiLockAndBelowSessionStatus()
+    {
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        Rect lockButton = (Rect)Type.GetType("UIDragManager, Assembly-CSharp")
+            .GetProperty("LockButton", flags).GetValue(null);
+        Rect respawn = (Rect)Type.GetType("PlayerHAM, Assembly-CSharp")
+            .GetProperty("RespawnButton", flags).GetValue(null);
+        Rect session = (Rect)Type.GetType("NetworkStartHelper, Assembly-CSharp")
+            .GetProperty("SessionStatusDefaultRect", flags).GetValue(null);
+
+        Assert.That(respawn.xMin, Is.EqualTo(lockButton.xMin));
+        Assert.That(respawn.xMax, Is.EqualTo(lockButton.xMax));
+        Assert.That(respawn.yMax, Is.LessThan(lockButton.yMin));
+        Assert.That(session.yMax, Is.LessThan(respawn.yMin));
+    }
+
     [UnityTearDown]
     public IEnumerator TearDown()
     {

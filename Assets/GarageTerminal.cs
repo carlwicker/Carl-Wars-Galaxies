@@ -9,6 +9,8 @@ using UnityEngine;
 public sealed class GarageTerminal : NetworkBehaviour
 {
     private const double LandingClearanceTimeout = 120.0;
+    internal const float RechargePadWidth = 15f;
+    internal const float RechargePadLength = 25f;
     public static readonly string[] VehicleAssets =
         { "m68", "hover_airspeeder", "big_droid", "hm77", "m86", "scout_speeder", "cargo_hauler", "hover_bike" };
     public static readonly string[] StarshipAssets = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
@@ -35,11 +37,13 @@ public sealed class GarageTerminal : NetworkBehaviour
             return asset.name;
         return "Unknown ship";
     }
-    public float Width => 50f;
-    private float Length => 20f;
+    public float Width => repairGarage ? 50f : RechargePadWidth;
+    private float Length => repairGarage ? 20f : RechargePadLength;
     [SerializeField] private GameObject vehiclePrefab;
     [SerializeField] private bool repairGarage;
     [SerializeField] private bool starport;
+    [SerializeField] private bool restoreSavedVehicles = true;
+    [SerializeField] private bool offersDeliveryMissions = true;
     private Collider ground;
     private Mesh tileMesh;
     private Material tileMaterial;
@@ -56,15 +60,15 @@ public sealed class GarageTerminal : NetworkBehaviour
     private readonly LandingPenaltyTracker landingPenalties = new LandingPenaltyTracker();
     private Func<Vehicle, int> findUnauthorizedPad;
 
-    public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, starport ? -52f : -12f);
-    public Vector3 MissionTerminalPosition => transform.TransformPoint(4f, 0f, -12f);
+    public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, starport ? -52f : -Length * 0.5f - 2f);
+    public Vector3 MissionTerminalPosition => transform.TransformPoint(4f, 0f, -Length * 0.5f - 2f);
     public bool IsRepairGarage => repairGarage;
     public bool IsStarport => starport;
     public bool CanInteract(Vector3 position) =>
         !repairGarage && isActiveAndEnabled
         && PlayerInteraction.IsWithinItemInteractionRange(position, TerminalPosition);
     public bool CanInteractWithMissionTerminal(Vector3 position) =>
-        !repairGarage && !starport && isActiveAndEnabled
+        !repairGarage && !starport && offersDeliveryMissions && isActiveAndEnabled
         && PlayerInteraction.IsWithinItemInteractionRange(position, MissionTerminalPosition);
     internal bool CanInteractWithPadTerminal(int index, Vector3 position) =>
         starport && isActiveAndEnabled && starportEnvironment != null
@@ -175,7 +179,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
 
-        if (starport) return;
+        if (starport || !offersDeliveryMissions) return;
 
         GameObject mission = GameObject.CreatePrimitive(PrimitiveType.Cube);
         mission.name = "Delivery Mission Terminal";
@@ -221,6 +225,7 @@ public sealed class GarageTerminal : NetworkBehaviour
             }
             return;
         }
+        if (!restoreSavedVehicles) return;
         try
         {
             foreach (HostInventoryStore.SavedVehicle state in HostInventoryStore.LoadSpawnedVehicles())
@@ -439,11 +444,7 @@ public sealed class GarageTerminal : NetworkBehaviour
                 message = "Starship could not be recalled. Check the host log.";
                 return false;
             }
-            clearanceShips[index] = ship;
-            clearancePlayers[index] = player.NetworkObjectId;
-            clearanceDeadlines[index] = 0;
-            clearanceLanded[index] = true;
-            landingClearances[index] = ship.NetworkObjectId;
+            AssignLandedClearance(index, ship, player.NetworkObjectId);
             message = $"Starship recalled and cleared for {starportEnvironment.GetPadName(index)}.";
             return true;
         }
@@ -466,6 +467,15 @@ public sealed class GarageTerminal : NetworkBehaviour
         catch (InvalidDataException e) { Debug.LogError($"Could not restore stored starship after failed recall: {e.Message}", this); }
         catch (ArgumentException e) { Debug.LogError($"Could not restore stored starship after failed recall: {e.Message}", this); }
         return false;
+    }
+
+    private void AssignLandedClearance(int index, Vehicle ship, ulong playerId)
+    {
+        clearanceShips[index] = ship;
+        clearancePlayers[index] = playerId;
+        clearanceDeadlines[index] = 0;
+        clearanceLanded[index] = true;
+        landingClearances[index] = ship.NetworkObjectId;
     }
 
     private void Update()
@@ -514,7 +524,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         return now >= deadline;
     }
 
-    public bool TrySpawn(int index, string playerId, out string message)
+    public bool TrySpawn(int index, string playerId, ulong playerNetworkId, out string message)
     {
         message = "Could not spawn vehicle. Check the host log.";
         string[] assets = starport ? StarshipAssets : VehicleAssets;
@@ -523,9 +533,9 @@ public sealed class GarageTerminal : NetworkBehaviour
             Debug.LogError("Invalid garage spawn request.", this);
             return false;
         }
-        if (starport && string.IsNullOrWhiteSpace(playerId))
+        if (starport && (string.IsNullOrWhiteSpace(playerId) || clearanceShips == null))
         {
-            Debug.LogError("Cannot spawn a starship without a player ID.", this);
+            Debug.LogError("Cannot spawn a starship without a player ID and initialized landing clearances.", this);
             return false;
         }
         if (vehiclePrefab == null)
@@ -542,6 +552,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         }
         Vector3 size = asset.dimensions.ToVector3Int();
         Vector3 position;
+        int padIndex = -1;
         if (starport)
         {
             if (starportEnvironment == null || !starportEnvironment.IsReady)
@@ -551,7 +562,7 @@ public sealed class GarageTerminal : NetworkBehaviour
                 return false;
             }
             if (!starportEnvironment.TryFindSpawnPosition(assetId, asset.dimensions.ToVector3Int(),
-                out position, out message))
+                out padIndex, out position, out message))
                 return false;
         }
         else
@@ -584,7 +595,11 @@ public sealed class GarageTerminal : NetworkBehaviour
         catch (UnauthorizedAccessException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
         catch (InvalidDataException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
         catch (ArgumentException e) { Debug.LogError($"Could not save spawned vehicle: {e.Message}", this); vehicle.NetworkObject.Despawn(); return false; }
-        if (starport) vehicle.SetStoredShipOwner(playerId);
+        if (starport)
+        {
+            vehicle.SetStoredShipOwner(playerId);
+            AssignLandedClearance(padIndex, vehicle, playerNetworkId);
+        }
         message = starport ? $"{asset.name} spawned on {message}." : $"{asset.name} spawned.";
         return true;
     }

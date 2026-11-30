@@ -187,9 +187,10 @@ public sealed class StarportEnvironment : MonoBehaviour
         return true;
     }
 
-    public bool TryFindSpawnPosition(string assetId, Vector3Int dimensions, out Vector3 position, out string message)
+    public bool TryFindSpawnPosition(string assetId, Vector3Int dimensions, out int padIndex,
+        out Vector3 position, out string message)
     {
-        return TryFindAvailablePad(assetId, dimensions, null, null, -1, out _, out position, out message);
+        return TryFindAvailablePad(assetId, dimensions, null, null, -1, out padIndex, out position, out message);
     }
 
     internal bool TryFindClearancePad(Vehicle ship, Transform rider, out int padIndex, out string message)

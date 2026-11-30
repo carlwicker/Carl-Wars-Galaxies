@@ -242,6 +242,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (GUILayout.Button("Request starport landing pad"))
         {
             communicationsStatus = "Contacting starport...";
+            communicationsOpen = false;
             RequestLandingClearanceServerRpc(false);
         }
         if (TryGetRiddenVehicle(out Vehicle ship)
@@ -250,6 +251,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
             && GUILayout.Button("Request a different landing pad"))
         {
             communicationsStatus = "Contacting starport...";
+            communicationsOpen = false;
             RequestLandingClearanceServerRpc(true);
         }
         if (GUILayout.Button("Close")) communicationsOpen = false;

@@ -1613,7 +1613,7 @@ public sealed class Vehicle : NetworkBehaviour
         }
 
         warningLightMaterial = new Material(material.shader)
-            { color = isDestroyer ? Color.white : new Color(1f, 0.24f, 0.01f) };
+            { color = isStarship ? Color.white : new Color(1f, 0.24f, 0.01f) };
         warningLightMaterial.EnableKeyword("_EMISSION");
         warningLightMaterial.SetColor("_EmissionColor", Color.black);
         string lightName = isStarship ? "Navigation Light" : "Warning Light";
@@ -1670,7 +1670,7 @@ public sealed class Vehicle : NetworkBehaviour
 
             Light glow = lamp.AddComponent<Light>();
             glow.type = LightType.Point;
-            glow.color = isDestroyer ? Color.white : new Color(1f, 0.22f, 0.015f);
+            glow.color = isStarship ? Color.white : new Color(1f, 0.22f, 0.015f);
             glow.range = isDestroyer ? 5f : 2f;
             glow.intensity = 3f;
             glow.shadows = LightShadows.None;
@@ -1694,7 +1694,7 @@ public sealed class Vehicle : NetworkBehaviour
 
         warningLightsLit = lit;
         warningLightMaterial.SetColor("_EmissionColor",
-            lit ? (isDestroyer ? Color.white * 12f : new Color(12f, 3.2f, 0.08f)) : Color.black);
+            lit ? (isStarship ? Color.white * 12f : new Color(12f, 3.2f, 0.08f)) : Color.black);
         foreach (Light glow in warningLampLights)
             if (glow != null) glow.enabled = lit;
     }

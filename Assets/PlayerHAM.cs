@@ -34,6 +34,10 @@ public sealed class PlayerHAM : NetworkBehaviour
     public float Health => health.Value;
     public float Action => action.Value;
     public float Mind => mind.Value;
+    internal static Rect RespawnButton => new Rect(UIDragManager.LockButton.x,
+        UIDragManager.LockButton.y - 26f, UIDragManager.LockButton.width, 22f);
+    private static Rect CompactPanel => UIDragManager.GetRect("player-ham",
+        new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight), CompactBarGroupHeight);
     internal bool IsInCombat => IsSpawned && NetworkManager != null && NetworkManager.IsListening
         && NetworkManager.ServerTime.Time < combatUntil.Value;
 
@@ -157,8 +161,7 @@ public sealed class PlayerHAM : NetworkBehaviour
         if (!IsSpawned) return;
         if (IsOwner)
         {
-            Rect panel = UIDragManager.GetRect("player-ham",
-                new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight + 26f), CompactBarGroupHeight);
+            Rect panel = CompactPanel;
             float left = panel.x;
             float top = panel.y;
             DrawPool(left, top, health.Value, new Color(0.82f, 0.16f, 0.14f),
@@ -167,7 +170,7 @@ public sealed class PlayerHAM : NetworkBehaviour
                 $"A {action.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
             DrawPool(left, top + 2f * (CompactBarHeight + CompactBarSpacing), mind.Value, new Color(0.2f, 0.48f, 0.9f),
                 $"M {mind.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
-            if (GUI.Button(new Rect(left, top + CompactBarGroupHeight + 3f, CompactBarWidth, 22f), "Respawn"))
+            if (GUI.Button(RespawnButton, "Respawn"))
                 RequestRespawnServerRpc();
         }
         if (!IsInCombat && !(IsOwner && overheadBarsVisible)) return;
@@ -185,9 +188,7 @@ public sealed class PlayerHAM : NetworkBehaviour
 
     internal bool IsPointerOverHud(Vector2 position)
     {
-        return IsOwner && UIDragManager.GetRect("player-ham",
-            new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight + 26f), CompactBarGroupHeight)
-            .Contains(position);
+        return IsOwner && (CompactPanel.Contains(position) || RespawnButton.Contains(position));
     }
 
     [ServerRpc]

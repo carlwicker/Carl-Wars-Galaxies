@@ -211,8 +211,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
         pistolRangeIndicator.useWorldSpace = true;
         pistolRangeIndicator.loop = true;
         pistolRangeIndicator.positionCount = PistolCircleSegments;
-        pistolRangeIndicator.startWidth = 0.2f;
-        pistolRangeIndicator.endWidth = 0.2f;
+        pistolRangeIndicator.startWidth = 0.05f;
+        pistolRangeIndicator.endWidth = 0.05f;
         pistolRangeIndicator.startColor = Color.green;
         pistolRangeIndicator.endColor = Color.green;
         pistolRangeIndicator.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

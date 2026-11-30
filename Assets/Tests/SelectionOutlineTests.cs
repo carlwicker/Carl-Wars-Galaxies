@@ -123,6 +123,8 @@ public class SelectionOutlineTests
             Assert.That(ring.loop, Is.True);
             Assert.That(ring.startColor, Is.EqualTo(Color.green));
             Assert.That(ring.endColor, Is.EqualTo(Color.green));
+            Assert.That(ring.startWidth, Is.InRange(0.001f, 0.05f));
+            Assert.That(ring.endWidth, Is.EqualTo(ring.startWidth));
             for (int i = 0; i < ring.positionCount; i++)
             {
                 Vector3 point = ring.GetPosition(i);

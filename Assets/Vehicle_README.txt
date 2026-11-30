@@ -22,8 +22,10 @@ larger on every side than the matching ship: Scout 14 x 18 m, Freighter 18 x
 22 m, Interceptor 15 x 17 m and Destroyer 30 x 90 m. Spawn a ship at the
 starport terminal; it uses an available matching pad. A ship above a pad or an
 obstacle on it blocks spawning there; the terminal reports when all three are
-blocked. A starship's rechargeable cubes charge only while it is stationary,
-landed and fits within its own currently authorized starport pad.
+blocked. A newly spawned ship receives clearance for its pad, whose corner
+lights flash yellow while it remains landed. A starship's rechargeable cubes
+charge only while it is stationary, landed and fits within its own currently
+authorized starport pad.
 Each pad has a Ship Storage terminal with a light cube and nameplate above it.
 To store your landed, unoccupied starship, switch off its power, headlights,
 and navigation lights, then select and click the terminal within the action circle. Newly
@@ -43,11 +45,12 @@ ends when the unauthorized ship leaves. Ship power and pilot occupancy do not
 affect the lights.
 Unused starport pad lights continuously flash white.
 While piloting a starship, press C or select Communications to request a pad
-from the nearest starport at any distance. An available matching pad is reserved
-and its corner landing lights flash green for everyone until the cleared ship
-lands, then flash yellow while it remains landed. The lights return to green
-if it takes off, unless a ground vehicle or unauthorized ship is on or above
-the pad, which always makes them flash red.
+from the nearest starport at any distance. The communications menu closes when
+you request a pad, and the response appears on screen. An available matching
+pad is reserved and its corner landing lights flash green for everyone until
+the cleared ship lands, then flash yellow while it remains landed. The lights
+return to green if it takes off, unless a ground vehicle or unauthorized ship
+is on or above the pad, which always makes them flash red.
 Once the current pilot has requested a pad and been assigned one, Request a
 different landing pad becomes available. A new pilot must first request the
 ship's existing clearance before changing it. If no alternative is available,
@@ -90,10 +93,11 @@ click it again within the action circle, and choose Free Power Cube. Each
 action adds one cube to your inventory; an available slot or stack is required.
 Choose Rechargeable at the same machine for a rechargeable power cube.
 
-The glowing blue 50 x 20 garage tile, with rising blue particles, is southeast
-of the starting area. Select and click the adjacent Vehicle Garage terminal to
-spawn a shared vehicle; clear the
-center of the tile first. New powered vehicles start with an engine cube and a
+Blue 15 x 25 m vehicle recharge tiles are southeast of the starting area and at
+the starport. Delivery missions also provide 15 x 25 m recharge tiles; each has
+5 m clearance on every side of an aligned HM-77. Select and click the adjacent
+Vehicle Garage terminal to spawn a shared vehicle; clear the center of the tile
+first. New powered vehicles start with an engine cube and a
 fully charged rechargeable power cube in every power slot. The unpowered HM-77
 has no accessible engine or power slots and receives no cubes.
 Vehicles are saved by the host alongside the original scene vehicles; restored
@@ -137,6 +141,8 @@ while riding to toggle the forward headlights, even when the vehicle is off.
 Each cube projects a beam up to 100 meters and other players see the same state.
 Headlights remain in their current state when you dismount, but
 reset when the vehicle is loaded again. On foot, L controls the player light.
+All player starships have flashing white navigation lights, controlled from the
+vehicle menu or the rider controls independently of ship power.
 Use the HT-77 Heavy Transport vehicle menu to toggle its flashing amber warning lights. Lamps
 are mounted at the rear, top, and sides of both the HT-77 and HM-77. The HM-77
 warning lights flash only while it is connected to an HT-77 with warning lights

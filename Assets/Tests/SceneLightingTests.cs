@@ -233,6 +233,101 @@ public class SceneLightingTests
     }
 
     [UnityTest]
+    public IEnumerator StarportVehicleGarageProvidesClearRechargeAndSpawnArea()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        GameObject vehicle = new GameObject("Recharge footprint test");
+        try
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            GameObject garage = Array.Find(roots, item => item.name == "Starport Vehicle Garage");
+            GameObject originalGarage = Array.Find(roots, item => item.name == "Vehicle Garage");
+            GameObject starport = Array.Find(roots, item => item.name == "Starport");
+            GameObject ground = Array.Find(roots, item => item.name == "Ground Plane");
+            Assert.That(garage, Is.Not.Null);
+            Assert.That(originalGarage, Is.Not.Null);
+            Assert.That(starport, Is.Not.Null);
+            Assert.That(ground, Is.Not.Null);
+
+            Type garageType = Type.GetType("GarageTerminal, Assembly-CSharp");
+            Component terminal = garage.GetComponent(garageType);
+            BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            Assert.That(garageType.GetField("vehiclePrefab", fields).GetValue(terminal), Is.Not.Null);
+            Assert.That(garageType.GetField("restoreSavedVehicles", fields).GetValue(terminal), Is.False);
+            Assert.That(garageType.GetField("restoreSavedVehicles", fields)
+                .GetValue(originalGarage.GetComponent(garageType)), Is.True);
+            Assert.That(garage.transform.Find("Delivery Mission Terminal"), Is.Null);
+            Assert.That(garage.transform.Find("Vehicle spawn terminal"), Is.Not.Null);
+            Vector3 terminalPosition = (Vector3)garageType.GetProperty("TerminalPosition").GetValue(terminal);
+            Assert.That((bool)garageType.GetMethod("CanInteract").Invoke(terminal, new object[] { terminalPosition }), Is.True);
+
+            Transform tile = garage.transform.Find("Blue garage tile");
+            Assert.That(tile, Is.Not.Null);
+            Bounds bounds = tile.GetComponent<Renderer>().bounds;
+            Assert.That(bounds.size.x, Is.EqualTo(15f).Within(0.01f));
+            Assert.That(bounds.size.z, Is.EqualTo(25f).Within(0.01f));
+            Bounds originalBounds = originalGarage.transform.Find("Blue garage tile").GetComponent<Renderer>().bounds;
+            Assert.That(originalBounds.size.x, Is.EqualTo(bounds.size.x).Within(0.01f));
+            Assert.That(originalBounds.size.z, Is.EqualTo(bounds.size.z).Within(0.01f));
+            Type loaderType = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
+            MethodInfo getAsset = loaderType.GetMethod("TryGetVehicleAsset");
+            foreach (string id in (string[])garageType.GetField("VehicleAssets").GetValue(null))
+            {
+                object[] args = { id, null };
+                Assert.That((bool)getAsset.Invoke(null, args), Is.True, id);
+                object dimensions = args[1].GetType().GetField("dimensions").GetValue(args[1]);
+                int width = (int)dimensions.GetType().GetField("width").GetValue(dimensions);
+                int length = (int)dimensions.GetType().GetField("length").GetValue(dimensions);
+                Assert.That((bounds.size.x - width) * 0.5f, Is.GreaterThanOrEqualTo(4.99f), id);
+                Assert.That((bounds.size.z - length) * 0.5f, Is.GreaterThanOrEqualTo(4.99f), id);
+            }
+            Rect footprint = Rect.MinMaxRect(bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z);
+            foreach (string asset in new[] { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" })
+            for (int i = 1; i <= 3; i++)
+            {
+                Bounds pad = starport.transform.Find($"{asset} Landing Pad {i}").GetComponent<Renderer>().bounds;
+                Assert.That(footprint.Overlaps(Rect.MinMaxRect(pad.min.x, pad.min.z, pad.max.x, pad.max.z)), Is.False);
+            }
+
+            Assert.That(ground.GetComponent<Collider>().Raycast(
+                new Ray(garage.transform.position + Vector3.up * 100f, Vector3.down), out RaycastHit hit, 200f), Is.True);
+            vehicle.transform.position = hit.point;
+            MethodInfo contains = garageType.GetMethod("ContainsVehicle");
+            Vector3Int largest = new Vector3Int(5, 5, 15);
+            foreach (Vector3 direction in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+            {
+                vehicle.transform.position = hit.point + direction * 5f;
+                Assert.That((bool)contains.Invoke(terminal, new object[] { vehicle.transform, largest }), Is.True);
+                vehicle.transform.position = hit.point + direction * 5.01f;
+                Assert.That((bool)contains.Invoke(terminal, new object[] { vehicle.transform, largest }), Is.False);
+            }
+
+            Physics.SyncTransforms();
+            foreach (Collider obstacle in Physics.OverlapBox(hit.point + Vector3.up * 2.5f,
+                new Vector3(2.5f, 2.5f, 7.5f), Quaternion.identity,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                Assert.That(obstacle, Is.EqualTo(ground.GetComponent<Collider>()), obstacle.name);
+
+            vehicle.transform.position = hit.point;
+            Type vehicleType = Type.GetType("Vehicle, Assembly-CSharp");
+            Component groundVehicle = vehicle.AddComponent(vehicleType);
+            MethodInfo apply = loaderType.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) });
+            MethodInfo canRecharge = vehicleType.GetMethod("CanRechargeAt", fields);
+            apply.Invoke(null, new object[] { groundVehicle, "m68" });
+            Assert.That((bool)canRecharge.Invoke(groundVehicle, new[] { terminal }), Is.True);
+            apply.Invoke(null, new object[] { groundVehicle, "starship_scout" });
+            Assert.That((bool)canRecharge.Invoke(groundVehicle, new[] { terminal }), Is.False);
+        }
+        finally
+        {
+            Object.Destroy(vehicle);
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator StarportStrobesWarnForVehiclesAndShipsWithoutClearance()
     {
         yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
@@ -663,9 +758,10 @@ public class SceneLightingTests
             AssertPadLights(first, true, Color.green);
 
             MethodInfo find = environmentType.GetMethod("TryFindSpawnPosition");
-            object[] args = { "starship_scout", new Vector3Int(4, 2, 8), Vector3.zero, null };
+            object[] args = { "starship_scout", new Vector3Int(4, 2, 8), -1, Vector3.zero, null };
             Assert.That((bool)find.Invoke(environment, args), Is.True);
-            Assert.That((string)args[3], Is.EqualTo("landing pad 2"));
+            Assert.That((int)args[2], Is.EqualTo(1));
+            Assert.That((string)args[4], Is.EqualTo("landing pad 2"));
             item.SetValue(reservations, 101UL, new object[] { 1 });
             item.SetValue(reservations, 102UL, new object[] { 2 });
             Assert.That((bool)find.Invoke(environment, args), Is.False);
@@ -675,7 +771,8 @@ public class SceneLightingTests
             Assert.That(first.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
             AssertPadLights(first, true);
             Assert.That((bool)find.Invoke(environment, args), Is.True);
-            Assert.That((string)args[3], Is.EqualTo("landing pad 1"));
+            Assert.That((int)args[2], Is.EqualTo(0));
+            Assert.That((string)args[4], Is.EqualTo("landing pad 1"));
         }
         finally
         {
@@ -701,9 +798,10 @@ public class SceneLightingTests
             var positions = new System.Collections.Generic.List<Vector3>();
             for (int i = 0; i < 3; i++)
             {
-                object[] args = { "starship_scout", new Vector3Int(4, 2, 8), Vector3.zero, null };
-                Assert.That((bool)find.Invoke(environment, args), Is.True, args[3] as string);
-                Vector3 position = (Vector3)args[2];
+                object[] args = { "starship_scout", new Vector3Int(4, 2, 8), -1, Vector3.zero, null };
+                Assert.That((bool)find.Invoke(environment, args), Is.True, args[4] as string);
+                Assert.That((int)args[2], Is.EqualTo(i));
+                Vector3 position = (Vector3)args[3];
                 Assert.That(positions.Contains(position), Is.False);
                 positions.Add(position);
                 GameObject blocker = new GameObject("Occupied pad test");
@@ -711,11 +809,11 @@ public class SceneLightingTests
                 blocker.transform.position = position + Vector3.up;
                 blocker.AddComponent<BoxCollider>();
             }
-            object[] blocked = { "starship_scout", new Vector3Int(4, 2, 8), Vector3.zero, null };
+            object[] blocked = { "starship_scout", new Vector3Int(4, 2, 8), -1, Vector3.zero, null };
             Assert.That((bool)find.Invoke(environment, blocked), Is.False);
-            Assert.That(blocked[3], Does.Contain("occupied or blocked"));
-            object[] other = { "starship_freighter", new Vector3Int(8, 3, 12), Vector3.zero, null };
-            Assert.That((bool)find.Invoke(environment, other), Is.True, other[3] as string);
+            Assert.That(blocked[4], Does.Contain("occupied or blocked"));
+            object[] other = { "starship_freighter", new Vector3Int(8, 3, 12), -1, Vector3.zero, null };
+            Assert.That((bool)find.Invoke(environment, other), Is.True, other[4] as string);
         }
         finally
         {
@@ -739,6 +837,7 @@ public class SceneLightingTests
                 ("Power Cube Terminal", "Power cube terminal body", "Power cube terminal light cube", "Power cube terminal nameplate"),
                 ("Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube", "Vehicle spawn terminal/Garage terminal nameplate"),
                 ("Vehicle Garage", "Delivery Mission Terminal", "Mission terminal light cube", "Delivery Mission Terminal/Mission terminal nameplate"),
+                ("Starport Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube", "Vehicle spawn terminal/Garage terminal nameplate"),
                 ("Starport", "Starship spawn terminal", "Starport terminal light cube", "Starship spawn terminal/Garage terminal nameplate"),
                 ("North Shuttleport", "North Shuttleport Ticket Terminal", "Shuttle terminal light cube", "North Shuttleport Ticket Terminal/Shuttle Ticket Terminal Nameplate"),
                 ("South Shuttleport", "South Shuttleport Ticket Terminal", "Shuttle terminal light cube", "South Shuttleport Ticket Terminal/Shuttle Ticket Terminal Nameplate")
