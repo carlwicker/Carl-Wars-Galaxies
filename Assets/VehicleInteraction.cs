@@ -212,11 +212,9 @@ public sealed class VehicleInteraction : NetworkBehaviour
             }
             GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
                 riddenVehicle.IsOn && riddenVehicle.IsStarship
-                    ? "W/S drive, A/D steer, Shift up, Ctrl down, F exit on ground, I cargo, T power"
-                    : riddenVehicle.IsOn ? "Driving: W forward, S reverse, A/D steer, I inventory, T power, L lights, F dismount"
+                    ? "W/S drive, A/D steer, Q/E turn, Shift up, Ctrl down, F exit on ground, I cargo, T power"
+                    : riddenVehicle.IsOn ? "Driving: W forward, S reverse, A/D steer, Q/E turn, I inventory, T power, L lights, F dismount"
                     : "Vehicle off: I inventory, T power, L lights, F dismount");
-            GUI.Box(new Rect(670f, Screen.height - 72f, 50f, 28f),
-                playerMovement != null && playerMovement.IsReverseGear ? "REV" : "FWD");
         }
         if (communicationsOpen) DrawCommunications();
         if (Time.unscaledTime < statusUntil)

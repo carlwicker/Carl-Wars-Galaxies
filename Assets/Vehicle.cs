@@ -2157,6 +2157,9 @@ public sealed class Vehicle : NetworkBehaviour
 
     public bool TryGetFlightGroundHeight(Vector3 position, out float height)
     {
+        StarportEnvironment starport = FindAnyObjectByType<StarportEnvironment>();
+        if (starport != null && starport.TryGetPadSurfaceHeight(position, out height))
+            return true;
         UnevenGround terrain = FindAnyObjectByType<UnevenGround>();
         Collider ground = terrain != null ? terrain.GetComponent<Collider>() : null;
         if (ground != null)

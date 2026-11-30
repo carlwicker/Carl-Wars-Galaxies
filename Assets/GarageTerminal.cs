@@ -27,6 +27,14 @@ public sealed class GarageTerminal : NetworkBehaviour
         }
         return names;
     }
+
+    public static string GetAssetName(string assetId)
+    {
+        if (VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
+            && !string.IsNullOrWhiteSpace(asset.name))
+            return asset.name;
+        return "Unknown ship";
+    }
     public float Width => 50f;
     private float Length => 20f;
     [SerializeField] private GameObject vehiclePrefab;

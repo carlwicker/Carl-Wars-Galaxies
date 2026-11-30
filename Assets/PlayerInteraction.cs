@@ -599,8 +599,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (selectedPadTerminal == null || selectedPadTerminal.Garage == null) return;
         GarageTerminal garage = selectedPadTerminal.Garage;
         int pad = selectedPadTerminal.PadIndex;
+        string shipTypeName = GarageTerminal.GetAssetName(garage.PadAssetId(pad));
         GUILayout.BeginArea(PadPanel, GUI.skin.box);
-        GUILayout.Label($"Ship Storage - {garage.PadAssetId(pad)}");
+        GUILayout.Label($"Ship Storage - {shipTypeName}");
         GUILayout.Label("Store your landed, unoccupied ship or recall one to this empty pad.");
         if (inventory != null && GUILayout.Button("Store landed starship"))
         {
@@ -614,14 +615,19 @@ public sealed class PlayerInteraction : NetworkBehaviour
         else if (storedShips == null) GUILayout.Label("Loading...");
         else if (storedShips.Length == 0) GUILayout.Label("No matching stored ships.");
         else
-            foreach (FixedString64Bytes id in storedShips)
-                if (inventory != null && GUILayout.Button($"Recall {id}"))
+        {
+            for (int i = 0; i < storedShips.Length; i++)
+            {
+                FixedString64Bytes id = storedShips[i];
+                if (inventory != null && GUILayout.Button($"Recall {shipTypeName} #{i + 1}"))
                 {
                     storedShips = null;
                     storedShipsLoadFailed = false;
                     inventory.RequestRecallPadShip(garage, pad, id);
                     break;
                 }
+            }
+        }
         GUILayout.EndScrollView();
         if (GUILayout.Button("Close")) padTerminalOpen = false;
         GUILayout.EndArea();

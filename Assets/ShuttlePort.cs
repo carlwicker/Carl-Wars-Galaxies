@@ -29,6 +29,8 @@ public sealed class ShuttlePort : NetworkBehaviour
     public int PortIndex => portIndex;
     public string PortName => portName;
     public Vector3 TerminalPosition => transform.TransformPoint(0f, 0f, -18f);
+    internal static Rect GroundFootprint => Rect.MinMaxRect(-TileSize * 0.5f, -20f,
+        TileSize * 0.5f, TileSize * 0.5f);
 
     public bool CanInteract(Vector3 position)
     {
@@ -208,7 +210,7 @@ public sealed class ShuttlePort : NetworkBehaviour
                 continue;
             }
             landingStrobes[index] = CreateLandingStrobe(transform,
-                new Vector3(position.x, height, position.z), strobeMaterial, index + 1);
+                new Vector3(position.x, height + 0.125f, position.z), strobeMaterial, index + 1);
             index++;
         }
     }
@@ -225,8 +227,12 @@ public sealed class ShuttlePort : NetworkBehaviour
         GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cube.name = $"Landing Strobe {index}";
         cube.transform.SetParent(parent, false);
-        cube.transform.position = groundPosition + Vector3.up * 0.38f;
-        cube.transform.localScale = Vector3.one * LandingStrobeSize;
+        cube.transform.position = groundPosition;
+        Vector3 worldParentScale = parent.lossyScale;
+        cube.transform.localScale = new Vector3(
+            worldParentScale.x > 0f ? 0.25f / worldParentScale.x : 0.25f,
+            worldParentScale.y > 0f ? 0.25f / worldParentScale.y : 0.25f,
+            worldParentScale.z > 0f ? 0.25f / worldParentScale.z : 0.25f);
         Collider cubeCollider = cube.GetComponent<Collider>();
         cubeCollider.enabled = false;
         Destroy(cubeCollider);

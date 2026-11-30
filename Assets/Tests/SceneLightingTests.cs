@@ -10,6 +10,57 @@ using Object = UnityEngine.Object;
 
 public class SceneLightingTests
 {
+    [UnityTest]
+    public IEnumerator GroundIsFlatAcrossStarportAndShuttleportFootprints()
+    {
+        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        try
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            GameObject ground = Array.Find(roots, item => item.name == "Ground Plane");
+            Assert.That(ground, Is.Not.Null);
+            Collider terrain = ground.GetComponent<Collider>();
+            Assert.That(terrain, Is.Not.Null);
+            float expectedHeight = ground.transform.TransformPoint(Vector3.zero).y;
+            var areas = new[]
+            {
+                (name: "Starport", bounds: Rect.MinMaxRect(-58f, -54f, 58f, 73f)),
+                (name: "North Shuttleport", bounds: Rect.MinMaxRect(-8.5f, -20f, 8.5f, 8.5f)),
+                (name: "South Shuttleport", bounds: Rect.MinMaxRect(-8.5f, -20f, 8.5f, 8.5f))
+            };
+            foreach (var area in areas)
+            {
+                GameObject port = Array.Find(roots, item => item.name == area.name);
+                Assert.That(port, Is.Not.Null);
+                for (int x = 0; x <= 10; x++)
+                for (int z = 0; z <= 10; z++)
+                {
+                    Vector3 point = port.transform.TransformPoint(
+                        Mathf.Lerp(area.bounds.xMin, area.bounds.xMax, x / 10f), 0f,
+                        Mathf.Lerp(area.bounds.yMin, area.bounds.yMax, z / 10f));
+                    Assert.That(terrain.Raycast(new Ray(point + Vector3.up * 100f, Vector3.down),
+                        out RaycastHit hit, 200f), Is.True, area.name);
+                    Assert.That(hit.point.y, Is.EqualTo(expectedHeight).Within(0.001f), area.name);
+                }
+            }
+
+            bool unevenOutsidePorts = false;
+            for (int x = 150; x <= 250 && !unevenOutsidePorts; x += 10)
+            {
+                Vector3 point = new Vector3(x, expectedHeight + 100f, -320f);
+                Assert.That(terrain.Raycast(new Ray(point, Vector3.down), out RaycastHit hit, 200f), Is.True);
+                unevenOutsidePorts |= Mathf.Abs(hit.point.y - expectedHeight) > 0.01f;
+            }
+            Assert.That(unevenOutsidePorts, Is.True);
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
     [Test]
     public void CharacterProfileRoundTripsAndTruncatesUtf8Safely()
     {
@@ -56,7 +107,7 @@ public class SceneLightingTests
             Transform standardTerminal = starport.transform.Find("Starship spawn terminal");
             Assert.That(standardTerminal, Is.Not.Null);
             string[] ids = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
-            Vector2[] sizes = { new Vector2(14f, 18f), new Vector2(18f, 22f), new Vector2(15f, 17f), new Vector2(30f, 90f) };
+            Vector2[] sizes = { new Vector2(4f, 8f), new Vector2(8f, 12f), new Vector2(5f, 7f), new Vector2(20f, 80f) };
             var footprints = new System.Collections.Generic.List<Rect>();
             for (int i = 0; i < ids.Length; i++)
             for (int number = 1; number <= 3; number++)
@@ -64,9 +115,13 @@ public class SceneLightingTests
                 Transform pad = starport.transform.Find($"{ids[i]} Landing Pad {number}");
                 Assert.That(pad, Is.Not.Null);
                 Bounds bounds = pad.GetComponent<MeshFilter>().sharedMesh.bounds;
-                Assert.That(bounds.size.x, Is.EqualTo(sizes[i].x).Within(0.01f));
-                Assert.That(bounds.size.z, Is.EqualTo(sizes[i].y).Within(0.01f));
-                Rect footprint = new Rect(bounds.min.x, bounds.min.z, bounds.size.x, bounds.size.z);
+                Vector3 scaledSize = Vector3.Scale(bounds.size, pad.lossyScale);
+                Assert.That(scaledSize.x, Is.EqualTo(sizes[i].x).Within(0.01f));
+                Assert.That(scaledSize.y, Is.EqualTo(0.25f).Within(0.01f));
+                Assert.That(scaledSize.z, Is.EqualTo(sizes[i].y).Within(0.01f));
+                Vector3 worldCenter = pad.TransformPoint(bounds.center);
+                Rect footprint = new Rect(worldCenter.x - scaledSize.x * 0.5f,
+                    worldCenter.z - scaledSize.z * 0.5f, scaledSize.x, scaledSize.z);
                 foreach (Rect other in footprints) Assert.That(footprint.Overlaps(other), Is.False);
                 footprints.Add(footprint);
                 Assert.That(pad.childCount, Is.EqualTo(4));

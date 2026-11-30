@@ -8,9 +8,9 @@ public sealed class StarportEnvironment : MonoBehaviour
 {
     internal const int PadsPerShip = 3;
     private const int NpcCount = 4;
-    private const float Clearance = 5f;
     private const float PadGap = 5f;
     private const float FirstRowStart = -49f;
+    private const float PadSurfaceHeight = 0.25f;
 
     private sealed class LandingPad
     {
@@ -19,6 +19,7 @@ public sealed class StarportEnvironment : MonoBehaviour
         public Vector3 Center;
         public float Width;
         public float Length;
+        public float SurfaceHeight;
         public GameObject Tile;
         public PadTerminalMarker Terminal;
         public GameObject TerminalLight;
@@ -43,6 +44,28 @@ public sealed class StarportEnvironment : MonoBehaviour
     private GarageTerminal terminal;
 
     public bool IsReady { get; private set; }
+
+    internal static bool TryGetGroundFootprint(out Rect footprint)
+    {
+        float halfWidth = 58f;
+        float end = FirstRowStart;
+        foreach (string assetId in GarageTerminal.StarshipAssets)
+        {
+            if (!VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
+                || !asset.isStarship || asset.dimensions == null
+                || asset.dimensions.width <= 0 || asset.dimensions.length <= 0)
+            {
+                Debug.LogError($"Cannot determine starport footprint for invalid starship '{assetId}'.");
+                footprint = default;
+                return false;
+            }
+            halfWidth = Mathf.Max(halfWidth, asset.dimensions.width * 1.5f + PadGap + 3f);
+            if (end != FirstRowStart) end += PadGap;
+            end += asset.dimensions.length;
+        }
+        footprint = Rect.MinMaxRect(-halfWidth, -54f, halfWidth, Mathf.Max(35f, end + 2f));
+        return true;
+    }
 
     public void Initialize(Collider terrain)
     {
@@ -89,8 +112,8 @@ public sealed class StarportEnvironment : MonoBehaviour
                 return false;
             }
 
-            float width = asset.dimensions.width + 2f * Clearance;
-            float length = asset.dimensions.length + 2f * Clearance;
+            float width = asset.dimensions.width;
+            float length = asset.dimensions.length;
             float centerZ = row == 0 ? FirstRowStart + length * 0.5f : previousEnd + PadGap + length * 0.5f;
             previousEnd = centerZ + length * 0.5f;
             for (int column = 0; column < PadsPerShip; column++)
@@ -150,48 +173,28 @@ public sealed class StarportEnvironment : MonoBehaviour
 
     private bool CreateLandingPad(LandingPad pad, int number)
     {
-        GameObject tile = new GameObject($"{pad.AssetId} Landing Pad {number}");
+        if (!TryGroundPosition(transform.TransformPoint(pad.Center), out Vector3 padGrounded))
+        {
+            Debug.LogError($"Landing pad {pad.AssetId} {number} cannot find terrain at its center.", this);
+            return false;
+        }
+
+        GameObject tile = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        tile.name = $"{pad.AssetId} Landing Pad {number}";
         pad.Tile = tile;
         tile.layer = 2;
         tile.transform.SetParent(transform, false);
-        MeshFilter filter = tile.AddComponent<MeshFilter>();
-        MeshRenderer renderer = tile.AddComponent<MeshRenderer>();
-        int columns = Mathf.CeilToInt(pad.Width * 2f);
-        int rows = Mathf.CeilToInt(pad.Length * 2f);
-        Vector3[] vertices = new Vector3[(columns + 1) * (rows + 1)];
-        int[] triangles = new int[columns * rows * 6];
-        for (int z = 0; z <= rows; z++)
-        for (int x = 0; x <= columns; x++)
-        {
-            Vector3 local = pad.Center + new Vector3(-pad.Width * 0.5f + pad.Width * x / columns, 0f,
-                -pad.Length * 0.5f + pad.Length * z / rows);
-            if (!TryGroundPosition(transform.TransformPoint(local), out Vector3 grounded))
-            {
-                Debug.LogError($"Landing pad {pad.AssetId} {number} extends beyond the terrain.", this);
-                return false;
-            }
-            vertices[z * (columns + 1) + x] = transform.InverseTransformPoint(grounded + Vector3.up * 0.08f);
-        }
-        int index = 0;
-        for (int z = 0; z < rows; z++)
-        for (int x = 0; x < columns; x++)
-        {
-            int a = z * (columns + 1) + x;
-            int b = a + columns + 1;
-            triangles[index++] = a; triangles[index++] = b; triangles[index++] = a + 1;
-            triangles[index++] = a + 1; triangles[index++] = b; triangles[index++] = b + 1;
-        }
-        pad.Mesh = new Mesh { name = $"{pad.AssetId} Landing Pad Mesh" };
-        pad.Mesh.vertices = vertices;
-        pad.Mesh.triangles = triangles;
-        pad.Mesh.RecalculateNormals();
-        filter.sharedMesh = pad.Mesh;
-        renderer.sharedMaterial = padMaterial;
+        pad.SurfaceHeight = padGrounded.y + PadSurfaceHeight;
+        tile.transform.position = padGrounded + Vector3.up * PadSurfaceHeight * 0.5f;
+        tile.transform.localScale = new Vector3(pad.Width, PadSurfaceHeight, pad.Length);
+        tile.transform.localRotation = Quaternion.identity;
+        tile.GetComponent<Renderer>().sharedMaterial = padMaterial;
+        pad.Mesh = null;
 
         pad.StrobeMaterial = ShuttlePort.CreateStrobeMaterial();
         if (pad.StrobeMaterial == null) return false;
-        index = 0;
-        float inset = ShuttlePort.LandingStrobeSize * 0.5f;
+        int index = 0;
+        float inset = 0.125f;
         for (int x = -1; x <= 1; x += 2)
         for (int z = -1; z <= 1; z += 2)
         {
@@ -202,7 +205,8 @@ public sealed class StarportEnvironment : MonoBehaviour
                 Debug.LogError($"Cannot place landing strobe on {pad.AssetId} pad {number}.", this);
                 return false;
             }
-            pad.Strobes[index] = ShuttlePort.CreateLandingStrobe(tile.transform, grounded,
+            pad.Strobes[index] = ShuttlePort.CreateLandingStrobe(tile.transform,
+                grounded + Vector3.up * (PadSurfaceHeight + 0.125f),
                 pad.StrobeMaterial, index + 1);
             index++;
         }
@@ -274,6 +278,7 @@ public sealed class StarportEnvironment : MonoBehaviour
             foreach (Collider obstacle in obstacles)
             {
                 if (obstacle == ground
+                    || obstacle.transform.IsChildOf(pad.Tile.transform)
                     || (requestingShip != null && obstacle.transform.IsChildOf(requestingShip.transform))
                     || (rider != null && obstacle.transform.IsChildOf(rider))) continue;
                 occupied = true;
@@ -281,7 +286,7 @@ public sealed class StarportEnvironment : MonoBehaviour
             }
             if (occupied) continue;
             padIndex = i;
-            position = grounded;
+            position = grounded + Vector3.up * PadSurfaceHeight;
             message = $"landing pad {pad.Number}";
             return true;
         }
@@ -326,8 +331,8 @@ public sealed class StarportEnvironment : MonoBehaviour
 
     internal bool ContainsVehicleOnPad(int index, Transform vehicle, Vector3Int dimensions)
     {
-        if (!IsReady || index < 0 || index >= pads.Count || !TryGroundPosition(vehicle.position, out Vector3 grounded)
-            || Mathf.Abs(vehicle.position.y - grounded.y) > 2f) return false;
+        if (!IsReady || index < 0 || index >= pads.Count
+            || Mathf.Abs(vehicle.position.y - pads[index].SurfaceHeight) > 2f) return false;
         LandingPad pad = pads[index];
         for (int x = -1; x <= 1; x += 2)
         for (int z = -1; z <= 1; z += 2)
@@ -345,6 +350,18 @@ public sealed class StarportEnvironment : MonoBehaviour
         return -1;
     }
 
+    internal bool TryGetPadSurfaceHeight(Vector3 position, out float height)
+    {
+        int padIndex = FindPadUnderShip(position);
+        if (padIndex >= 0)
+        {
+            height = pads[padIndex].SurfaceHeight;
+            return true;
+        }
+        height = 0f;
+        return false;
+    }
+
     internal string GetPadName(int padIndex)
     {
         return $"pad {pads[padIndex].Number}";
@@ -357,11 +374,11 @@ public sealed class StarportEnvironment : MonoBehaviour
 
     public bool ContainsVehicle(Transform vehicle, Vector3Int dimensions)
     {
-        if (!IsReady || !TryGroundPosition(vehicle.position, out Vector3 grounded)
-            || Mathf.Abs(vehicle.position.y - grounded.y) > 2f)
-            return false;
+        if (!IsReady) return false;
         foreach (LandingPad pad in pads)
         {
+            if (Mathf.Abs(vehicle.position.y - pad.SurfaceHeight) > 2f)
+                continue;
             bool fits = true;
             for (int x = -1; x <= 1; x += 2)
             for (int z = -1; z <= 1; z += 2)
