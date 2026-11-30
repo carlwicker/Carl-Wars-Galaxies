@@ -164,20 +164,20 @@ public class CombatTests
                 updateHam.Invoke(ham, null);
             }
 
+            Assert.That((bool)visible.GetValue(ham), Is.False);
+            SetKey(true);
             Assert.That((bool)visible.GetValue(ham), Is.True);
+            yield return null;
+            SetKey(false);
+            yield return null;
             SetKey(true);
             Assert.That((bool)visible.GetValue(ham), Is.False);
             yield return null;
             SetKey(false);
             yield return null;
-            SetKey(true);
-            Assert.That((bool)visible.GetValue(ham), Is.True);
-            yield return null;
-            SetKey(false);
-            yield return null;
             setChatActive.Invoke(chat, new object[] { true });
             SetKey(true);
-            Assert.That((bool)visible.GetValue(ham), Is.True, "Typing H in chat must not toggle the bars.");
+            Assert.That((bool)visible.GetValue(ham), Is.False, "Typing H in chat must not toggle the bars.");
         }
         finally
         {
@@ -226,6 +226,8 @@ public class CombatTests
         networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(netObject, new object[] { 0UL, true });
         Physics.SyncTransforms();
         yield return null;
+        PropertyInfo isInCombat = hamType.GetProperty("IsInCombat", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That((bool)isInCombat.GetValue(ham), Is.False);
 
         Component dummyNetwork = dummy.GetComponent(networkObjectType);
         object target = Activator.CreateInstance(referenceType, new object[] { dummyNetwork });
@@ -238,6 +240,10 @@ public class CombatTests
         string status = (string)combatType.GetField("status", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(combat);
         Assert.That((float)dummyType.GetProperty("Health").GetValue(dummy), Is.EqualTo(75f), status);
         Assert.That((float)hamType.GetProperty("Action").GetValue(ham), Is.EqualTo(86f).Within(1f));
+        Assert.That((bool)isInCombat.GetValue(ham), Is.True);
+        object combatUntil = hamType.GetField("combatUntil", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ham);
+        combatUntil.GetType().GetProperty("Value").SetValue(combatUntil, 0d);
+        Assert.That((bool)isInCombat.GetValue(ham), Is.False);
         Assert.That(GameObject.Find("Combat Hit Sparks"), Is.Not.Null,
             "A successful hit should display sparks at the target.");
         Assert.That(GameObject.Find("Pistol Muzzle Flash"), Is.Not.Null,

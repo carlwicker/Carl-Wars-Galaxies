@@ -6,6 +6,7 @@ using UnityEngine.InputSystem;
 public sealed class PlayerHAM : NetworkBehaviour
 {
     private const float MaximumPool = 100f;
+    private const double CombatVisibilitySeconds = 10d;
     private const float BarWidth = 144f;
     private const float BarHeight = 14f;
     private const float BarSpacing = 2f;
@@ -17,7 +18,9 @@ public sealed class PlayerHAM : NetworkBehaviour
 
     private static GUIStyle barValueStyle;
     private PlayerChat chat;
-    private bool overheadBarsVisible = true;
+    private PlayerMovement movement;
+    private bool overheadBarsVisible;
+    private bool wasInCombat;
 
     private readonly NetworkVariable<float> health = new NetworkVariable<float>(
         MaximumPool, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -25,10 +28,14 @@ public sealed class PlayerHAM : NetworkBehaviour
         MaximumPool, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<float> mind = new NetworkVariable<float>(
         MaximumPool, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<double> combatUntil = new NetworkVariable<double>(
+        0d, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
     public float Health => health.Value;
     public float Action => action.Value;
     public float Mind => mind.Value;
+    internal bool IsInCombat => IsSpawned && NetworkManager != null && NetworkManager.IsListening
+        && NetworkManager.ServerTime.Time < combatUntil.Value;
 
     internal static GUIStyle BarValueStyle
     {
@@ -51,15 +58,24 @@ public sealed class PlayerHAM : NetworkBehaviour
     private void Awake()
     {
         chat = GetComponent<PlayerChat>();
+        movement = GetComponent<PlayerMovement>();
     }
 
     private void Update()
     {
-        if (IsSpawned && IsOwner && (chat == null || !chat.IsChatActive))
+        if (IsSpawned && IsOwner)
         {
-            Keyboard keyboard = Keyboard.current;
-            if (keyboard != null && keyboard.hKey.wasPressedThisFrame)
-                overheadBarsVisible = !overheadBarsVisible;
+            bool inCombat = IsInCombat;
+            if (wasInCombat && !inCombat)
+                overheadBarsVisible = false;
+            wasInCombat = inCombat;
+
+            if (chat == null || !chat.IsChatActive)
+            {
+                Keyboard keyboard = Keyboard.current;
+                if (keyboard != null && keyboard.hKey.wasPressedThisFrame)
+                    overheadBarsVisible = !overheadBarsVisible;
+            }
         }
 
         if (!IsSpawned || !IsServer) return;
@@ -101,7 +117,21 @@ public sealed class PlayerHAM : NetworkBehaviour
         health.Value = Mathf.Max(0f, health.Value - healthDamage);
         action.Value = Mathf.Max(0f, action.Value - actionDamage);
         mind.Value = Mathf.Max(0f, mind.Value - mindDamage);
+        if (healthDamage > 0f || actionDamage > 0f || mindDamage > 0f)
+            MarkCombatActivity();
         return true;
+    }
+
+    internal void MarkCombatActivity()
+    {
+        if (!IsServer || !IsSpawned)
+        {
+            Debug.LogError("Combat activity can only be recorded by the server.", this);
+            return;
+        }
+
+        combatUntil.Value = System.Math.Max(combatUntil.Value,
+            NetworkManager.ServerTime.Time + CombatVisibilitySeconds);
     }
 
     public bool Restore(float healthAmount, float actionAmount, float mindAmount)
@@ -128,7 +158,7 @@ public sealed class PlayerHAM : NetworkBehaviour
         if (IsOwner)
         {
             Rect panel = UIDragManager.GetRect("player-ham",
-                new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight), CompactBarGroupHeight);
+                new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight + 26f), CompactBarGroupHeight);
             float left = panel.x;
             float top = panel.y;
             DrawPool(left, top, health.Value, new Color(0.82f, 0.16f, 0.14f),
@@ -137,8 +167,10 @@ public sealed class PlayerHAM : NetworkBehaviour
                 $"A {action.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
             DrawPool(left, top + 2f * (CompactBarHeight + CompactBarSpacing), mind.Value, new Color(0.2f, 0.48f, 0.9f),
                 $"M {mind.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
+            if (GUI.Button(new Rect(left, top + CompactBarGroupHeight + 3f, CompactBarWidth, 22f), "Respawn"))
+                RequestRespawnServerRpc();
         }
-        if (IsOwner && !overheadBarsVisible) return;
+        if (!IsInCombat && !(IsOwner && overheadBarsVisible)) return;
         VehicleInteraction vehicle = GetComponent<VehicleInteraction>();
         if (vehicle != null && vehicle.IsRidingVehicle) return;
 
@@ -154,8 +186,46 @@ public sealed class PlayerHAM : NetworkBehaviour
     internal bool IsPointerOverHud(Vector2 position)
     {
         return IsOwner && UIDragManager.GetRect("player-ham",
-            new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight), CompactBarGroupHeight)
+            new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight + 26f), CompactBarGroupHeight)
             .Contains(position);
+    }
+
+    [ServerRpc]
+    private void RequestRespawnServerRpc(ServerRpcParams rpcParams = default)
+    {
+        if (!IsServer || !IsSpawned || rpcParams.Receive.SenderClientId != OwnerClientId) return;
+
+        VehicleInteraction vehicleInteraction = GetComponent<VehicleInteraction>();
+        if (vehicleInteraction != null && !vehicleInteraction.PrepareForRespawn()) return;
+
+        ScheduledShuttle shuttle = transform.parent != null
+            ? transform.parent.GetComponent<ScheduledShuttle>() : null;
+        if (shuttle != null) shuttle.RemovePassenger(NetworkObject);
+        if (transform.parent != null)
+        {
+            Debug.LogError("Cannot respawn player while attached to an unsupported network parent.", this);
+            return;
+        }
+
+        health.Value = MaximumPool;
+        action.Value = MaximumPool;
+        mind.Value = MaximumPool;
+        RespawnClientRpc(new ClientRpcParams
+        {
+            Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } }
+        });
+    }
+
+    [ClientRpc]
+    private void RespawnClientRpc(ClientRpcParams clientRpcParams = default)
+    {
+        if (!IsOwner) return;
+        if (movement == null)
+        {
+            Debug.LogError("Cannot respawn player: PlayerMovement component is missing.", this);
+            return;
+        }
+        movement.RespawnAtSpawn();
     }
 
     internal Vector3 GetBarAnchorScreenPosition(Camera hudCamera)

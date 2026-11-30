@@ -9,15 +9,13 @@ public sealed class SceneLighting : MonoBehaviour
     private const double CycleSeconds = 2 * DaySeconds;
     private const double TransitionSeconds = DaySeconds / 10;
     internal const double DefaultTimeOffsetSeconds = DaySeconds / 2;
-    private const float MaxSunBrightness = 2f;
-
     private Light sunLight;
     private float daytimeSunIntensity;
     private Color daytimeAmbient;
     private double sceneStartTime;
     private PlayerInteraction hostPlayer;
     private static Rect ControlsPanel => UIDragManager.GetRect("lighting-controls",
-        new Rect(Mathf.Max(12f, Screen.width - 182f), 12f, 170f, 96f), 22f);
+        new Rect(Mathf.Max(12f, Screen.width - 182f), 12f, 170f, 64f), 22f);
 
     private void Awake()
     {
@@ -94,11 +92,6 @@ public sealed class SceneLighting : MonoBehaviour
         if (canControl && selectedHours != hours)
             hostPlayer.SetLightingTimeOffset(CycleTimeAtHours(selectedHours) - manager.ServerTime.Time);
 
-        GUI.Label(new Rect(6f, 57f, 158f, 20f), $"Sun: {Mathf.RoundToInt(hostPlayer.SunBrightness * 100f)}%");
-        float selectedBrightness = GUI.HorizontalSlider(new Rect(8f, 77f, 154f, 16f),
-            hostPlayer.SunBrightness, 0f, MaxSunBrightness);
-        if (canControl && selectedBrightness != hostPlayer.SunBrightness)
-            hostPlayer.SetSunBrightness(selectedBrightness);
         GUI.enabled = previousEnabled;
         GUI.EndGroup();
     }

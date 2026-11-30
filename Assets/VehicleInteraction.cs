@@ -691,6 +691,42 @@ public sealed class VehicleInteraction : NetworkBehaviour
         TeleportClientRpc(position, rotation.eulerAngles.y, OwnerRpcParams());
     }
 
+    internal bool PrepareForRespawn()
+    {
+        if (!IsServer) return false;
+
+        if (IsRidingVehicle)
+        {
+            if (!TryGetRiddenVehicle(out Vehicle vehicle))
+            {
+                Debug.LogError("Cannot respawn player: the mounted vehicle is missing.", this);
+                return false;
+            }
+
+            if (!vehicle.Dismount(playerInteraction))
+                Debug.LogError("Could not save the vehicle position while respawning its rider.", vehicle);
+            mountedVehicleId.Value = Vehicle.NoRider;
+        }
+
+        if (transform.parent != null)
+        {
+            ScheduledShuttle shuttle = transform.parent.GetComponent<ScheduledShuttle>();
+            if (shuttle == null)
+            {
+                Debug.LogError("Cannot respawn player: the network parent is not a shuttle.", this);
+                return false;
+            }
+            shuttle.RemovePassenger(NetworkObject);
+            if (transform.parent != null)
+            {
+                Debug.LogError("Cannot respawn player: could not leave the shuttle.", this);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     [ClientRpc]
     private void TeleportClientRpc(Vector3 position, float yaw, ClientRpcParams clientRpcParams = default)
     {

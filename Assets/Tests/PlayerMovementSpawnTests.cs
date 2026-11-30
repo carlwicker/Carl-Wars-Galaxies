@@ -166,6 +166,11 @@ public class PlayerMovementSpawnTests
         player.transform.position = Vector3.zero;
         networkObjectType.GetMethod("SpawnAsPlayerObject")
             .Invoke(player.GetComponent(networkObjectType), new object[] { 0UL, true });
+        Transform ownerMarker = player.transform.Find("Owner-only player marker");
+        Assert.That(ownerMarker, Is.Not.Null);
+        Assert.That(ownerMarker.GetComponent<Collider>(), Is.Null);
+        Assert.That(ownerMarker.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
+            Is.GreaterThan(1f));
 
         CharacterController controller = player.GetComponent<CharacterController>();
         Type terrainType = Type.GetType("UnevenGround, Assembly-CSharp");

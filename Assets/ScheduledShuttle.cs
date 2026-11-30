@@ -43,8 +43,8 @@ public sealed class ScheduledShuttle : NetworkBehaviour
     private Material thrusterMaterial;
     private Material exhaustMaterial;
     private Material navMaterial;
-    private AudioSource thrusterAudio;
-    private AudioClip thrusterAudioClip;
+    private AudioSource engineAudio;
+    private AudioClip engineAudioClip;
     private AudioSource touchdownAudio;
     private AudioClip touchdownAudioClip;
     private AudioSource[] steamAudio;
@@ -352,14 +352,21 @@ public sealed class ScheduledShuttle : NetworkBehaviour
         thrusterDustPositions = exhaustPositions;
         thrusterDustRemainders = new float[exhaustPositions.Length];
         thrusterDust = ThrusterEffects.CreateDust(transform, true, true, out thrusterDustSizeCurve);
+        Vector3Int shuttleDimensions = new Vector3Int(6, 6, 12);
         ThrusterEffects.TryCreate(transform, exhaustPositions,
-            ThrusterEffects.GetWidth(new Vector3Int(6, 6, 12)),
+            ThrusterEffects.GetWidth(shuttleDimensions),
             thrusterDust != null ? thrusterDust.GetComponent<ParticleSystemRenderer>().mesh : null, exhaustMaterial,
             out thrusterExhaust, out thrusterFlames, out thrusterLights, out exhaustMaterial);
-        float audioMinDistance = new Vector3(6f, 6f, 12f).magnitude * 0.5f + 5f;
-        thrusterAudio = ThrusterEffects.CreateAudioSource(gameObject,
-            AudioRolloffMode.Linear, audioMinDistance, ThrusterEffects.AudioMaxDistance,
-            12345, out thrusterAudioClip);
+        engineAudio = gameObject.AddComponent<AudioSource>();
+        engineAudio.loop = true;
+        engineAudio.playOnAwake = false;
+        engineAudio.spatialBlend = 1f;
+        engineAudio.rolloffMode = AudioRolloffMode.Linear;
+        engineAudio.minDistance = shuttleDimensions.magnitude * 0.5f + 5f;
+        engineAudio.maxDistance = ThrusterEffects.AudioMaxDistance;
+        engineAudio.dopplerLevel = 0f;
+        engineAudioClip = ThrusterEffects.CreateStarshipEngineClip(shuttleDimensions);
+        engineAudio.clip = engineAudioClip;
 
         CreateNavigationLamp(new Vector3(-2.7f, 3.2f, 5.2f), Color.red, 0f);
         CreateNavigationLamp(new Vector3(2.7f, 3.2f, 5.2f), Color.green, 0.35f);
@@ -428,7 +435,7 @@ public sealed class ScheduledShuttle : NetworkBehaviour
         bool inOrbit = flightState.Value == Cruising || flightState.Value == Descending;
         ThrusterEffects.Update(thrusterExhaust, thrusterFlames, thrusterLights,
             powered, ascending, inOrbit, ref flamesInOrbit);
-        ThrusterEffects.UpdateAudio(thrusterAudio, ascending, Time.deltaTime);
+        ThrusterEffects.UpdateAudio(engineAudio, powered, Time.deltaTime);
         if (IsSpawned && IsClient)
         {
             UpdateThrusterDust(powered, flightState.Value == Descending);
@@ -451,7 +458,7 @@ public sealed class ScheduledShuttle : NetworkBehaviour
             touchdownAudio.Play();
             if (steamAudio == null)
                 ThrusterEffects.CreateSteamAudio(transform, thrusterDustPositions,
-                    thrusterAudio.minDistance, thrusterAudio.maxDistance,
+                    engineAudio.minDistance, engineAudio.maxDistance,
                     out steamAudio, out steamAudioClip, out steamReleaseTimes);
             ThrusterEffects.ScheduleSteamReleases(steamReleaseTimes, Time.time);
         }
@@ -489,13 +496,13 @@ public sealed class ScheduledShuttle : NetworkBehaviour
         if (thrusterMaterial != null) Destroy(thrusterMaterial);
         if (exhaustMaterial != null) Destroy(exhaustMaterial);
         if (navMaterial != null) Destroy(navMaterial);
-        if (thrusterAudio != null)
+        if (engineAudio != null)
         {
-            thrusterAudio.Stop();
-            thrusterAudio.clip = null;
-            Destroy(thrusterAudio);
+            engineAudio.Stop();
+            engineAudio.clip = null;
+            Destroy(engineAudio);
         }
-        if (thrusterAudioClip != null) Destroy(thrusterAudioClip);
+        if (engineAudioClip != null) Destroy(engineAudioClip);
         if (touchdownAudio != null)
         {
             touchdownAudio.Stop();

@@ -534,7 +534,7 @@ public class VehicleHoverDustTests
         {
             Assert.That(audio.spatialBlend, Is.EqualTo(1f));
             Assert.That(audio.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
-            Assert.That(audio.maxDistance, Is.EqualTo(500f));
+            Assert.That(audio.maxDistance, Is.EqualTo(300f));
             vehicleObject.transform.position = origin + Vector3.up * 0.2f;
             Physics.SyncTransforms();
             Invoke("UpdateHoverDust", false);
@@ -703,7 +703,7 @@ public class VehicleHoverDustTests
             Assert.That(clip.name, Is.EqualTo("Procedural Starship Engine"));
             Assert.That(audio.spatialBlend, Is.EqualTo(1f));
             Assert.That(audio.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
-            Assert.That(audio.maxDistance, Is.EqualTo(500f));
+            Assert.That(audio.maxDistance, Is.EqualTo(300f));
             Invoke("ApplyEngineAudioState", true);
             Invoke("UpdateStarshipEngineAudio", true, 1.5f);
             Assert.That(audio.volume, Is.EqualTo(0.275f).Within(0.001f));
@@ -754,7 +754,7 @@ public class VehicleHoverDustTests
             Assert.That(thrusterClip.name, Is.EqualTo("Procedural Starship Thruster"));
             Assert.That(thruster.spatialBlend, Is.EqualTo(1f));
             Assert.That(thruster.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
-            Assert.That(thruster.maxDistance, Is.EqualTo(500f));
+            Assert.That(thruster.maxDistance, Is.EqualTo(300f));
             Invoke("UpdateStarshipExhaust", true);
             Assert.That(thruster.volume, Is.Zero);
             vehicleObject.transform.position += Vector3.up;
@@ -842,7 +842,7 @@ public class VehicleHoverDustTests
         try
         {
             Assert.That(audio.spatialBlend, Is.EqualTo(1f));
-            Assert.That(audio.maxDistance, Is.EqualTo(35f));
+            Assert.That(audio.maxDistance, Is.EqualTo(300f));
             Assert.That(audio.isPlaying, Is.True);
             Assert.That(vents.Length, Is.EqualTo(1));
             Assert.That(times[0] - Time.time, Is.InRange(2f, 5f));
@@ -936,7 +936,7 @@ public class VehicleHoverDustTests
             {
                 Assert.That(times[i] - Time.time, Is.InRange(2f, 5f));
                 Assert.That(vents[i].spatialBlend, Is.EqualTo(1f));
-                Assert.That(vents[i].maxDistance, Is.EqualTo(500f));
+                Assert.That(vents[i].maxDistance, Is.EqualTo(300f));
                 Assert.That(vents[i].transform.localPosition,
                     Is.Not.EqualTo(vents[(i + 1) % vents.Length].transform.localPosition));
                 times[i] = 12f + i;

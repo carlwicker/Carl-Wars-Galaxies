@@ -22,7 +22,6 @@ public sealed class Vehicle : NetworkBehaviour
     private const float EnergyPerMeter = 0.000625f;
     private const float EnergySaveInterval = 5f;
     private const double RechargeStationaryDelay = 0.25;
-    private const float StarshipAudioMaxDistance = ThrusterEffects.AudioMaxDistance;
     private const float HitchExtension = 2.5f;
     private const float ReferenceTurnFootprint = 2f;
     private const float MinimumTurnRateMultiplier = 0.1f;
@@ -956,50 +955,46 @@ public sealed class Vehicle : NetworkBehaviour
         engineAudio.spatialBlend = 1f;
         engineAudio.rolloffMode = AudioRolloffMode.Linear;
         engineAudio.minDistance = 2f;
-        engineAudio.maxDistance = 35f;
+        engineAudio.maxDistance = ThrusterEffects.AudioMaxDistance;
         engineAudio.dopplerLevel = 0f;
         if (isStarship)
         {
             engineAudio.minDistance = dimensions.magnitude * 0.5f + 5f;
-            engineAudio.maxDistance = StarshipAudioMaxDistance;
         }
 
-        const int sampleRate = 44100;
-        const int sampleCount = sampleRate * 2;
-        float[] samples = new float[sampleCount];
-        System.Random random = new System.Random(vehicleId != null
-            ? StringComparer.Ordinal.GetHashCode(vehicleId) : 12345);
-        float filteredNoise = 0f;
-        float baseFrequency = Mathf.Round(Mathf.Clamp(isStarship
-            ? 70f - dimensions.magnitude * 0.8f - dimensions.y * 1.2f - dimensions.x * 0.5f - dimensions.z * 0.15f
-            : 74f - dimensions.magnitude * 1.7f - dimensions.x * 0.7f - dimensions.y * 1.2f - dimensions.z * 0.5f,
-            24f, 72f));
-
-        for (int i = 0; i < sampleCount; i++)
+        if (isStarship)
         {
-            float time = (float)i / sampleRate;
-            if (isStarship)
+            engineAudioClip = ThrusterEffects.CreateStarshipEngineClip(dimensions);
+        }
+        else
+        {
+            const int sampleRate = 44100;
+            const int sampleCount = sampleRate * 2;
+            float[] samples = new float[sampleCount];
+            System.Random random = new System.Random(vehicleId != null
+                ? StringComparer.Ordinal.GetHashCode(vehicleId) : 12345);
+            float filteredNoise = 0f;
+            float baseFrequency = Mathf.Round(Mathf.Clamp(
+                74f - dimensions.magnitude * 1.7f - dimensions.x * 0.7f
+                    - dimensions.y * 1.2f - dimensions.z * 0.5f,
+                24f, 72f));
+
+            for (int i = 0; i < sampleCount; i++)
             {
-                float phase = Mathf.PI * 2f * baseFrequency * time;
-                float turbine = Mathf.Sin(phase * 4f) * 0.12f
-                    + Mathf.Sin(phase * 6f) * 0.08f
-                    + Mathf.Sin(phase * 9f) * 0.04f;
-                float pulse = 0.85f + 0.15f * Mathf.Sin(Mathf.PI * 2f * 4f * time);
-                samples[i] = (Mathf.Sin(phase) * 0.2f + Mathf.Sin(phase * 2f) * 0.1f + turbine) * pulse;
-                continue;
+                float time = (float)i / sampleRate;
+                float white = (float)(random.NextDouble() * 2d - 1d);
+                filteredNoise = Mathf.Clamp(filteredNoise * 0.985f + white * 0.015f, -1f, 1f);
+                float hum = Mathf.Sin(Mathf.PI * 2f * baseFrequency * time) * 0.18f
+                    + Mathf.Sin(Mathf.PI * 2f * baseFrequency * 2f * time) * 0.065f
+                    + Mathf.Sin(Mathf.PI * 2f * baseFrequency * 4f * time) * 0.025f;
+                float mechanicalPulse = Mathf.Sin(Mathf.PI * 2f * 8f * time) * 0.035f;
+                samples[i] = Mathf.Clamp(hum + filteredNoise * 0.32f + mechanicalPulse, -1f, 1f);
             }
-            float white = (float)(random.NextDouble() * 2d - 1d);
-            filteredNoise = Mathf.Clamp(filteredNoise * 0.985f + white * 0.015f, -1f, 1f);
-            float hum = Mathf.Sin(Mathf.PI * 2f * baseFrequency * time) * 0.18f
-                + Mathf.Sin(Mathf.PI * 2f * baseFrequency * 2f * time) * 0.065f
-                + Mathf.Sin(Mathf.PI * 2f * baseFrequency * 4f * time) * 0.025f;
-            float mechanicalPulse = Mathf.Sin(Mathf.PI * 2f * 8f * time) * 0.035f;
-            samples[i] = Mathf.Clamp(hum + filteredNoise * 0.32f + mechanicalPulse, -1f, 1f);
+
+            engineAudioClip = AudioClip.Create("Procedural Vehicle Engine", sampleCount, 1, sampleRate, false);
+            engineAudioClip.SetData(samples, 0);
         }
 
-        engineAudioClip = AudioClip.Create(isStarship ? "Procedural Starship Engine" : "Procedural Vehicle Engine",
-            sampleCount, 1, sampleRate, false);
-        engineAudioClip.SetData(samples, 0);
         engineAudio.clip = engineAudioClip;
         engineAudio.volume = 0f;
         engineAudio.pitch = engineAudioPitch;

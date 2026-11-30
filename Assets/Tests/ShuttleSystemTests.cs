@@ -34,7 +34,7 @@ public class ShuttleSystemTests
     }
 
     [UnityTest]
-    public IEnumerator ShuttleUsesTheSharedDestroyerThrusterEffects()
+    public IEnumerator ShuttleUsesTheProceduralStarshipEngineAndThrusterEffects()
     {
         shuttleObject = new GameObject("Test Shuttle");
         shuttleObject.AddComponent(networkObjectType);
@@ -51,7 +51,7 @@ public class ShuttleSystemTests
             BindingFlags.NonPublic | BindingFlags.Instance).GetValue(shuttle);
         Light[] lights = (Light[])shuttleType.GetField("thrusterLights",
             BindingFlags.NonPublic | BindingFlags.Instance).GetValue(shuttle);
-        AudioSource audio = (AudioSource)shuttleType.GetField("thrusterAudio",
+        AudioSource audio = (AudioSource)shuttleType.GetField("engineAudio",
             BindingFlags.NonPublic | BindingFlags.Instance).GetValue(shuttle);
 
         Assert.That(exhaust, Has.Length.EqualTo(4));
@@ -65,10 +65,10 @@ public class ShuttleSystemTests
             Assert.That(jet.GetComponent<ParticleSystemRenderer>().sharedMaterial.shader.name,
                 Is.EqualTo("Carl Wars Galaxies/Starship Thruster Glow"));
         }
-        Assert.That(audio.clip.name, Is.EqualTo("Procedural Starship Thruster"));
+        Assert.That(audio.clip.name, Is.EqualTo("Procedural Starship Engine"));
         Assert.That(audio.spatialBlend, Is.EqualTo(1f));
         Assert.That(audio.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
-        Assert.That(audio.maxDistance, Is.EqualTo(500f));
+        Assert.That(audio.maxDistance, Is.EqualTo(300f));
         yield return null;
     }
 
@@ -135,7 +135,7 @@ public class ShuttleSystemTests
         Assert.That(audio, Is.Not.Null);
         Assert.That(audio.clip.name, Is.EqualTo("Procedural Starship Touchdown"));
         Assert.That(audio.spatialBlend, Is.EqualTo(1f));
-        Assert.That(audio.maxDistance, Is.EqualTo(500f));
+        Assert.That(audio.maxDistance, Is.EqualTo(300f));
         Assert.That(audio.isPlaying, Is.True);
         audio.Stop();
         dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -180,7 +180,7 @@ public class ShuttleSystemTests
             Assert.That(vents[i].transform.localPosition, Is.EqualTo(positions[i]));
             Assert.That(vents[i].clip.name, Is.EqualTo("Procedural Engine Steam Release"));
             Assert.That(vents[i].spatialBlend, Is.EqualTo(1f));
-            Assert.That(vents[i].maxDistance, Is.EqualTo(500f));
+            Assert.That(vents[i].maxDistance, Is.EqualTo(300f));
             Assert.That(times[i] - Time.time, Is.InRange(2f, 5f));
             times[i] = 12f + i;
         }

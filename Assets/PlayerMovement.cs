@@ -26,6 +26,11 @@ public class PlayerMovement : NetworkBehaviour
     private float vehicleSpeed;
     private bool reverseGear;
     private bool wasOnShuttle;
+    private Vector3 spawnPosition;
+    private Quaternion spawnRotation;
+    private bool spawnPositionInitialized;
+    private GameObject ownerMarker;
+    private Material ownerMarkerMaterial;
     public bool IsBraking { get; private set; }
     public bool IsReversing { get; private set; }
     private readonly Matrix4x4 isoMatrix = Matrix4x4.Rotate(Quaternion.Euler(0, 45f, 0));
@@ -43,12 +48,79 @@ public class PlayerMovement : NetworkBehaviour
         if (IsOwner)
         {
             PlaceAtGroundOnSpawn();
+            spawnPosition = transform.position;
+            spawnRotation = transform.rotation;
+            spawnPositionInitialized = true;
+            CreateOwnerMarker();
             cameraFollow = FindAnyObjectByType<CameraFollow>();
             if (cameraFollow != null)
             {
                 cameraFollow.SetTarget(transform);
             }
         }
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        if (ownerMarker != null) Destroy(ownerMarker);
+        if (ownerMarkerMaterial != null) Destroy(ownerMarkerMaterial);
+        ownerMarker = null;
+        ownerMarkerMaterial = null;
+    }
+
+    private void CreateOwnerMarker()
+    {
+        ownerMarker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        ownerMarker.name = "Owner-only player marker";
+        ownerMarker.transform.SetParent(transform, false);
+        ownerMarker.transform.localPosition = Vector3.up
+            * (controller.center.y + controller.height * 0.5f + 0.4f);
+        ownerMarker.transform.localScale = Vector3.one * 0.18f;
+        Destroy(ownerMarker.GetComponent<Collider>());
+
+        ownerMarkerMaterial = RuntimeGlowMaterial.Create(
+            new Color(1f, 0.8f, 0.05f), new Color(5f, 4f, 0.1f));
+        if (ownerMarkerMaterial == null)
+        {
+            Destroy(ownerMarker);
+            ownerMarker = null;
+            return;
+        }
+
+        ownerMarker.GetComponent<Renderer>().sharedMaterial = ownerMarkerMaterial;
+        Light glow = ownerMarker.AddComponent<Light>();
+        glow.type = LightType.Point;
+        glow.color = new Color(1f, 0.8f, 0.1f);
+        glow.intensity = 0.8f;
+        glow.range = 1.5f;
+        glow.shadows = LightShadows.None;
+    }
+
+    internal void RespawnAtSpawn()
+    {
+        if (!IsOwner || !spawnPositionInitialized)
+        {
+            Debug.LogError("Cannot respawn player: initial spawn position is unavailable.", this);
+            return;
+        }
+
+        if (vehicleInteraction != null)
+            vehicleInteraction.Teleport(spawnPosition, spawnRotation);
+        else
+        {
+            controller.enabled = false;
+            transform.SetPositionAndRotation(spawnPosition, spawnRotation);
+            controller.enabled = true;
+        }
+
+        velocity = Vector3.zero;
+        vehicleSpeed = 0f;
+        reverseGear = false;
+        controlledVehicle = null;
+        wasOnShuttle = false;
+        missingVehicleReported = false;
+        missingFlightGroundReported = false;
+        SetDrivingSignals(null, false, false);
     }
 
     private void PlaceAtGroundOnSpawn()

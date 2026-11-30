@@ -4,7 +4,7 @@ using UnityEngine;
 
 internal static class ThrusterEffects
 {
-    internal const float AudioMaxDistance = 500f;
+    internal const float AudioMaxDistance = 300f;
 
     internal static float GetWidth(Vector3Int dimensions)
     {
@@ -396,7 +396,7 @@ internal static class ThrusterEffects
         source.spatialBlend = 1f;
         source.rolloffMode = AudioRolloffMode.Linear;
         source.minDistance = starship ? dimensions.magnitude * 0.5f + 5f : 2f;
-        source.maxDistance = starship ? AudioMaxDistance : 35f;
+        source.maxDistance = AudioMaxDistance;
         source.dopplerLevel = 0f;
         source.volume = 0.9f;
         source.pitch = Mathf.Clamp(1.2f - dimensions.magnitude * 0.01f, 0.55f, 1.2f);
@@ -421,6 +421,32 @@ internal static class ThrusterEffects
         clip.SetData(samples, 0);
         source.clip = clip;
         return source;
+    }
+
+    internal static AudioClip CreateStarshipEngineClip(Vector3Int dimensions)
+    {
+        const int sampleRate = 44100;
+        const int sampleCount = sampleRate * 2;
+        float[] samples = new float[sampleCount];
+        float baseFrequency = Mathf.Round(Mathf.Clamp(
+            70f - dimensions.magnitude * 0.8f - dimensions.y * 1.2f
+                - dimensions.x * 0.5f - dimensions.z * 0.15f,
+            24f, 72f));
+
+        for (int i = 0; i < sampleCount; i++)
+        {
+            float time = (float)i / sampleRate;
+            float phase = Mathf.PI * 2f * baseFrequency * time;
+            float turbine = Mathf.Sin(phase * 4f) * 0.12f
+                + Mathf.Sin(phase * 6f) * 0.08f
+                + Mathf.Sin(phase * 9f) * 0.04f;
+            float pulse = 0.85f + 0.15f * Mathf.Sin(Mathf.PI * 2f * 4f * time);
+            samples[i] = (Mathf.Sin(phase) * 0.2f + Mathf.Sin(phase * 2f) * 0.1f + turbine) * pulse;
+        }
+
+        AudioClip clip = AudioClip.Create("Procedural Starship Engine", sampleCount, 1, sampleRate, false);
+        clip.SetData(samples, 0);
+        return clip;
     }
 
     internal static AudioSource CreateAudioSource(

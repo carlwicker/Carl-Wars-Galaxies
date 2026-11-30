@@ -145,6 +145,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
         nextActionTime.Value = NetworkManager.ServerTime.Time + action.Cooldown;
+        ham.MarkCombatActivity();
         PlayMuzzleFlashClientRpc(destination);
         if (targetVehicle != null)
         {
