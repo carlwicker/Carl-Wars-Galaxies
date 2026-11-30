@@ -10,9 +10,10 @@ public sealed class PlayerHAM : NetworkBehaviour
     private const float BarHeight = 14f;
     private const float BarSpacing = 2f;
     private const float BarGroupHeight = BarHeight * 3f + BarSpacing * 2f;
-    private const float CompactBarWidth = 120f;
+    internal const float CompactBarWidth = 120f;
     private const float CompactBarHeight = 12f;
     private const float CompactBarSpacing = 2f;
+    private const float CompactBarGroupHeight = CompactBarHeight * 3f + CompactBarSpacing * 2f;
 
     private static GUIStyle barValueStyle;
     private PlayerChat chat;
@@ -28,6 +29,24 @@ public sealed class PlayerHAM : NetworkBehaviour
     public float Health => health.Value;
     public float Action => action.Value;
     public float Mind => mind.Value;
+
+    internal static GUIStyle BarValueStyle
+    {
+        get
+        {
+            if (barValueStyle == null)
+            {
+                barValueStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 10,
+                    fontStyle = FontStyle.Bold
+                };
+                barValueStyle.normal.textColor = Color.white;
+            }
+            return barValueStyle;
+        }
+    }
 
     private void Awake()
     {
@@ -108,8 +127,10 @@ public sealed class PlayerHAM : NetworkBehaviour
         if (!IsSpawned) return;
         if (IsOwner)
         {
-            const float left = 12f;
-            const float top = 12f;
+            Rect panel = UIDragManager.GetRect("player-ham",
+                new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight), CompactBarGroupHeight);
+            float left = panel.x;
+            float top = panel.y;
             DrawPool(left, top, health.Value, new Color(0.82f, 0.16f, 0.14f),
                 $"H {health.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
             DrawPool(left, top + CompactBarHeight + CompactBarSpacing, action.Value, new Color(0.24f, 0.72f, 0.27f),
@@ -128,6 +149,13 @@ public sealed class PlayerHAM : NetworkBehaviour
         if (screenPosition.z <= 0f) return;
 
         DrawHamBars(screenPosition, health.Value, action.Value, mind.Value);
+    }
+
+    internal bool IsPointerOverHud(Vector2 position)
+    {
+        return IsOwner && UIDragManager.GetRect("player-ham",
+            new Rect(12f, 12f, CompactBarWidth, CompactBarGroupHeight), CompactBarGroupHeight)
+            .Contains(position);
     }
 
     internal Vector3 GetBarAnchorScreenPosition(Camera hudCamera)
@@ -157,21 +185,10 @@ public sealed class PlayerHAM : NetworkBehaviour
         bar.width *= Mathf.Clamp01(value / maximum);
         DrawRectangle(bar, fillColor);
 
-        if (barValueStyle == null)
-        {
-            barValueStyle = new GUIStyle(GUI.skin.label)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                fontSize = 10,
-                fontStyle = FontStyle.Bold
-            };
-            barValueStyle.normal.textColor = Color.white;
-        }
-
         GUI.Label(
             new Rect(left, top - 1f, width, height + 2f),
             label ?? Mathf.RoundToInt(value).ToString(),
-            barValueStyle);
+            BarValueStyle);
     }
 
     private static void DrawRectangle(Rect rectangle, Color color)

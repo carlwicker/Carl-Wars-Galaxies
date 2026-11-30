@@ -39,6 +39,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private Camera mainCamera;
     private VehicleInteraction vehicleInteraction;
     private PlayerCombat playerCombat;
+    private PlayerHAM playerHAM;
     private SelectionOutline selectionOutline;
     private GameObject interactionRangeIndicator;
     private Material interactionIndicatorMaterial;
@@ -135,6 +136,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (playerChat == null) playerChat = GetComponent<PlayerChat>();
         vehicleInteraction = GetComponent<VehicleInteraction>();
         playerCombat = GetComponent<PlayerCombat>();
+        playerHAM = GetComponent<PlayerHAM>();
     }
 
     public override void OnNetworkSpawn()
@@ -401,15 +403,27 @@ public sealed class PlayerInteraction : NetworkBehaviour
             if ((vehicleInteraction == null || !vehicleInteraction.IsVehicleMenuOpen)
                 && (vehicleInteraction == null || !vehicleInteraction.IsPointerOverRiderControls(guiPosition))
                 && (playerCombat == null || !playerCombat.IsPointerOverActionBar(guiPosition))
+                && (playerHAM == null || !playerHAM.IsPointerOverHud(guiPosition))
                 && !SceneLighting.IsPointerOverControls(guiPosition)
-                && !(characterSheetOpen && CharacterSheetPanel.Contains(guiPosition))
-                && !(inventoryOpen && InventoryPanel.Contains(guiPosition))
-                && !(craftingOpen && CraftingPanel.Contains(guiPosition))
-                && !(garageOpen && GaragePanel.Contains(guiPosition))
-                && !(missionTerminalOpen && MissionPanel.Contains(guiPosition))
-                && !(shuttleTerminalOpen && ShuttlePanel.Contains(guiPosition))
-                && !(padTerminalOpen && PadPanel.Contains(guiPosition))
-                && !(inventory != null && inventory.IsSurveyingToolActive && SurveyPanel.Contains(guiPosition))
+                && !(inventory != null && inventory.IsReady && CreditsHudPanel.Contains(guiPosition))
+                && !(inventory != null && inventory.IsReady
+                    && !string.IsNullOrEmpty(inventory.DeliveryMissionSummary)
+                    && DeliveryMissionSummaryPanel.Contains(guiPosition))
+                && !(characterSheetOpen
+                    && UIDragManager.GetRect("character-sheet", CharacterSheetPanel).Contains(guiPosition))
+                && !(inventoryOpen && UIDragManager.GetRect("player-inventory", InventoryPanel, 32f)
+                    .Contains(guiPosition))
+                && !(craftingOpen
+                    && UIDragManager.GetRect("crafting-terminal", CraftingPanel).Contains(guiPosition))
+                && !(garageOpen && UIDragManager.GetRect("garage-terminal", GaragePanel).Contains(guiPosition))
+                && !(missionTerminalOpen
+                    && UIDragManager.GetRect("mission-terminal", MissionPanel).Contains(guiPosition))
+                && !(shuttleTerminalOpen
+                    && UIDragManager.GetRect("shuttle-terminal", ShuttlePanel).Contains(guiPosition))
+                && !(padTerminalOpen && UIDragManager.GetRect("pad-terminal", PadPanel).Contains(guiPosition))
+                && !(inventory != null && inventory.IsSurveyingToolActive
+                    && UIDragManager.GetRect("survey-panel", SurveyPanel,
+                        new Rect(0f, 0f, 22f, SurveyPanel.height)).Contains(guiPosition))
                 && !(radialMenuOpen && radialBounds.Contains(guiPosition)))
             {
                 SelectWorldTarget(mousePosition, guiPosition);
@@ -566,14 +580,26 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (padTerminalOpen) DrawPadTerminal();
         if (inventory != null && inventory.IsReady)
         {
-            GUI.Label(new Rect(12f, 64f, 600f, 24f), inventory.DeliverySummary);
+            Rect creditsPanel = CreditsHudPanel;
+            Color previousColor = GUI.color;
+            GUI.color = Color.black;
+            GUI.DrawTexture(creditsPanel, Texture2D.whiteTexture);
+            GUI.color = previousColor;
+            GUI.Label(creditsPanel, $"CREDITS: {inventory.Credits}", PlayerHAM.BarValueStyle);
+
+            if (!string.IsNullOrEmpty(inventory.DeliveryMissionSummary))
+            {
+                GUI.Label(DeliveryMissionSummaryPanel, inventory.DeliveryMissionSummary);
+            }
         }
 
         if (inventory != null && inventory.IsSurveyingToolActive)
             DrawSurveyPanel();
         if (inventory != null && !string.IsNullOrEmpty(inventory.StatusMessage))
         {
-            GUI.Label(new Rect(12f, Screen.height - 42f, 360f, 28f), inventory.StatusMessage);
+            Rect statusPanel = UIDragManager.GetRect("inventory-status",
+                new Rect(12f, Screen.height - 42f, 360f, 28f), 28f);
+            GUI.Label(statusPanel, inventory.StatusMessage);
         }
     }
 
@@ -583,6 +609,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private static Rect MissionPanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 210f);
     private static Rect ShuttlePanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 240f);
     private static Rect PadPanel => new Rect((Screen.width - 420f) * 0.5f, 90f, 420f, 300f);
+    private static Rect CreditsHudPanel => UIDragManager.GetRect("credits-summary",
+        new Rect(12f, 64f, PlayerHAM.CompactBarWidth, 24f), 24f);
+    private static Rect DeliveryMissionSummaryPanel => UIDragManager.GetRect("delivery-summary",
+        new Rect(CreditsHudPanel.xMax + 8f, CreditsHudPanel.y, 460f, CreditsHudPanel.height),
+        CreditsHudPanel.height);
 
     internal void ReceivePadShips(ulong garageId, int padIndex, FixedString64Bytes[] ships, bool success)
     {
@@ -600,7 +631,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
         GarageTerminal garage = selectedPadTerminal.Garage;
         int pad = selectedPadTerminal.PadIndex;
         string shipTypeName = GarageTerminal.GetAssetName(garage.PadAssetId(pad));
-        GUILayout.BeginArea(PadPanel, GUI.skin.box);
+        Rect panel = UIDragManager.GetRect("pad-terminal", PadPanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label($"Ship Storage - {shipTypeName}");
         GUILayout.Label("Store your landed, unoccupied ship or recall one to this empty pad.");
         if (inventory != null && GUILayout.Button("Store landed starship"))
@@ -636,7 +668,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private void DrawCharacterSheet()
     {
         PlayerIdentity identity = GetComponent<PlayerIdentity>();
-        GUILayout.BeginArea(CharacterSheetPanel, GUI.skin.box);
+        Rect panel = UIDragManager.GetRect("character-sheet", CharacterSheetPanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label("Character Sheet (P)");
         if (identity != null)
         {
@@ -651,7 +684,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void DrawMissionTerminal()
     {
-        GUILayout.BeginArea(MissionPanel, GUI.skin.box);
+        Rect panel = UIDragManager.GetRect("mission-terminal", MissionPanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label("HM-77 Delivery");
         GUILayout.Label("Tow an empty HM-77 to the load tile, then deliver 1,000 units to the unload tile. Transfers take 20 seconds and pause if the HM-77 leaves.",
             new GUIStyle(GUI.skin.label) { wordWrap = true });
@@ -667,9 +701,17 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private void DrawShuttleTerminal()
     {
         if (selectedShuttlePort == null) return;
-        GUILayout.BeginArea(ShuttlePanel, GUI.skin.box);
+        Rect panel = UIDragManager.GetRect("shuttle-terminal", ShuttlePanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label($"{selectedShuttlePort.PortName} - Shuttle Tickets");
-        GUILayout.Label(inventory != null ? $"Balance: {inventory.Credits} credits" : string.Empty);
+        string balance = inventory != null ? $"CREDITS: {inventory.Credits}" : string.Empty;
+        Rect balanceRect = GUILayoutUtility.GetRect(new GUIContent(balance), GUI.skin.label,
+            GUILayout.Width(PlayerHAM.CompactBarWidth), GUILayout.Height(24f));
+        Color previousColor = GUI.color;
+        GUI.color = Color.black;
+        GUI.DrawTexture(balanceRect, Texture2D.whiteTexture);
+        GUI.color = previousColor;
+        GUI.Label(balanceRect, balance, PlayerHAM.BarValueStyle);
         GUILayout.Label(ScheduledShuttle.Instance != null
             ? ScheduledShuttle.Instance.GetPortStatus(selectedShuttlePort.PortIndex)
             : "Shuttle service unavailable.");
@@ -688,7 +730,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void DrawGarage()
     {
-        GUILayout.BeginArea(GaragePanel, GUI.skin.box);
+        Rect panel = UIDragManager.GetRect("garage-terminal", GaragePanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
         bool starport = selectedGarage != null && selectedGarage.IsStarport;
         string[] assets = starport ? GarageTerminal.StarshipAssets : GarageTerminal.VehicleAssets;
         GUILayout.Label(starport ? "Spawn a starship" : "Spawn a vehicle");
@@ -709,16 +752,19 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void DrawSurveyPanel()
     {
-        Rect panel = SurveyPanel;
+        Rect panel = UIDragManager.GetRect("survey-panel", SurveyPanel,
+            new Rect(0f, 0f, 22f, SurveyPanel.height));
         GUI.Box(panel, string.Empty);
-        GUI.Label(new Rect(panel.x + 10f, panel.y + 10f, panel.width - 112f, 24f), surveyMessage);
+        GUI.Label(new Rect(panel.x + 24f, panel.y + 10f, panel.width - 126f, 24f), surveyMessage);
+        if (!UIDragManager.IsLocked)
+            GUI.Label(new Rect(panel.x + 2f, panel.y + 10f, 20f, 24f), "::");
         if (GUI.Button(new Rect(panel.xMax - 92f, panel.y + 7f, 82f, 30f), "Survey"))
             SurveyResources();
     }
 
     private void DrawCrafting()
     {
-        Rect panel = CraftingPanel;
+        Rect panel = UIDragManager.GetRect("crafting-terminal", CraftingPanel);
         GUI.Box(panel, "Crafting Terminal");
         GUILayout.BeginArea(new Rect(panel.x + 12, panel.y + 30, panel.width - 24, panel.height - 42));
         GUILayout.BeginHorizontal();
@@ -786,16 +832,17 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private void DrawInventory()
     {
         Debug.Log($"DrawInventory called. Inventory ready: {(inventory != null ? inventory.IsReady : false)}");
-        GUI.Box(InventoryPanel, "Inventory / Transfer (I)");
+        Rect panel = UIDragManager.GetRect("player-inventory", InventoryPanel, 32f);
+        GUI.Box(panel, "Inventory / Transfer (I)");
         if (inventory == null || !inventory.IsReady)
         {
-            GUI.Label(new Rect(InventoryPanel.x + 12f, InventoryPanel.y + 32f, 300f, 24f), "Loading inventory...");
+            GUI.Label(new Rect(panel.x + 12f, panel.y + 32f, 300f, 24f), "Loading inventory...");
             return;
         }
 
         if (selectedInventorySlot >= inventory.Slots.Count) selectedInventorySlot = -1;
-        Rect viewport = new Rect(InventoryPanel.x + 12f, InventoryPanel.y + 38f,
-            InventoryPanel.width - 24f, InventoryPanel.height - 50f);
+        Rect viewport = new Rect(panel.x + 12f, panel.y + 38f,
+            panel.width - 24f, panel.height - 50f);
         Rect content = new Rect(0f, 0f, GridColumns * (SlotSize + SlotSpacing) - SlotSpacing,
             4f * (SlotSize + SlotSpacing) - SlotSpacing);
         Vector2 guiMousePosition = Event.current.mousePosition;
@@ -898,8 +945,15 @@ public sealed class PlayerInteraction : NetworkBehaviour
         const float buttonWidth = 112f;
         const float buttonHeight = 34f;
         const float radius = 72f;
-        radialBounds = new Rect(radialCenter.x - 130f, radialCenter.y - 112f, 260f, 224f);
+        Rect initialBounds = new Rect(radialCenter.x - 130f, radialCenter.y - 112f, 260f, 224f);
+        radialBounds = UIDragManager.GetRect("radial-menu", initialBounds,
+            new Rect(106f, 100f, 48f, 24f));
+        Vector2 dragDelta = radialBounds.position - initialBounds.position;
+        radialCenter += dragDelta;
+        radialBounds.position = initialBounds.position + dragDelta;
         GUI.Box(radialBounds, string.Empty);
+        if (!UIDragManager.IsLocked)
+            GUI.Label(new Rect(radialCenter.x - 24f, radialCenter.y - 12f, 48f, 24f), "Move");
 
         bool canSplit = CanSplitSelectedStack;
         bool canCombine = CanCombineSelectedStacks;

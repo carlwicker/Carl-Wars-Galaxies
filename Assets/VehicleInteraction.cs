@@ -31,10 +31,17 @@ public sealed class VehicleInteraction : NetworkBehaviour
 
     public bool IsRidingVehicle => mountedVehicleId.Value != Vehicle.NoRider;
     public bool IsVehicleMenuOpen => menuOpen || inventoryOpen || communicationsOpen;
-    private static Rect RiderInventoryButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 100f, 170f, 26f);
-    private static Rect RiderTransferButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 130f, 170f, 26f);
-    private static Rect RiderWarningButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 160f, 170f, 26f);
-    private static Rect RiderCommunicationsButton => new Rect(Mathf.Max(12f, Screen.width - 182f), 190f, 170f, 26f);
+    private static Rect RiderControlsPanel => UIDragManager.GetRect("vehicle-controls",
+        new Rect(Mathf.Max(12f, Screen.width - 210f), 100f, 198f, 116f),
+        new Rect(0f, 0f, 24f, 116f));
+    private static Rect RiderInventoryButton => new Rect(RiderControlsPanel.x + 28f, RiderControlsPanel.y,
+        170f, 26f);
+    private static Rect RiderTransferButton => new Rect(RiderControlsPanel.x + 28f, RiderControlsPanel.y + 30f,
+        170f, 26f);
+    private static Rect RiderWarningButton => new Rect(RiderControlsPanel.x + 28f, RiderControlsPanel.y + 60f,
+        170f, 26f);
+    private static Rect RiderCommunicationsButton => new Rect(RiderControlsPanel.x + 28f,
+        RiderControlsPanel.y + 90f, 170f, 26f);
     private static Rect CommunicationsPanel => new Rect(Mathf.Max(0f, Screen.width - 332f),
         Mathf.Min(220f, Mathf.Max(0f, Screen.height - 190f)), 320f, 180f);
 
@@ -198,6 +205,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (inventoryOpen && selectedVehicle != null) DrawInventory();
         if (IsRidingVehicle && TryGetRiddenVehicle(out Vehicle riddenVehicle))
         {
+            if (!UIDragManager.IsLocked)
+                GUI.Box(new Rect(RiderControlsPanel.x, RiderControlsPanel.y, 24f, RiderControlsPanel.height), "::");
             if (!playerInteraction.IsCombatInputBlocked)
             {
                 if (GUI.Button(RiderInventoryButton, "Player inventory")) OpenPlayerInventory();
@@ -210,7 +219,9 @@ public sealed class VehicleInteraction : NetworkBehaviour
                 if (riddenVehicle.IsStarship && GUI.Button(RiderCommunicationsButton, "Communications (C)"))
                     communicationsOpen = true;
             }
-            GUI.Label(new Rect(12f, Screen.height - 72f, 650f, 28f),
+            Rect drivingHelp = UIDragManager.GetRect("vehicle-driving-help",
+                new Rect(12f, Screen.height - 72f, 650f, 28f), 28f);
+            GUI.Label(drivingHelp,
                 riddenVehicle.IsOn && riddenVehicle.IsStarship
                     ? "W/S drive, A/D steer, Q/E turn, Shift up, Ctrl down, F exit on ground, I cargo, T power"
                     : riddenVehicle.IsOn ? "Driving: W forward, S reverse, A/D steer, Q/E turn, I inventory, T power, L lights, F dismount"
@@ -218,12 +229,14 @@ public sealed class VehicleInteraction : NetworkBehaviour
         }
         if (communicationsOpen) DrawCommunications();
         if (Time.unscaledTime < statusUntil)
-            GUI.Label(new Rect(12f, Screen.height - 105f, 600f, 28f), status);
+            GUI.Label(UIDragManager.GetRect("vehicle-status",
+                new Rect(12f, Screen.height - 105f, 600f, 28f), 28f), status);
     }
 
     private void DrawCommunications()
     {
-        GUILayout.BeginArea(CommunicationsPanel, GUI.skin.box);
+        Rect panel = UIDragManager.GetRect("communications-panel", CommunicationsPanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label("Communications");
         GUILayout.Label(communicationsStatus, new GUIStyle(GUI.skin.label) { wordWrap = true });
         if (GUILayout.Button("Request starport landing pad"))
@@ -294,10 +307,10 @@ public sealed class VehicleInteraction : NetworkBehaviour
 
     private void DrawMenu()
     {
-        Rect panel = new Rect(
+        Rect panel = UIDragManager.GetRect("vehicle-menu", new Rect(
             Mathf.Clamp(menuPosition.x, 0f, Mathf.Max(0f, Screen.width - 200f)),
             Mathf.Clamp(menuPosition.y, 0f, Mathf.Max(0f, Screen.height - 260f)),
-            200f, 260f);
+            200f, 260f));
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label(selectedVehicle.VehicleName);
         if (cargoToDestroy != null)
@@ -429,7 +442,8 @@ public sealed class VehicleInteraction : NetworkBehaviour
 
         const float width = 800f;
         float height = Mathf.Max(400f, Mathf.Min(620f, Screen.height - 40f));
-        Rect panel = new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
+        Rect panel = UIDragManager.GetRect("vehicle-inventory",
+            new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height));
         GUI.Box(panel, $"{selectedVehicle.VehicleName} inventory");
         GUI.Label(new Rect(panel.x + 15f, panel.y + 25f, 400f, 25f),
             "Select a player item, then a vehicle slot. Click a vehicle item to take one.");

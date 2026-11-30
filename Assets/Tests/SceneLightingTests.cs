@@ -104,8 +104,24 @@ public class SceneLightingTests
         {
             GameObject starport = Array.Find(scene.GetRootGameObjects(), item => item.name == "Starport");
             Assert.That(starport, Is.Not.Null);
+            GameObject groundObject = Array.Find(scene.GetRootGameObjects(), item => item.name == "Ground Plane");
+            Assert.That(groundObject, Is.Not.Null);
+            Collider ground = groundObject.GetComponent<Collider>();
+            Assert.That(ground, Is.Not.Null);
+            float worldGroundHeight = groundObject.transform.TransformPoint(Vector3.zero).y;
+            Assert.That(starport.transform.Find("Starport Ground Tile"), Is.Null);
+            Mesh groundMesh = groundObject.GetComponent<MeshFilter>().sharedMesh;
+            int flatVertexCount = 0;
+            foreach (Vector3 vertex in groundMesh.vertices)
+            {
+                flatVertexCount++;
+                Assert.That(vertex.y, Is.EqualTo(0f).Within(0.0001f),
+                    "The entire scene ground plane should be flat.");
+            }
+            Assert.That(flatVertexCount, Is.EqualTo(groundMesh.vertexCount));
             Transform standardTerminal = starport.transform.Find("Starship spawn terminal");
             Assert.That(standardTerminal, Is.Not.Null);
+            Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
             string[] ids = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
             Vector2[] sizes = { new Vector2(4f, 8f), new Vector2(8f, 12f), new Vector2(5f, 7f), new Vector2(20f, 80f) };
             var footprints = new System.Collections.Generic.List<Rect>();
@@ -116,9 +132,18 @@ public class SceneLightingTests
                 Assert.That(pad, Is.Not.Null);
                 Bounds bounds = pad.GetComponent<MeshFilter>().sharedMesh.bounds;
                 Vector3 scaledSize = Vector3.Scale(bounds.size, pad.lossyScale);
-                Assert.That(scaledSize.x, Is.EqualTo(sizes[i].x).Within(0.01f));
+                Assert.That(scaledSize.x, Is.EqualTo(sizes[i].x + 5f).Within(0.01f));
                 Assert.That(scaledSize.y, Is.EqualTo(0.25f).Within(0.01f));
-                Assert.That(scaledSize.z, Is.EqualTo(sizes[i].y).Within(0.01f));
+                Assert.That(scaledSize.z, Is.EqualTo(sizes[i].y + 5f).Within(0.01f));
+                for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
+                {
+                    Vector3 corner = pad.TransformPoint(bounds.center
+                        + new Vector3(x * bounds.extents.x, 0f, z * bounds.extents.z));
+                    Assert.That(ground.Raycast(new Ray(corner + Vector3.up * 100f, Vector3.down),
+                        out RaycastHit groundHit, 200f), Is.True);
+                    Assert.That(groundHit.point.y, Is.EqualTo(worldGroundHeight).Within(0.01f));
+                }
                 Vector3 worldCenter = pad.TransformPoint(bounds.center);
                 Rect footprint = new Rect(worldCenter.x - scaledSize.x * 0.5f,
                     worldCenter.z - scaledSize.z * 0.5f, scaledSize.x, scaledSize.z);
@@ -137,6 +162,8 @@ public class SceneLightingTests
                         Is.EqualTo(bounds.extents.x).Within(0.01f));
                     Assert.That(Mathf.Abs(offset.z) + lamp.localScale.z * 0.5f,
                         Is.EqualTo(bounds.extents.z).Within(0.01f));
+                    Assert.That(lamp.position.y,
+                        Is.EqualTo(pad.position.y + scaledSize.y * 0.5f + 0.125f).Within(0.01f));
                     int corner = (offset.x > 0f ? 2 : 0) + (offset.z > 0f ? 1 : 0);
                     corners |= 1 << corner;
                 }
@@ -167,7 +194,6 @@ public class SceneLightingTests
                 AssertNameplateAboveLight(terminal.Find("Pad terminal nameplate"), terminalLight);
             }
             Assert.That(footprints.Count, Is.EqualTo(12));
-            Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
             Component environment = starport.GetComponent(environmentType);
             environmentType.GetMethod("ClearPadOccupancy", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(environment, null);

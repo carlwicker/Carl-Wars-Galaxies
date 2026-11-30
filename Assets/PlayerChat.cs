@@ -108,11 +108,15 @@ public class PlayerChat : NetworkBehaviour
     {
         if (!IsOwner || !IsChatActive) return;
 
-        Rect chatPanel = new Rect(12f, Screen.height - 72f, 420f, 60f);
-        GUILayout.BeginArea(chatPanel);
+        Rect chatPanel = UIDragManager.GetRect("player-chat",
+            new Rect(12f, Screen.height - 72f, 420f, 60f), new Rect(0f, 0f, 18f, 60f));
+        GUI.Box(chatPanel, GUIContent.none);
+        if (!UIDragManager.IsLocked)
+            GUI.Label(new Rect(chatPanel.x + 2f, chatPanel.y + 18f, 16f, 24f), "::");
+        GUILayout.BeginArea(new Rect(chatPanel.x + 20f, chatPanel.y, chatPanel.width - 20f, chatPanel.height));
         GUILayout.BeginHorizontal();
         GUI.SetNextControlName("PlayerChatInput");
-        chatInput = GUILayout.TextField(chatInput, 128, GUILayout.Width(320f), GUILayout.Height(26f));
+        chatInput = GUILayout.TextField(chatInput, 128, GUILayout.Width(300f), GUILayout.Height(26f));
         if (focusInputOnNextGuiPass)
         {
             GUI.FocusControl("PlayerChatInput");

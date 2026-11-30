@@ -53,6 +53,24 @@ public class VehicleCollisionTests
     }
 
     [Test]
+    public void LargerVehicleFootprintsHaveSlowerTurnRates()
+    {
+        FieldInfo dimensions = vehicleType.GetField("dimensions", BindingFlags.Instance | BindingFlags.NonPublic);
+        PropertyInfo turnRate = vehicleType.GetProperty("TurnRateMultiplier");
+
+        dimensions.SetValue(vehicle, new Vector3Int(1, 1, 4));
+        float bikeTurnRate = (float)turnRate.GetValue(vehicle);
+        dimensions.SetValue(vehicle, new Vector3Int(5, 5, 5));
+        float heavyVehicleTurnRate = (float)turnRate.GetValue(vehicle);
+        dimensions.SetValue(vehicle, new Vector3Int(20, 10, 80));
+        float destroyerTurnRate = (float)turnRate.GetValue(vehicle);
+
+        Assert.That(bikeTurnRate, Is.EqualTo(1f));
+        Assert.That(heavyVehicleTurnRate, Is.LessThan(bikeTurnRate));
+        Assert.That(destroyerTurnRate, Is.LessThan(heavyVehicleTurnRate));
+    }
+
+    [Test]
     public void VehicleBarsAreVisibleOnlyForLocalSelectionOrRider()
     {
         Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
@@ -3023,9 +3041,7 @@ public class VehicleCollisionTests
         obstacle = new GameObject("Test ground");
         obstacle.SetActive(false);
         obstacle.transform.position = origin + Vector3.right * 13f;
-        Component terrain = obstacle.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
-        terrain.GetType().GetField("heightAmplitude", BindingFlags.Instance | BindingFlags.NonPublic)
-            .SetValue(terrain, 0f);
+        obstacle.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
         obstacle.SetActive(true);
         Type loader = Type.GetType("VehicleAssetLoader, Assembly-CSharp");
         loader.GetMethod("ApplyAssetToVehicle", new[] { vehicleType, typeof(string) })

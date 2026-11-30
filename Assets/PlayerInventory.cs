@@ -166,17 +166,16 @@ public sealed class PlayerInventory : NetworkBehaviour
         return deliveryStage.Value == 1 || deliveryStage.Value == 2;
     }
 
-    public string DeliverySummary
+    public string DeliveryMissionSummary
     {
         get
         {
-            string balance = $"Credits: {credits.Value}";
-            if (!TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)) return balance;
+            if (!TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)) return string.Empty;
             string action = isLoad ? "LOAD" : "UNLOAD";
             Vector2 offset = new Vector2(destination.x - transform.position.x, destination.z - transform.position.z);
             float bearing = Mathf.Repeat(Mathf.Atan2(offset.x, offset.y) * Mathf.Rad2Deg, 360f);
             string direction = DeliveryDirections[Mathf.RoundToInt(bearing / 45f) % DeliveryDirections.Length];
-            return $"{balance} | {action}: {deliveryTransferred.Value}/{DeliveryQuantity} | X {destination.x:0}, Z {destination.z:0} ({offset.magnitude:0}m {direction})";
+            return $"{action}: {deliveryTransferred.Value}/{DeliveryQuantity} | X {destination.x:0}, Z {destination.z:0} ({offset.magnitude:0}m {direction})";
         }
     }
 

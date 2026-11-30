@@ -24,6 +24,8 @@ public sealed class Vehicle : NetworkBehaviour
     private const double RechargeStationaryDelay = 0.25;
     private const float StarshipAudioMaxDistance = ThrusterEffects.AudioMaxDistance;
     private const float HitchExtension = 2.5f;
+    private const float ReferenceTurnFootprint = 2f;
+    private const float MinimumTurnRateMultiplier = 0.1f;
     private const float WarningFlashDuration = 0.15f;
     private const float WarningFlashGap = 0.15f;
     private const float WarningFlashPause = 1f;
@@ -167,6 +169,15 @@ public sealed class Vehicle : NetworkBehaviour
         }
     }
     public float EngineSpeedMultiplier => engineSpeed.Value > 0 ? engineSpeed.Value / 100f : 1f;
+    public float TurnRateMultiplier
+    {
+        get
+        {
+            float footprintScale = Mathf.Sqrt(Mathf.Max(1f, dimensions.x * (float)dimensions.z));
+            return Mathf.Clamp(ReferenceTurnFootprint / footprintScale,
+                MinimumTurnRateMultiplier, 1f);
+        }
+    }
     public bool HasPower
     {
         get

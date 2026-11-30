@@ -9,6 +9,7 @@ public sealed class StarportEnvironment : MonoBehaviour
     internal const int PadsPerShip = 3;
     private const int NpcCount = 4;
     private const float PadGap = 5f;
+    private const float PadSizeIncrease = 5f;
     private const float FirstRowStart = -49f;
     private const float PadSurfaceHeight = 0.25f;
 
@@ -44,28 +45,6 @@ public sealed class StarportEnvironment : MonoBehaviour
     private GarageTerminal terminal;
 
     public bool IsReady { get; private set; }
-
-    internal static bool TryGetGroundFootprint(out Rect footprint)
-    {
-        float halfWidth = 58f;
-        float end = FirstRowStart;
-        foreach (string assetId in GarageTerminal.StarshipAssets)
-        {
-            if (!VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
-                || !asset.isStarship || asset.dimensions == null
-                || asset.dimensions.width <= 0 || asset.dimensions.length <= 0)
-            {
-                Debug.LogError($"Cannot determine starport footprint for invalid starship '{assetId}'.");
-                footprint = default;
-                return false;
-            }
-            halfWidth = Mathf.Max(halfWidth, asset.dimensions.width * 1.5f + PadGap + 3f);
-            if (end != FirstRowStart) end += PadGap;
-            end += asset.dimensions.length;
-        }
-        footprint = Rect.MinMaxRect(-halfWidth, -54f, halfWidth, Mathf.Max(35f, end + 2f));
-        return true;
-    }
 
     public void Initialize(Collider terrain)
     {
@@ -112,8 +91,8 @@ public sealed class StarportEnvironment : MonoBehaviour
                 return false;
             }
 
-            float width = asset.dimensions.width;
-            float length = asset.dimensions.length;
+            float width = asset.dimensions.width + PadSizeIncrease;
+            float length = asset.dimensions.length + PadSizeIncrease;
             float centerZ = row == 0 ? FirstRowStart + length * 0.5f : previousEnd + PadGap + length * 0.5f;
             previousEnd = centerZ + length * 0.5f;
             for (int column = 0; column < PadsPerShip; column++)
@@ -198,16 +177,11 @@ public sealed class StarportEnvironment : MonoBehaviour
         for (int x = -1; x <= 1; x += 2)
         for (int z = -1; z <= 1; z += 2)
         {
-            Vector3 local = pad.Center + new Vector3(x * (pad.Width * 0.5f - inset), 0f,
-                z * (pad.Length * 0.5f - inset));
-            if (!TryGroundPosition(transform.TransformPoint(local), out Vector3 grounded))
-            {
-                Debug.LogError($"Cannot place landing strobe on {pad.AssetId} pad {number}.", this);
-                return false;
-            }
+            Vector3 local = new Vector3(x * (0.5f - inset / pad.Width), 0.5f,
+                z * (0.5f - inset / pad.Length));
+            Vector3 strobePosition = tile.transform.TransformPoint(local) + tile.transform.up * 0.125f;
             pad.Strobes[index] = ShuttlePort.CreateLandingStrobe(tile.transform,
-                grounded + Vector3.up * (PadSurfaceHeight + 0.125f),
-                pad.StrobeMaterial, index + 1);
+                strobePosition, pad.StrobeMaterial, index + 1);
             index++;
         }
         return true;

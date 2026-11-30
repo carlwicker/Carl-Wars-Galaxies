@@ -44,8 +44,10 @@ public sealed class PlayerCombat : NetworkBehaviour
     private string status = "Click a training dummy or vehicle to target it.";
     private float statusUntil;
 
-    private static Rect ActionBar => new Rect((Screen.width - SlotWidth * 5f) * 0.5f,
-        Screen.height - BarHeight - 12f, SlotWidth * 5f, BarHeight);
+    private static Rect ActionBar => UIDragManager.GetRect("combat-action-bar",
+        new Rect((Screen.width - SlotWidth * 5f) * 0.5f,
+            Screen.height - BarHeight - 12f, SlotWidth * 5f, BarHeight),
+        new Rect(0f, -48f, SlotWidth * 5f, 42f));
 
     internal bool IsQuickActionsVisible => (vehicle == null || !vehicle.IsRidingVehicle)
         && (transform.parent == null || transform.parent.GetComponent<ScheduledShuttle>() == null);

@@ -279,9 +279,7 @@ public class VehicleHoverDustTests
         ground.SetActive(false);
         ground.transform.position = origin + Vector3.up * 20f;
         ground.transform.localScale = new Vector3(10f, 1f, 10f);
-        Component terrain = ground.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
-        terrain.GetType().GetField("heightAmplitude", BindingFlags.Instance | BindingFlags.NonPublic)
-            .SetValue(terrain, 0f);
+        ground.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
         ground.SetActive(true);
         Physics.SyncTransforms();
 
@@ -675,9 +673,7 @@ public class VehicleHoverDustTests
         ground.SetActive(false);
         ground.transform.position = origin;
         ground.transform.localScale = new Vector3(0.1f, 1f, 0.1f);
-        Component terrain = ground.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
-        terrain.GetType().GetField("heightAmplitude", BindingFlags.Instance | BindingFlags.NonPublic)
-            .SetValue(terrain, 0f);
+        ground.AddComponent(Type.GetType("UnevenGround, Assembly-CSharp"));
         ground.SetActive(true);
         yield return null;
 

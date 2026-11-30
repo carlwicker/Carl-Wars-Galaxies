@@ -206,6 +206,7 @@ public class PlayerMovement : NetworkBehaviour
             return;
         }
 
+        float turnRate = vehicleSteeringSpeed * vehicle.TurnRateMultiplier;
         float steering = (keyboard.dKey.isPressed ? 1f : 0f)
             - (keyboard.aKey.isPressed ? 1f : 0f);
         float onSpotTurn = (keyboard.eKey.isPressed ? 1f : 0f)
@@ -216,7 +217,7 @@ public class PlayerMovement : NetworkBehaviour
             float landedTurn = steering + onSpotTurn;
             if (landedTurn != 0f)
             {
-                Quaternion turn = Quaternion.Euler(0f, landedTurn * vehicleSteeringSpeed * 0.1f * Time.deltaTime, 0f);
+                Quaternion turn = Quaternion.Euler(0f, landedTurn * turnRate * 0.1f * Time.deltaTime, 0f);
                 transform.rotation = vehicle.ConstrainRiderRotation(controller, transform.rotation * turn);
             }
             SetDrivingSignals(vehicle, false, false);
@@ -256,7 +257,7 @@ public class PlayerMovement : NetworkBehaviour
         if (steering != 0f && (Mathf.Abs(vehicleSpeed) > 0.01f || stationarySteering))
         {
             float travelDirection = stationarySteering ? 1f : Mathf.Sign(vehicleSpeed);
-            float steeringSpeed = stationarySteering ? vehicleSteeringSpeed * 0.2f : vehicleSteeringSpeed;
+            float steeringSpeed = stationarySteering ? turnRate * 0.2f : turnRate;
             Quaternion turn = Quaternion.Euler(0f,
                 steering * steeringSpeed * travelDirection * Time.deltaTime, 0f);
             transform.rotation = vehicle.ConstrainRiderRotation(controller, transform.rotation * turn);
@@ -264,7 +265,7 @@ public class PlayerMovement : NetworkBehaviour
         if (onSpotTurn != 0f)
         {
             Quaternion turn = Quaternion.Euler(0f,
-                onSpotTurn * vehicleSteeringSpeed * Time.deltaTime, 0f);
+                onSpotTurn * turnRate * Time.deltaTime, 0f);
             transform.rotation = vehicle.ConstrainRiderRotation(controller, transform.rotation * turn);
         }
 

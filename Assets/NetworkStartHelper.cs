@@ -42,11 +42,11 @@ public class NetworkStartHelper : MonoBehaviour
             return;
         }
 
-        Rect panel = new Rect(
+        Rect panel = UIDragManager.GetRect("login-panel", new Rect(
             (Screen.width - LoginPanelWidth) * 0.5f,
             (Screen.height - LoginPanelHeight) * 0.5f,
             LoginPanelWidth,
-            LoginPanelHeight);
+            LoginPanelHeight));
 
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label("Character name");
@@ -81,11 +81,11 @@ public class NetworkStartHelper : MonoBehaviour
 
     private void DrawSessionStatus()
     {
-        Rect panel = new Rect(
+        Rect panel = UIDragManager.GetRect("session-status", new Rect(
             Screen.width - SessionPanelWidth - ScreenEdgePadding,
             Screen.height - SessionPanelHeight - ScreenEdgePadding,
             SessionPanelWidth,
-            SessionPanelHeight);
+            SessionPanelHeight), new Rect(0f, 0f, SessionPanelWidth - 60f, 24f));
 
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.BeginHorizontal();

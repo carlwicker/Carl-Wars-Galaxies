@@ -254,7 +254,14 @@ public class CameraFollow : MonoBehaviour
 
     private void OnGUI()
     {
-        if (target == null || Event.current.type != EventType.Repaint) return;
+        if (target == null) return;
+
+        float width = Mathf.Min(220f, Screen.width - 24f);
+        if (width <= 0f) return;
+
+        Rect bounds = UIDragManager.GetRect("camera-compass",
+            new Rect((Screen.width - width) * 0.5f, 8f, width, 49f), 49f);
+        if (Event.current.type != EventType.Repaint) return;
 
         if (compassLabelStyle == null)
         {
@@ -270,10 +277,6 @@ public class CameraFollow : MonoBehaviour
             };
         }
 
-        float width = Mathf.Min(220f, Screen.width - 24f);
-        if (width <= 0f) return;
-
-        Rect bounds = new Rect((Screen.width - width) * 0.5f, 8f, width, 49f);
         GUI.BeginGroup(bounds);
 
         float heading = Mathf.Repeat(transform.eulerAngles.y, 360f);

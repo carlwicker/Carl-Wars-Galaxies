@@ -16,7 +16,8 @@ public sealed class SceneLighting : MonoBehaviour
     private Color daytimeAmbient;
     private double sceneStartTime;
     private PlayerInteraction hostPlayer;
-    private static Rect ControlsPanel => new Rect(Mathf.Max(12f, Screen.width - 182f), 12f, 170f, 76f);
+    private static Rect ControlsPanel => UIDragManager.GetRect("lighting-controls",
+        new Rect(Mathf.Max(12f, Screen.width - 182f), 12f, 170f, 96f), 22f);
 
     private void Awake()
     {
@@ -76,24 +77,25 @@ public sealed class SceneLighting : MonoBehaviour
         GUI.BeginGroup(ControlsPanel);
         if (hostPlayer == null)
         {
-            GUI.Label(new Rect(6f, 4f, 158f, 20f), "Synchronizing time...");
+            GUI.Label(new Rect(6f, 24f, 158f, 20f), "Synchronizing time...");
             GUI.EndGroup();
             return;
         }
 
+        GUI.Label(new Rect(6f, 2f, 158f, 20f), "Lighting");
         float hours = HoursAtTime(manager.ServerTime.Time + hostPlayer.LightingTimeOffset);
         int minutes = Mathf.FloorToInt(hours * 60f) % (24 * 60);
         bool canControl = manager.IsHost;
-        GUI.Label(new Rect(6f, 2f, 158f, 20f),
+        GUI.Label(new Rect(6f, 22f, 158f, 20f),
             $"Time: {minutes / 60:00}:{minutes % 60:00}" + (canControl ? "" : " (host only)"));
         bool previousEnabled = GUI.enabled;
         GUI.enabled = previousEnabled && canControl;
-        float selectedHours = GUI.HorizontalSlider(new Rect(8f, 22f, 154f, 16f), hours, 0f, 24f);
+        float selectedHours = GUI.HorizontalSlider(new Rect(8f, 42f, 154f, 16f), hours, 0f, 24f);
         if (canControl && selectedHours != hours)
             hostPlayer.SetLightingTimeOffset(CycleTimeAtHours(selectedHours) - manager.ServerTime.Time);
 
-        GUI.Label(new Rect(6f, 37f, 158f, 20f), $"Sun: {Mathf.RoundToInt(hostPlayer.SunBrightness * 100f)}%");
-        float selectedBrightness = GUI.HorizontalSlider(new Rect(8f, 57f, 154f, 16f),
+        GUI.Label(new Rect(6f, 57f, 158f, 20f), $"Sun: {Mathf.RoundToInt(hostPlayer.SunBrightness * 100f)}%");
+        float selectedBrightness = GUI.HorizontalSlider(new Rect(8f, 77f, 154f, 16f),
             hostPlayer.SunBrightness, 0f, MaxSunBrightness);
         if (canControl && selectedBrightness != hostPlayer.SunBrightness)
             hostPlayer.SetSunBrightness(selectedBrightness);
