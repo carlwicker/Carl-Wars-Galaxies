@@ -10,6 +10,7 @@ public sealed class HousingTerminal : MonoBehaviour
 
     private Material terminalLightMaterial;
     private Material screenMaterial;
+    private TerminalCombatTarget combatTarget;
 
     public static int GetDeedPrice(int size) => DeedPrices[ValidateSize(size)];
     public static int GetDailyMaintenance(int size) => DailyMaintenanceCosts[ValidateSize(size)];
@@ -77,7 +78,7 @@ public sealed class HousingTerminal : MonoBehaviour
         TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         screenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
-            "Housing terminal light cube");
+            "Housing terminal light cube", true);
 
         GameObject label = new GameObject("Housing terminal nameplate");
         label.transform.SetParent(transform, false);
@@ -91,11 +92,13 @@ public sealed class HousingTerminal : MonoBehaviour
         text.text = "Housing Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+        combatTarget = TerminalCombatTarget.Create(body, "Housing Terminal", label);
     }
 
     public bool IsWithinRange(Vector3 position)
     {
-        return (position - transform.position).sqrMagnitude <= InteractionRange * InteractionRange;
+        return combatTarget != null && combatTarget.IsAvailable
+            && (position - transform.position).sqrMagnitude <= InteractionRange * InteractionRange;
     }
 
     private void OnDestroy()

@@ -25,6 +25,17 @@ public static class HostInventoryStore
     }
 
     [Serializable]
+    public sealed class SavedWaypoint
+    {
+        public string name;
+        public string scene;
+        public float x;
+        public float y;
+        public float z;
+        public float radius;
+    }
+
+    [Serializable]
     public sealed class SavedPickup
     {
         public string pickupId;
@@ -155,6 +166,7 @@ public static class HostInventoryStore
         public string characterName;
         public string characterRace;
         public List<SavedItem> items = new List<SavedItem>();
+        public List<SavedWaypoint> waypoints = new List<SavedWaypoint>();
         public int credits;
         public int skillPoints = 250;
         public List<string> skillBoxes = new List<string>();
@@ -195,6 +207,42 @@ public static class HostInventoryStore
         }
 
         return new List<SavedItem>();
+    }
+
+    public static List<SavedWaypoint> LoadWaypoints(string playerId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new InvalidDataException("Cannot load waypoints without a player ID.");
+
+        SaveData data = ReadSaveData();
+        foreach (PlayerSave player in data.players)
+        {
+            if (player == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (player.playerId != playerId) continue;
+
+            List<SavedWaypoint> savedWaypoints = player.waypoints ?? new List<SavedWaypoint>();
+            foreach (SavedWaypoint waypoint in savedWaypoints)
+                ValidateWaypoint(waypoint);
+            return CloneWaypoints(savedWaypoints);
+        }
+
+        return new List<SavedWaypoint>();
+    }
+
+    public static void SaveWaypoints(string playerId, List<SavedWaypoint> waypoints)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new InvalidDataException("Cannot save waypoints without a player ID.");
+        if (waypoints == null)
+            throw new InvalidDataException("Cannot save a null waypoint list.");
+
+        foreach (SavedWaypoint waypoint in waypoints)
+            ValidateWaypoint(waypoint);
+
+        SaveData data = ReadSaveData();
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        player.waypoints = CloneWaypoints(waypoints);
+        WriteSaveData(data);
     }
 
     public static int LoadCredits(string playerId)
@@ -316,6 +364,18 @@ public static class HostInventoryStore
     {
         if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f || value > 100f)
             throw new InvalidDataException($"The player's {name} value is invalid.");
+    }
+
+    private static void ValidateWaypoint(SavedWaypoint waypoint)
+    {
+        if (waypoint == null || string.IsNullOrWhiteSpace(waypoint.name)
+            || System.Text.Encoding.UTF8.GetByteCount(waypoint.name) > 61
+            || (waypoint.scene != null && System.Text.Encoding.UTF8.GetByteCount(waypoint.scene) > 125)
+            || float.IsNaN(waypoint.x) || float.IsInfinity(waypoint.x)
+            || float.IsNaN(waypoint.y) || float.IsInfinity(waypoint.y)
+            || float.IsNaN(waypoint.z) || float.IsInfinity(waypoint.z)
+            || float.IsNaN(waypoint.radius) || float.IsInfinity(waypoint.radius) || waypoint.radius < 0f)
+            throw new InvalidDataException("The host save contains an invalid waypoint.");
     }
 
     public static SavedPlayerLocation LoadPlayerLocation(string playerId)
@@ -1180,6 +1240,31 @@ public static class HostInventoryStore
                     coldResistance = item.coldResistance,
                     decayResistance = item.decayResistance,
                     entangleResistance = item.entangleResistance
+                });
+            }
+        }
+
+        return clones;
+    }
+
+    private static List<SavedWaypoint> CloneWaypoints(List<SavedWaypoint> waypoints)
+    {
+        List<SavedWaypoint> clones = new List<SavedWaypoint>();
+        if (waypoints == null) return clones;
+
+        for (int i = 0; i < waypoints.Count; i++)
+        {
+            SavedWaypoint waypoint = waypoints[i];
+            if (waypoint != null)
+            {
+                clones.Add(new SavedWaypoint
+                {
+                    name = waypoint.name,
+                    scene = waypoint.scene,
+                    x = waypoint.x,
+                    y = waypoint.y,
+                    z = waypoint.z,
+                    radius = waypoint.radius
                 });
             }
         }

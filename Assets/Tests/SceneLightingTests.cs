@@ -225,7 +225,9 @@ public class SceneLightingTests
                 Assert.That(terminalLight.position.x, Is.EqualTo(terminal.position.x).Within(0.001f));
                 Assert.That(terminalLight.position.z, Is.EqualTo(terminal.position.z).Within(0.001f));
                 Assert.That(terminalLight.position.y, Is.GreaterThan(terminal.position.y + 1f));
-                Assert.That(terminalLight.GetComponent<Collider>(), Is.Null);
+                Assert.That(terminalLight.GetComponent<Collider>().isTrigger, Is.True);
+                Assert.That(terminalLight.GetComponent("TerminalCombatTarget"), Is.Not.Null);
+                Assert.That(terminal.GetComponent("TerminalCombatTarget"), Is.Not.Null);
                 Light lightCube = terminalLight.GetComponent<Light>();
                 Assert.That(lightCube, Is.Not.Null);
                 Assert.That(lightCube.enabled, Is.True);
@@ -262,7 +264,9 @@ public class SceneLightingTests
                 Assert.That(body.GetComponent<MeshFilter>().sharedMesh, Is.EqualTo(capsuleMesh));
                 Assert.That(body.localPosition, Is.EqualTo(Vector3.up));
                 Assert.That(body.localScale, Is.EqualTo(Vector3.one));
-                Assert.That(npc.GetComponentsInChildren<Collider>().Length, Is.Zero);
+                Collider npcCollider = npc.GetComponent<Collider>();
+                Assert.That(npcCollider, Is.Not.Null);
+                Assert.That(npcCollider.isTrigger, Is.True);
             }
             Type type = Type.GetType("StarportEnvironment, Assembly-CSharp");
             MethodInfo position = type.GetMethod("NpcPosition", BindingFlags.Static | BindingFlags.NonPublic);
@@ -915,7 +919,9 @@ public class SceneLightingTests
                 Assert.That(cube.position.x, Is.EqualTo(body.position.x).Within(0.001f));
                 Assert.That(cube.position.z, Is.EqualTo(body.position.z).Within(0.001f));
                 Assert.That(cube.position.y, Is.GreaterThan(body.position.y + 1f));
-                Assert.That(cube.GetComponent<Collider>(), Is.Null);
+                Assert.That(cube.GetComponent<Collider>().isTrigger, Is.True);
+                Assert.That(cube.GetComponent("TerminalCombatTarget"), Is.Not.Null);
+                Assert.That(body.GetComponent("TerminalCombatTarget"), Is.Not.Null);
                 Assert.That(cube.GetComponent<Light>().enabled, Is.True);
                 Assert.That(cube.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
                     Is.GreaterThan(1f));

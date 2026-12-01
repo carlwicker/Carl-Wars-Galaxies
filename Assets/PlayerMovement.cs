@@ -13,6 +13,7 @@ public class PlayerMovement : NetworkBehaviour
     [SerializeField, Min(0.1f)] private float vehicleSteeringSpeed = 90f;
     [SerializeField] private float rotationSpeed = 15f;
     [SerializeField] private float gravity = -9.81f;
+    [SerializeField, Min(0.1f)] private float jumpSpeed = 2f;
 
     private CharacterController controller;
     private PlayerChat playerChat;
@@ -224,6 +225,12 @@ public class PlayerMovement : NetworkBehaviour
         SetDrivingSignals(null, false, false);
         if (Keyboard.current == null) return;
 
+        if (controller.isGrounded
+            && Keyboard.current.spaceKey.wasPressedThisFrame)
+        {
+            velocity.y = jumpSpeed;
+        }
+
         float x = 0f;
         float z = 0f;
 
@@ -262,7 +269,8 @@ public class PlayerMovement : NetworkBehaviour
 
             moveDirection.Normalize();
             Quaternion targetRotation = Quaternion.LookRotation(moveDirection, Vector3.up);
-            Quaternion rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
+            float turnFraction = 1f - Mathf.Exp(-rotationSpeed * Time.deltaTime);
+            Quaternion rotation = Quaternion.Slerp(transform.rotation, targetRotation, turnFraction);
             Vector3 movement = moveDirection * moveSpeed * Time.deltaTime;
             Move(movement, vehicle);
             transform.rotation = rotation;

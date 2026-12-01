@@ -6,6 +6,7 @@ public sealed class CraftingTerminal : MonoBehaviour
     public const float InteractionRange = 5f;
     private Material terminalLightMaterial;
     private Material screenMaterial;
+    private TerminalCombatTarget combatTarget;
 
     private void Awake()
     {
@@ -16,7 +17,7 @@ public sealed class CraftingTerminal : MonoBehaviour
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         screenMaterial = TerminalScreen.Create(body.transform);
-        terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Crafting terminal light cube");
+        terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Crafting terminal light cube", true);
 
         GameObject label = new GameObject("Terminal nameplate");
         label.transform.SetParent(transform, false);
@@ -30,11 +31,13 @@ public sealed class CraftingTerminal : MonoBehaviour
         text.text = "Crafting Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+        combatTarget = TerminalCombatTarget.Create(body, "Crafting Terminal", label);
     }
 
     public bool IsWithinRange(Vector3 position)
     {
-        return (position - transform.position).sqrMagnitude <= InteractionRange * InteractionRange;
+        return combatTarget != null && combatTarget.IsAvailable
+            && (position - transform.position).sqrMagnitude <= InteractionRange * InteractionRange;
     }
 
     private void OnDestroy()

@@ -26,7 +26,10 @@ The prototype supports roughly 1–8 players per session. The long-term target i
 - **Player & camera** – camera-relative WASD movement, orbiting/zooming camera, named characters and unified nameplates.
 - **Chat** – networked text chat with overhead speech bubbles.
 - **Inventory** – 24-slot grid with stacking, pick up, drop, split, combine and use.
-- **Combat** – Health/Action/Mind (HAM) pools, five pistol actions on keys `1`–`5`, targetable training dummies and vehicles, range and line-of-sight checks, cooldowns, muzzle flash, laser bolt and laser sound.
+- **Selection** – a yellow glowing orb appears above the selected world object.
+- **Waypoints** – select an object and enter `/way` in chat to save a waypoint. Its translucent beam, rings and rising ground particles surround the object's footprint with one meter of clearance. The inventory's Waypoints tab shows each waypoint's scene and coordinates and lets you select or delete it. Older waypoints without a recorded scene show "Unknown".
+- **Combat** – Health/Action/Mind (HAM) pools, five pistol actions on keys `1`–`5`, targetable NPCs, training dummies, vehicles and world terminals, range and line-of-sight checks, cooldowns, muzzle flash, laser bolt and laser sound. Terminal bodies and their light cubes have independent integrity, damage smoke and explosions; destroyed parts return after 60 seconds with a three-second fade-in. Destroyed terminal bodies cannot be used until they return.
+- **NPCs** – the red cube enemy spawns southeast of the central area at (200, -200), glows red and slowly follows players within 50 meters, and loses aggro outside that range. NPCs display names, can be targeted and damaged by any player, and respawn after defeat. The enemy's HAM bars appear when selected; it does not attack yet.
 - **Vehicles** – cube-built vehicles with Engine and Power cube slots, cargo, hover physics, collision and damage.
 - **Crafting** – crafting terminal and schematics for engine and power cubes; power cube vendor.
 - **World** – uneven terrain, starport, northern town, scheduled shuttles, street lights, housing terminals and structures, garage terminals.
@@ -50,7 +53,7 @@ The prototype supports roughly 1–8 players per session. The long-term target i
 | `W A S D` | Move |
 | Mouse | Orbit camera / select targets |
 | Scroll | Zoom |
-| `1`–`5` | Combat actions (target a dummy or vehicle first) |
+| `1`–`5` | Combat actions (target an NPC, dummy, vehicle or world terminal first) |
 | Right-click | Radial context menu |
 
 ## Project layout

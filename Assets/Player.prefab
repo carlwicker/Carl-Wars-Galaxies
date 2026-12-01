@@ -469,7 +469,7 @@ MonoBehaviour:
   ShowTopMostFoldoutHeaderGroup: 1
   moveSpeed: 6
   vehicleSpeedMultiplier: 5
-  rotationSpeed: 3
+  rotationSpeed: 15
   gravity: -9.81
 --- !u!114 &1000000000000000007
 MonoBehaviour:

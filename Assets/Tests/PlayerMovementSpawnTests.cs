@@ -14,6 +14,56 @@ public class PlayerMovementSpawnTests
     private Component manager;
     private Scene testScene;
 
+    [UnityTest]
+    public IEnumerator MovementTurnsSmoothlyAndFasterForLargerAngles()
+    {
+        Type movementType = Type.GetType("PlayerMovement, Assembly-CSharp");
+        Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+        Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
+        Type keyType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+        Type keyboardState = Type.GetType("UnityEngine.InputSystem.LowLevel.KeyboardState, Unity.InputSystem");
+        object keyboard = inputSystem.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
+            .Invoke(null, new object[] { "Keyboard", null, null });
+        GameObject testPlayer = new GameObject("Movement rotation test player");
+        Component movement = testPlayer.AddComponent(movementType);
+        ((Behaviour)movement).enabled = false;
+        MethodInfo handleMovement = movementType.GetMethod("HandleMovement", BindingFlags.Instance | BindingFlags.NonPublic);
+        movementType.GetField("rotationSpeed", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(movement, 3f);
+
+        try
+        {
+            MethodInfo queueState = null;
+            foreach (MethodInfo method in inputSystem.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                if (method.Name == "QueueStateEvent" && method.IsGenericMethodDefinition)
+                    queueState = method.MakeGenericMethod(keyboardState);
+            Array keys = Array.CreateInstance(keyType, 1);
+            keys.SetValue(Enum.Parse(keyType, "W"), 0);
+            object state = Activator.CreateInstance(keyboardState, new object[] { keys });
+            queueState.Invoke(null, new[] { keyboard, state, (object)(-1d) });
+            inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+            yield return null;
+
+            Quaternion target = Quaternion.Euler(0f, 45f, 0f);
+            Quaternion smallStart = Quaternion.Euler(0f, 15f, 0f);
+            testPlayer.transform.rotation = smallStart;
+            handleMovement.Invoke(movement, new object[] { null });
+            float smallTurn = Quaternion.Angle(smallStart, testPlayer.transform.rotation);
+            Assert.That(smallTurn, Is.GreaterThan(0f).And.LessThan(30f));
+
+            Quaternion largeStart = Quaternion.Euler(0f, -75f, 0f);
+            testPlayer.transform.rotation = largeStart;
+            handleMovement.Invoke(movement, new object[] { null });
+            float largeTurn = Quaternion.Angle(largeStart, testPlayer.transform.rotation);
+            Assert.That(largeTurn, Is.GreaterThan(smallTurn * 3.9f));
+            Assert.That(Quaternion.Angle(testPlayer.transform.rotation, target), Is.GreaterThan(0f));
+        }
+        finally
+        {
+            inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
+            Object.DestroyImmediate(testPlayer);
+        }
+    }
+
     [Test]
     public void NewPlayerStartsWithOneHundredThousandCredits()
     {
@@ -327,6 +377,84 @@ public class PlayerMovementSpawnTests
             Object.Destroy(house.gameObject);
             Object.Destroy(playerObject);
             Object.Destroy(cameraObject);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator DroppedItemCanBeSelectedThroughHouseCutaway()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        Type interactionType = Type.GetType("PlayerInteraction, Assembly-CSharp");
+        Type pickupType = Type.GetType("WorldPickup, Assembly-CSharp");
+        Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
+        Vector3 position = new Vector3(11000f, 1000f, 11000f);
+        Component house = (Component)housingType.GetMethod("CreateOrUpdate").Invoke(null, new object[]
+        {
+            "pickup-cutaway-test", "owner", "Owner", "Home", 0, position, 0, 0, 0f, false
+        });
+        GameObject player = new GameObject("Interior pickup player");
+        GameObject cameraObject = new GameObject("Interior pickup camera", typeof(Camera));
+        GameObject blocker = null;
+        Component pickup = null;
+        try
+        {
+            Component interaction = player.AddComponent(interactionType);
+            player.transform.position = position + Vector3.up * 1.4f;
+            Camera camera = cameraObject.GetComponent<Camera>();
+            camera.transform.position = position + Vector3.up * 15f;
+            camera.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            camera.orthographic = true;
+            camera.orthographicSize = 5f;
+            interactionType.GetField("mainCamera", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(interaction, camera);
+            house.transform.Find("Roof").GetComponent<Renderer>().enabled = false;
+
+            const string pickupId = "drop-house-test";
+            pickupType.GetMethod("SpawnDroppedReplica").Invoke(null, new object[]
+            {
+                pickupId, "metal", "Metal", 1, position + new Vector3(1.5f, 0.91f, 0f),
+                0, 0, 0, 0, 0f, 0, 0, 0, 0
+            });
+            foreach (Object candidate in Object.FindObjectsByType(pickupType, FindObjectsInactive.Exclude))
+            {
+                if ((string)pickupType.GetProperty("PickupId").GetValue(candidate) == pickupId)
+                    pickup = (Component)candidate;
+            }
+            Assert.That(pickup, Is.Not.Null);
+            Physics.SyncTransforms();
+            MethodInfo select = interactionType.GetMethod("SelectWorldTarget",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            object[] click = { (Vector2)camera.WorldToScreenPoint(pickup.transform.position), Vector2.zero };
+            select.Invoke(interaction, click);
+            Component outline = player.GetComponent(outlineType);
+            Assert.That(outlineType.GetProperty("Target").GetValue(outline), Is.EqualTo(pickup.transform));
+            select.Invoke(interaction, click);
+            Assert.That(interactionType.GetField("radialMenuOpen", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(interaction), Is.True);
+            Assert.That(interactionType.GetField("selectedPickup", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(interaction), Is.EqualTo(pickup));
+
+            blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            blocker.transform.position = pickup.transform.position + Vector3.up * 2f;
+            Physics.SyncTransforms();
+            select.Invoke(interaction, click);
+            Assert.That(outlineType.GetProperty("Target").GetValue(outline), Is.Null,
+                "Visible objects should still block selection.");
+
+            blocker.SetActive(false);
+            player.transform.position = position + new Vector3(10f, 1.4f, 0f);
+            select.Invoke(interaction, click);
+            Assert.That(outlineType.GetProperty("Target").GetValue(outline), Is.EqualTo(house.transform),
+                "A player outside the house must not select through its roof.");
+            yield return null;
+        }
+        finally
+        {
+            Object.Destroy(house.gameObject);
+            Object.Destroy(player);
+            Object.Destroy(cameraObject);
+            if (pickup != null) Object.Destroy(pickup.gameObject);
+            if (blocker != null) Object.Destroy(blocker);
         }
     }
 
@@ -733,6 +861,29 @@ public class PlayerMovementSpawnTests
         }
     }
 
+    [Test]
+    public void HousingStructureContainmentRecognizesInteriorAndExteriorPositions()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        GameObject structureObject = new GameObject("Housing containment test");
+        Component structure = structureObject.AddComponent(housingType);
+        Vector3 position = new Vector3(10000f, 1000f, 10000f);
+        try
+        {
+            structure.transform.position = position;
+            housingType.GetProperty("Size").GetSetMethod(true).Invoke(structure, new object[] { 0 });
+            MethodInfo containsPlayer = housingType.GetMethod("ContainsPlayerInAnyStructure");
+
+            Assert.That(containsPlayer.Invoke(null, new object[] { position + Vector3.up }), Is.EqualTo(true));
+            Assert.That(containsPlayer.Invoke(null, new object[] { position + Vector3.up + Vector3.right * 10f }),
+                Is.EqualTo(false));
+        }
+        finally
+        {
+            Object.DestroyImmediate(structureObject);
+        }
+    }
+
     [UnityTest]
     public IEnumerator HouseCutawayFollowsLocalPlayerAndCameraWithoutChangingCollisions()
     {
@@ -798,8 +949,11 @@ public class PlayerMovementSpawnTests
 
             outlineType.GetMethod("SetTarget").Invoke(outline, new object[] { structure.transform });
             yield return null;
-            Assert.That(roof.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.False);
-            Assert.That(front.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.False);
+            GameObject selectionOrb = (GameObject)outlineType
+                .GetField("selectionOrb", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(outline);
+            Assert.That(selectionOrb.activeSelf, Is.True);
+            Assert.That(roof.Find("Selection Outline"), Is.Null);
+            Assert.That(front.Find("Selection Outline"), Is.Null);
             cameraObject.transform.position = position + new Vector3(-12f, 12f, -12f);
             yield return null;
             yield return null;
@@ -807,8 +961,7 @@ public class PlayerMovementSpawnTests
             Assert.That(rear.GetComponent<Renderer>().enabled, Is.False);
             Assert.That(right.GetComponent<Renderer>().enabled, Is.True);
             Assert.That(front.GetComponent<Renderer>().enabled, Is.True);
-            Assert.That(front.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.True);
-            Assert.That(rear.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(selectionOrb.activeSelf, Is.True);
 
             structure.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
             cameraObject.transform.position = structure.transform.TransformPoint(new Vector3(12f, 12f, 12f));
@@ -823,7 +976,7 @@ public class PlayerMovementSpawnTests
             Assert.That(right.GetComponent<Renderer>().enabled, Is.True);
             Assert.That(rear.GetComponent<Renderer>().enabled, Is.True);
             Assert.That(front.GetComponent<Renderer>().enabled, Is.True);
-            Assert.That(roof.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(selectionOrb.activeSelf, Is.True);
 
             localPlayer.transform.position = position + Vector3.up * 1.4f;
             yield return null;

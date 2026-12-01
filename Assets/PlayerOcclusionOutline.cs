@@ -37,6 +37,12 @@ public sealed class PlayerOcclusionOutline : NetworkBehaviour
             return;
         }
 
+        if (HousingStructure.ContainsPlayerInAnyStructure(transform.position))
+        {
+            SetOutlineVisible(false);
+            return;
+        }
+
         if (playerCamera == null || !playerCamera.isActiveAndEnabled)
         {
             playerCamera = Camera.main;

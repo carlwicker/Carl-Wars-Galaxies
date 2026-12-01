@@ -17,6 +17,17 @@ internal static class TerminalLightCube
 
     internal static Material Create(Transform parent, Vector3 position, string name, out GameObject cube)
     {
+        return Create(parent, position, name, out cube, false);
+    }
+
+    internal static Material Create(Transform parent, Vector3 position, string name, bool combatTarget)
+    {
+        return Create(parent, position, name, out _, combatTarget);
+    }
+
+    internal static Material Create(Transform parent, Vector3 position, string name, out GameObject cube,
+        bool combatTarget)
+    {
         cube = null;
         Color color = new Color(1f, 0.65f, 0.1f);
         Material material = RuntimeGlowMaterial.Create(color, new Color(5f, 2.5f, 0.2f));
@@ -28,8 +39,12 @@ internal static class TerminalLightCube
         cube.transform.position = position + Vector3.up * HeightOffset;
         cube.transform.localScale = Vector3.one * CubeSize;
         Collider collider = cube.GetComponent<Collider>();
-        collider.enabled = false;
-        Object.Destroy(collider);
+        if (combatTarget) collider.isTrigger = true;
+        else
+        {
+            collider.enabled = false;
+            Object.Destroy(collider);
+        }
         cube.GetComponent<Renderer>().sharedMaterial = material;
 
         Light light = cube.AddComponent<Light>();
@@ -38,6 +53,7 @@ internal static class TerminalLightCube
         light.intensity = 5f;
         light.range = 10f;
         cube.AddComponent<TerminalLightFlicker>();
+        if (combatTarget) TerminalCombatTarget.Create(cube, name, null, true);
         return material;
     }
 }

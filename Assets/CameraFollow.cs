@@ -260,7 +260,7 @@ public class CameraFollow : MonoBehaviour
         if (width <= 0f) return;
 
         Rect bounds = UIDragManager.GetRect("camera-compass",
-            new Rect((Screen.width - width) * 0.5f, 8f, width, 49f), 49f);
+            new Rect((Screen.width - width) * 0.5f, 8f, width, 66f), 66f);
         if (Event.current.type != EventType.Repaint) return;
 
         if (compassLabelStyle == null)
@@ -289,6 +289,22 @@ public class CameraFollow : MonoBehaviour
             GUI.Label(new Rect(x - 20f, 0f, 40f, 18f), CompassDirections[i], compassLabelStyle);
         }
 
+        float markerY = 17f;
+        if (targetInventory != null
+            && targetInventory.TryGetSelectedWaypoint(out WaypointData waypoint)
+            && targetInventory.IsWaypointSceneLoaded(waypoint)
+            && TryGetCompassMarker(target.position, waypoint.Position, heading, out float waypointOffset))
+        {
+            float margin = Mathf.Min(18f, width * 0.5f);
+            float x = Mathf.Clamp(width * (0.5f + waypointOffset / 180f), margin, width - margin);
+            compassMissionStyle.normal.textColor = new Color(0.1f, 0.8f, 1f);
+            string marker = "W";
+            if (waypointOffset <= -90f) marker = "<" + marker;
+            else if (waypointOffset >= 90f) marker += ">";
+            GUI.Label(new Rect(x - 18f, markerY, 36f, 18f), marker, compassMissionStyle);
+            markerY += 17f;
+        }
+
         if (targetInventory != null
             && targetInventory.TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)
             && TryGetCompassMarker(target.position, destination, heading, out float markerOffset))
@@ -299,10 +315,11 @@ public class CameraFollow : MonoBehaviour
             string marker = isLoad ? "L" : "U";
             if (markerOffset <= -90f) marker = "<" + marker;
             else if (markerOffset >= 90f) marker += ">";
-            GUI.Label(new Rect(x - 18f, 17f, 36f, 18f), marker, compassMissionStyle);
+            GUI.Label(new Rect(x - 18f, markerY, 36f, 18f), marker, compassMissionStyle);
+            markerY += 17f;
         }
 
-        GUI.Label(new Rect(width * 0.5f - 20f, 34f, 40f, 15f), "^", compassLabelStyle);
+        GUI.Label(new Rect(width * 0.5f - 20f, Mathf.Max(34f, markerY), 40f, 15f), "^", compassLabelStyle);
         GUI.EndGroup();
     }
 

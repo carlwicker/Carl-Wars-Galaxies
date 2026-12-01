@@ -392,6 +392,153 @@ public class CombatTests
     }
 
     [UnityTest]
+    public IEnumerator TerminalPartsTakeIndependentDamageAndRespawnAfterSixtySeconds()
+    {
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
+        yield return null;
+        Scene scene = SceneManager.GetSceneByName("Coronet");
+        Assert.That(SceneManager.SetActiveScene(scene), Is.True);
+
+        Type networkManagerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type targetType = Type.GetType("TerminalCombatTarget, Assembly-CSharp");
+        Type terminalManagerType = Type.GetType("TerminalCombatManager, Assembly-CSharp");
+        Type combatType = Type.GetType("PlayerCombat, Assembly-CSharp");
+        manager = UnityEngine.Object.FindAnyObjectByType(networkManagerType) as Component;
+        object config = networkManagerType.GetField("NetworkConfig").GetValue(manager);
+        GameObject prefab = (GameObject)config.GetType().GetField("PlayerPrefab").GetValue(config);
+        config.GetType().GetField("PlayerPrefab").SetValue(config, null);
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        config.GetType().GetField("NetworkTransport").SetValue(config, manager.gameObject.AddComponent(transportType));
+        Assert.That((bool)networkManagerType.GetMethod("StartHost").Invoke(manager, null), Is.True);
+        yield return null;
+
+        GameObject terminalRoot = Array.Find(scene.GetRootGameObjects(), item => item.name == "Crafting Terminal");
+        Assert.That(terminalRoot, Is.Not.Null);
+        terminalRoot.transform.position = new Vector3(10000f, 50f, 10005f);
+        Transform body = terminalRoot.transform.Find("Terminal body");
+        Transform light = terminalRoot.transform.Find("Crafting terminal light cube");
+        Component bodyTarget = body.GetComponent(targetType);
+        Component lightTarget = light.GetComponent(targetType);
+        Component terminalManager = UnityEngine.Object.FindAnyObjectByType(terminalManagerType) as Component;
+        Assert.That((bool)terminalManagerType.GetProperty("IsSpawned").GetValue(terminalManager), Is.True);
+
+        player = UnityEngine.Object.Instantiate(prefab);
+        UnityEngine.Object.DestroyImmediate(player.GetComponent(Type.GetType("VehicleInteraction, Assembly-CSharp")));
+        UnityEngine.Object.DestroyImmediate(player.GetComponent(Type.GetType("PlayerInventory, Assembly-CSharp")));
+        ((Behaviour)player.GetComponent(Type.GetType("PlayerMovement, Assembly-CSharp"))).enabled = false;
+        player.transform.position = new Vector3(10000f, 50f, 10000f);
+        networkObjectType.GetMethod("SpawnAsPlayerObject")
+            .Invoke(player.GetComponent(networkObjectType), new object[] { 0UL, true });
+        Physics.SyncTransforms();
+        yield return null;
+
+        Component combat = player.GetComponent(combatType);
+        MethodInfo fire = combatType.GetMethod("UseTerminalActionServerRpc",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        object cooldown = combatType.GetField("nextActionTime", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(combat);
+        PropertyInfo cooldownValue = cooldown.GetType().GetProperty("Value");
+        PropertyInfo id = targetType.GetProperty("Id");
+        PropertyInfo integrity = targetType.GetProperty("Integrity");
+        PropertyInfo available = targetType.GetProperty("IsAvailable");
+        object bodyId = id.GetValue(bodyTarget);
+        object lightId = id.GetValue(lightTarget);
+
+        obstacle = new GameObject("Terminal selection test camera");
+        Camera camera = obstacle.AddComponent<Camera>();
+        camera.transform.position = new Vector3(10000f, 53f, 10000f);
+        camera.transform.LookAt(light);
+        Component interaction = player.GetComponent("PlayerInteraction");
+        Type interactionType = interaction.GetType();
+        interactionType.GetField("mainCamera", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(interaction, camera);
+        interactionType.GetMethod("SelectWorldTarget", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(interaction, new object[] { new Vector2(Screen.width * 0.5f, Screen.height * 0.5f), Vector2.zero });
+        Assert.That(interactionType.GetProperty("SelectedTarget").GetValue(interaction), Is.EqualTo(light));
+        UnityEngine.Object.Destroy(obstacle);
+        obstacle = null;
+
+        fire.Invoke(combat, new[] { (object)0, bodyId });
+        yield return null;
+        Assert.That((float)integrity.GetValue(bodyTarget), Is.EqualTo(88f));
+        ParticleSystem smoke = body.Find("Terminal damage smoke").GetComponent<ParticleSystem>();
+        Assert.That(smoke.velocityOverLifetime.x.mode, Is.EqualTo(smoke.velocityOverLifetime.y.mode));
+        Assert.That(smoke.velocityOverLifetime.z.mode, Is.EqualTo(smoke.velocityOverLifetime.y.mode));
+        float initialSmoke = smoke.emission.rateOverTime.constant;
+        cooldownValue.SetValue(cooldown, 0d);
+        fire.Invoke(combat, new[] { (object)0, bodyId });
+        yield return null;
+        Assert.That(smoke.emission.rateOverTime.constant, Is.GreaterThan(initialSmoke));
+        Assert.That((float)integrity.GetValue(lightTarget), Is.EqualTo(100f));
+
+        cooldownValue.SetValue(cooldown, 0d);
+        player.transform.position = new Vector3(10000f, 50f, 9993f);
+        fire.Invoke(combat, new[] { (object)0, bodyId });
+        yield return null;
+        Assert.That((float)integrity.GetValue(bodyTarget), Is.EqualTo(76f), "Terminal shots must obey pistol range.");
+        player.transform.position = new Vector3(10000f, 50f, 10000f);
+        obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        obstacle.transform.position = new Vector3(10000f, 51f, 10002.5f);
+        Physics.SyncTransforms();
+        fire.Invoke(combat, new[] { (object)0, bodyId });
+        yield return null;
+        Assert.That((float)integrity.GetValue(bodyTarget), Is.EqualTo(76f), "Walls must block terminal shots.");
+        UnityEngine.Object.Destroy(obstacle);
+        obstacle = null;
+        yield return null;
+
+        Physics.SyncTransforms();
+        fire.Invoke(combat, new[] { (object)0, lightId });
+        yield return null;
+        Assert.That((float)integrity.GetValue(lightTarget), Is.EqualTo(88f));
+        Assert.That((float)integrity.GetValue(bodyTarget), Is.EqualTo(76f));
+
+        MethodInfo damage = terminalManagerType.GetMethod("ApplyDamage", BindingFlags.Instance | BindingFlags.NonPublic);
+        damage.Invoke(terminalManager, new object[] { lightTarget, 100f });
+        Assert.That((bool)available.GetValue(lightTarget), Is.False);
+        Assert.That((bool)available.GetValue(bodyTarget), Is.True);
+        Component crafting = terminalRoot.GetComponent("CraftingTerminal");
+        MethodInfo inRange = crafting.GetType().GetMethod("IsWithinRange");
+        Assert.That((bool)inRange.Invoke(crafting, new object[] { terminalRoot.transform.position }), Is.True);
+        Assert.That(light.GetComponent<Collider>().enabled, Is.False);
+        Assert.That(GameObject.Find("Terminal explosion"), Is.Not.Null);
+
+        damage.Invoke(terminalManager, new object[] { bodyTarget, 100f });
+        Assert.That((bool)inRange.Invoke(crafting, new object[] { terminalRoot.transform.position }), Is.False);
+        Assert.That(body.GetComponent<Collider>().enabled, Is.False);
+        object states = terminalManagerType.GetField("states", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(terminalManager);
+        PropertyInfo item = states.GetType().GetProperty("Item");
+        int count = (int)states.GetType().GetProperty("Count").GetValue(states);
+        int bodyIndex = -1;
+        for (int i = 0; i < count; i++)
+        {
+            object entry = item.GetValue(states, new object[] { i });
+            if (entry.GetType().GetField("Id").GetValue(entry).Equals(bodyId)) bodyIndex = i;
+        }
+        Assert.That(bodyIndex, Is.GreaterThanOrEqualTo(0));
+        object state = item.GetValue(states, new object[] { bodyIndex });
+        object serverTime = networkManagerType.GetProperty("ServerTime").GetValue(manager);
+        double now = (double)serverTime.GetType().GetProperty("Time").GetValue(serverTime);
+        FieldInfo respawn = state.GetType().GetField("RespawnTime");
+        Assert.That((double)respawn.GetValue(state) - now, Is.EqualTo(60d).Within(0.5d));
+        respawn.SetValue(state, now - 1.5d);
+        item.SetValue(states, state, new object[] { bodyIndex });
+        yield return null;
+        Assert.That((bool)available.GetValue(bodyTarget), Is.True);
+        Assert.That((bool)inRange.Invoke(crafting, new object[] { terminalRoot.transform.position }), Is.True);
+        Assert.That((bool)available.GetValue(lightTarget), Is.False, "Each part has its own respawn time.");
+        float alpha = body.GetComponent<Renderer>().sharedMaterial.GetColor("_BaseColor").a;
+        Assert.That(alpha, Is.GreaterThan(0f).And.LessThan(1f));
+
+        state = item.GetValue(states, new object[] { bodyIndex });
+        respawn.SetValue(state, now - 4d);
+        item.SetValue(states, state, new object[] { bodyIndex });
+        yield return null;
+        Assert.That(body.GetComponent<Renderer>().sharedMaterial.GetColor("_BaseColor").a, Is.EqualTo(1f));
+    }
+
+    [UnityTest]
     public IEnumerator VehicleDamagePersistsSmokesAndDestroysAtFivePercentWithRider()
     {
         yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);

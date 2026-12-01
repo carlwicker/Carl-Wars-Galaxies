@@ -1,3 +1,4 @@
+using System;
 using System.Text;
 using Unity.Collections;
 using Unity.Netcode;
@@ -22,6 +23,7 @@ public class PlayerChat : NetworkBehaviour
     private NameplateBackground bubbleBackground;
     private PlayerHAM ham;
     private PlayerInteraction playerInteraction;
+    private PlayerInventory playerInventory;
     private VehicleInteraction vehicleInteraction;
     private Vector3 bubbleBaseLocalPosition;
     private string chatInput = string.Empty;
@@ -36,6 +38,7 @@ public class PlayerChat : NetworkBehaviour
     {
         ham = GetComponent<PlayerHAM>();
         playerInteraction = GetComponent<PlayerInteraction>();
+        playerInventory = GetComponent<PlayerInventory>();
         vehicleInteraction = GetComponent<VehicleInteraction>();
         EnsureBubble();
     }
@@ -235,10 +238,78 @@ public class PlayerChat : NetworkBehaviour
         string message = chatInput.Trim();
         if (!string.IsNullOrEmpty(message))
         {
-            SendChatServerRpc(new FixedString128Bytes(TruncateMessage(message)));
+            if (string.Equals(message, "/way", StringComparison.OrdinalIgnoreCase))
+                CreateWaypointFromSelection();
+            else
+                SendChatServerRpc(new FixedString128Bytes(TruncateMessage(message)));
         }
 
         CloseChatWindow();
+    }
+
+    private void CreateWaypointFromSelection()
+    {
+        if (playerInteraction == null || playerInventory == null)
+        {
+            Debug.LogError("Cannot create a waypoint because the player interaction or inventory component is missing.", this);
+            return;
+        }
+
+        Transform target = playerInteraction.SelectedTarget;
+        if (target == null)
+        {
+            playerInventory.ShowWaypointStatus("Select a target before entering /way.");
+            return;
+        }
+
+        TMP_Text nameplate = target.GetComponentInChildren<TMP_Text>();
+        string waypointName = nameplate != null && !string.IsNullOrWhiteSpace(nameplate.text)
+            ? nameplate.text : target.name;
+        if (!TryGetWaypointFootprint(target, out Vector3 position, out float radius))
+        {
+            playerInventory.ShowWaypointStatus("Cannot determine the selected target's size.");
+            return;
+        }
+
+        UnityEngine.SceneManagement.Scene targetScene = target.gameObject.scene;
+        string sceneName = targetScene.IsValid() && targetScene.name != "DontDestroyOnLoad"
+            ? targetScene.name : UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+        playerInventory.RequestAddWaypoint(waypointName, sceneName, position, radius);
+    }
+
+    internal static bool TryGetWaypointFootprint(Transform target, out Vector3 position, out float radius)
+    {
+        Bounds bounds = default;
+        bool found = false;
+        foreach (MeshRenderer renderer in target.GetComponentsInChildren<MeshRenderer>())
+        {
+            if (!renderer.enabled || renderer.GetComponentInParent<TMP_Text>() != null) continue;
+            if (found) bounds.Encapsulate(renderer.bounds);
+            else bounds = renderer.bounds;
+            found = true;
+        }
+
+        if (!found)
+        {
+            foreach (Collider collider in target.GetComponentsInChildren<Collider>())
+            {
+                if (!collider.enabled || collider.isTrigger) continue;
+                if (found) bounds.Encapsulate(collider.bounds);
+                else bounds = collider.bounds;
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            position = default;
+            radius = 0f;
+            return false;
+        }
+
+        position = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+        radius = new Vector2(bounds.extents.x, bounds.extents.z).magnitude + 1f;
+        return true;
     }
 
     private void CancelChat()

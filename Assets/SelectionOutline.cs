@@ -5,10 +5,10 @@ using UnityEngine.Rendering;
 
 public sealed class SelectionOutline : MonoBehaviour
 {
-    private readonly List<GameObject> outlineObjects = new List<GameObject>();
-    private readonly List<MeshRenderer> outlineRenderers = new List<MeshRenderer>();
     private readonly List<MeshRenderer> sourceRenderers = new List<MeshRenderer>();
-    private Material outlineMaterial;
+    private readonly List<TMP_Text> nameplateTexts = new List<TMP_Text>();
+    private GameObject selectionOrb;
+    private Material orbMaterial;
     private Transform selectedTarget;
 
     public Transform Target => selectedTarget;
@@ -17,92 +17,100 @@ public sealed class SelectionOutline : MonoBehaviour
     {
         if (selectedTarget == target) return;
 
-        ClearOutlineObjects();
         selectedTarget = target;
-        if (selectedTarget == null) return;
-
-        if (outlineMaterial == null)
+        if (selectedTarget == null)
         {
-            Material template = Resources.Load<Material>("SelectionOutline");
-            if (template == null)
+            if (selectionOrb != null) selectionOrb.SetActive(false);
+            return;
+        }
+
+        if (selectionOrb == null)
+        {
+            orbMaterial = RuntimeGlowMaterial.Create(
+                new Color(1f, 0.8f, 0.05f), new Color(5f, 4f, 0.1f));
+            if (orbMaterial == null)
             {
-                Debug.LogError("Could not load the SelectionOutline material from Resources.", this);
                 selectedTarget = null;
                 return;
             }
 
-            outlineMaterial = new Material(template)
-            {
-                name = "Runtime Selection Outline"
-            };
+            selectionOrb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            selectionOrb.name = "Selection Orb";
+            selectionOrb.transform.localScale = Vector3.one * 0.5f;
+            Collider orbCollider = selectionOrb.GetComponent<Collider>();
+            orbCollider.enabled = false;
+            Destroy(orbCollider);
+            Renderer orbRenderer = selectionOrb.GetComponent<Renderer>();
+            orbRenderer.sharedMaterial = orbMaterial;
+            orbRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            orbRenderer.receiveShadows = false;
+            Light glow = selectionOrb.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = new Color(1f, 0.8f, 0.1f);
+            glow.intensity = 0.8f;
+            glow.range = 1.5f;
+            glow.shadows = LightShadows.None;
         }
 
-        bool isHouse = selectedTarget.GetComponent<HousingStructure>() != null;
-        MeshRenderer[] renderers = selectedTarget.GetComponentsInChildren<MeshRenderer>();
-        for (int i = 0; i < renderers.Length; i++)
-        {
-            MeshRenderer sourceRenderer = renderers[i];
-            MeshFilter sourceFilter = sourceRenderer.GetComponent<MeshFilter>();
-            if ((!sourceRenderer.enabled && !isHouse) || sourceFilter == null || sourceFilter.sharedMesh == null
-                || sourceRenderer.GetComponent<TMP_Text>() != null)
-            {
-                continue;
-            }
-
-            GameObject outlineObject = new GameObject("Selection Outline");
-            outlineObject.layer = sourceRenderer.gameObject.layer;
-            outlineObject.transform.SetParent(sourceRenderer.transform, false);
-            MeshFilter outlineFilter = outlineObject.AddComponent<MeshFilter>();
-            outlineFilter.sharedMesh = sourceFilter.sharedMesh;
-            MeshRenderer outlineRenderer = outlineObject.AddComponent<MeshRenderer>();
-            outlineRenderer.enabled = sourceRenderer.enabled;
-            outlineRenderer.sharedMaterial = outlineMaterial;
-            outlineRenderer.shadowCastingMode = ShadowCastingMode.Off;
-            outlineRenderer.receiveShadows = false;
-            MaterialPropertyBlock properties = new MaterialPropertyBlock();
-            properties.SetVector("_BoundsCenter", sourceFilter.sharedMesh.bounds.center);
-            outlineRenderer.SetPropertyBlock(properties);
-            outlineObjects.Add(outlineObject);
-            outlineRenderers.Add(outlineRenderer);
-            sourceRenderers.Add(sourceRenderer);
-        }
+        UpdateOrb();
     }
 
     private void LateUpdate()
     {
-        if (outlineObjects.Count > 0 && (selectedTarget == null || !selectedTarget.gameObject.activeInHierarchy))
+        if (selectedTarget == null || !selectedTarget.gameObject.activeInHierarchy)
         {
-            ClearOutlineObjects();
             selectedTarget = null;
+            if (selectionOrb != null) selectionOrb.SetActive(false);
+            return;
         }
-        for (int i = 0; i < outlineRenderers.Count; i++)
+
+        UpdateOrb();
+    }
+
+    private void UpdateOrb()
+    {
+        sourceRenderers.Clear();
+        selectedTarget.GetComponentsInChildren(false, sourceRenderers);
+        Bounds bounds = default;
+        bool hasVisibleRenderer = false;
+        foreach (MeshRenderer source in sourceRenderers)
         {
-            if (outlineRenderers[i] != null && sourceRenderers[i] != null)
-                outlineRenderers[i].enabled = sourceRenderers[i].enabled;
+            if (!source.enabled || source.GetComponentInParent<TMP_Text>() != null) continue;
+
+            if (!hasVisibleRenderer)
+                bounds = source.bounds;
+            else
+                bounds.Encapsulate(source.bounds);
+            hasVisibleRenderer = true;
         }
+
+        selectionOrb.SetActive(hasVisibleRenderer);
+        if (!hasVisibleRenderer) return;
+
+        selectionOrb.layer = selectedTarget.gameObject.layer;
+        float topY = bounds.max.y;
+        nameplateTexts.Clear();
+        selectedTarget.GetComponentsInChildren(false, nameplateTexts);
+        foreach (TMP_Text nameplate in nameplateTexts)
+        {
+            if (!nameplate.enabled || string.IsNullOrEmpty(nameplate.text)) continue;
+            Renderer nameplateRenderer = nameplate.GetComponent<Renderer>();
+            if (nameplateRenderer != null && nameplateRenderer.enabled)
+                topY = Mathf.Max(topY, nameplateRenderer.bounds.max.y);
+        }
+
+        selectionOrb.transform.position = new Vector3(bounds.center.x, topY + 0.4f, bounds.center.z);
     }
 
     private void OnDisable()
     {
-        ClearOutlineObjects();
         selectedTarget = null;
+        if (selectionOrb != null) selectionOrb.SetActive(false);
     }
 
     private void OnDestroy()
     {
-        ClearOutlineObjects();
-        if (outlineMaterial != null) Destroy(outlineMaterial);
-    }
-
-    private void ClearOutlineObjects()
-    {
-        for (int i = 0; i < outlineObjects.Count; i++)
-        {
-            if (outlineObjects[i] != null) Destroy(outlineObjects[i]);
-        }
-
-        outlineObjects.Clear();
-        outlineRenderers.Clear();
-        sourceRenderers.Clear();
+        if (selectionOrb != null) Destroy(selectionOrb);
+        if (orbMaterial != null) Destroy(orbMaterial);
     }
 }

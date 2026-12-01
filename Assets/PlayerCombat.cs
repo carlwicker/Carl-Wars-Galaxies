@@ -1,3 +1,4 @@
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -41,7 +42,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private PlayerInteraction interaction;
     private PlayerChat chat;
     private VehicleInteraction vehicle;
-    private string status = "Click a training dummy or vehicle to target it.";
+    private string status = "Click an NPC, training dummy, vehicle or terminal to target it.";
     private float statusUntil;
 
     private static Rect ActionBar => UIDragManager.GetRect("combat-action-bar",
@@ -80,6 +81,18 @@ public sealed class PlayerCombat : NetworkBehaviour
         Transform target = interaction.SelectedTarget;
         CombatDummy dummy = target != null ? target.GetComponent<CombatDummy>() : null;
         Vehicle targetVehicle = target != null ? target.GetComponent<Vehicle>() : null;
+        NpcCombatant npc = target != null ? target.GetComponent<NpcCombatant>() : null;
+        TerminalCombatTarget terminal = target != null ? target.GetComponent<TerminalCombatTarget>() : null;
+        if (terminal != null && terminal.IsAvailable)
+        {
+            UseTerminalActionServerRpc(index, terminal.Id);
+            return;
+        }
+        if (npc != null && npc.IsAvailable)
+        {
+            UseNpcActionServerRpc(index, npc.NetworkObject, npc.Index);
+            return;
+        }
         if (dummy != null && dummy.IsSpawned && !dummy.IsDefeated)
         {
             UseActionServerRpc(index, dummy.NetworkObject);
@@ -90,21 +103,52 @@ public sealed class PlayerCombat : NetworkBehaviour
             UseActionServerRpc(index, targetVehicle.NetworkObject);
             return;
         }
-        ShowStatus("Click a living training dummy or vehicle to target it.");
+        ShowStatus("Click a living NPC, training dummy, vehicle or terminal to target it.");
     }
 
     [ServerRpc]
     private void UseActionServerRpc(int index, NetworkObjectReference targetReference)
     {
+        PerformAction(index, targetReference, -1, false);
+    }
+
+    [ServerRpc]
+    private void UseNpcActionServerRpc(int index, NetworkObjectReference targetReference, int npcIndex)
+    {
+        PerformAction(index, targetReference, npcIndex, true);
+    }
+
+    [ServerRpc]
+    private void UseTerminalActionServerRpc(int index, FixedString128Bytes targetId)
+    {
+        TerminalCombatManager manager = TerminalCombatManager.Instance;
+        if (manager == null || !manager.IsSpawned || !TerminalCombatTarget.TryFind(targetId, out TerminalCombatTarget target))
+        {
+            ReportFailure("Terminal combat is unavailable.");
+            return;
+        }
+        PerformAction(index, default, -1, false, target);
+    }
+
+    private void PerformAction(int index, NetworkObjectReference targetReference, int npcIndex, bool npcTarget,
+        TerminalCombatTarget terminal = null)
+    {
+        NetworkObject targetObject = null;
         if (index < 0 || index >= Actions.Length
-            || !targetReference.TryGet(out NetworkObject targetObject))
+            || (terminal == null && !targetReference.TryGet(out targetObject)))
         {
             ReportFailure("Invalid or defeated target.");
             return;
         }
-        CombatDummy dummy = targetObject.GetComponent<CombatDummy>();
-        Vehicle targetVehicle = targetObject.GetComponent<Vehicle>();
-        if ((dummy == null || dummy.IsDefeated) && (targetVehicle == null || !targetVehicle.IsReady))
+        CombatDummy dummy = npcTarget || targetObject == null ? null : targetObject.GetComponent<CombatDummy>();
+        Vehicle targetVehicle = npcTarget || targetObject == null ? null : targetObject.GetComponent<Vehicle>();
+        StarportNpcManager npcManager = npcTarget && npcIndex >= 0
+            ? targetObject.GetComponent<StarportNpcManager>() : null;
+        NpcCombatant npc = npcTarget
+            ? (npcIndex == -1 ? targetObject.GetComponent<NpcCombatant>() : npcManager?.GetNpc(npcIndex))
+            : null;
+        if ((dummy == null || dummy.IsDefeated) && (targetVehicle == null || !targetVehicle.IsReady)
+            && (npc == null || !npc.IsAvailable) && (terminal == null || !terminal.IsAvailable))
         {
             ReportFailure("Invalid or defeated target.");
             return;
@@ -116,7 +160,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         Vector3 origin = transform.position + Vector3.up;
         Vector3 destination = targetVehicle != null
-            ? targetVehicle.ClosestCombatPoint(origin) : dummy.transform.position + Vector3.up;
+            ? targetVehicle.ClosestCombatPoint(origin)
+            : terminal != null ? terminal.GetComponent<Collider>().bounds.center
+            : (npc != null ? npc.transform.position : dummy.transform.position) + Vector3.up;
         Vector3 offset = destination - origin;
         offset.y = 0f;
         if (offset.sqrMagnitude > PlayerInteraction.PistolRange * PlayerInteraction.PistolRange)
@@ -126,10 +172,12 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         RaycastHit[] hits = Physics.RaycastAll(origin, destination - origin,
             Vector3.Distance(origin, destination), Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        Transform targetTransform = terminal != null ? terminal.transform
+            : npc != null ? npc.transform : targetObject.transform;
         foreach (RaycastHit hit in hits)
         {
             if (hit.transform.IsChildOf(transform) || hit.transform == transform
-                || hit.transform.IsChildOf(targetObject.transform) || hit.transform == targetObject.transform) continue;
+                || hit.transform.IsChildOf(targetTransform) || hit.transform == targetTransform) continue;
             ReportFailure("Line of sight is blocked.");
             return;
         }
@@ -152,6 +200,11 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (!targetVehicle.ApplyDamage(action.HealthDamage + action.ActionDamage + action.MindDamage))
                 ReportFailure("Vehicle damage could not be applied; check the host log.");
         }
+        else if (npc != null)
+            npc.ApplyDamage(action.HealthDamage, action.ActionDamage, action.MindDamage);
+        else if (terminal != null)
+            TerminalCombatManager.Instance.ApplyDamage(terminal,
+                action.HealthDamage + action.ActionDamage + action.MindDamage);
         else
             dummy.ApplyDamageFrom(action.HealthDamage, action.ActionDamage, action.MindDamage, transform.position);
     }
@@ -332,8 +385,16 @@ public sealed class PlayerCombat : NetworkBehaviour
         Transform selected = interaction.SelectedTarget;
         CombatDummy dummy = selected != null ? selected.GetComponent<CombatDummy>() : null;
         Vehicle targetVehicle = selected != null ? selected.GetComponent<Vehicle>() : null;
-        string targetText = targetVehicle != null && targetVehicle.IsReady
+        NpcCombatant npc = selected != null ? selected.GetComponent<NpcCombatant>() : null;
+        TerminalCombatTarget terminal = selected != null ? selected.GetComponent<TerminalCombatTarget>() : null;
+        NpcHam npcHam = npc != null ? npc.Ham : default;
+        string targetText = terminal != null && terminal.IsAvailable
+            ? $"{terminal.DisplayName}   Integrity {terminal.Integrity:0} / 100"
+            : targetVehicle != null && targetVehicle.IsReady
             ? $"{targetVehicle.VehicleName}   Chassis {targetVehicle.ChassisIntegrity:0} / {targetVehicle.MaximumChassisIntegrity:0}"
+            : npc != null ? npcHam.IsDefeated ? $"{npc.DisplayName}: respawning"
+            : npc.IsEnemy ? $"{npc.DisplayName}   H {npcHam.Health:0}   A {npcHam.Action:0}   M {npcHam.Mind:0}"
+            : npc.DisplayName
             : dummy == null ? "Target: none" : dummy.IsDefeated ? "Training dummy: respawning"
             : $"Training dummy   H {dummy.Health:0}   A {dummy.Action:0}   M {dummy.Mind:0}";
         double cooldown = System.Math.Max(0, nextActionTime.Value - NetworkManager.ServerTime.Time);

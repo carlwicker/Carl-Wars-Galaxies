@@ -7,6 +7,8 @@ using Unity.Netcode;
 using Unity.Netcode.Components;
 using Unity.Services.Authentication;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using TMPro;
 
 [Serializable]
@@ -87,6 +89,51 @@ public struct InventorySlot : INetworkSerializable, IEquatable<InventorySlot>
     }
 }
 
+[Serializable]
+public struct WaypointData : INetworkSerializable, IEquatable<WaypointData>
+{
+    public FixedString64Bytes Name;
+    public FixedString128Bytes Scene;
+    public Vector3 Position;
+    public float Radius;
+
+    public WaypointData(string name, string scene, Vector3 position, float radius)
+    {
+        Name = new FixedString64Bytes(name);
+        Scene = new FixedString128Bytes(scene ?? string.Empty);
+        Position = position;
+        Radius = radius;
+    }
+
+    public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
+    {
+        serializer.SerializeValue(ref Name);
+        serializer.SerializeValue(ref Scene);
+        serializer.SerializeValue(ref Position);
+        serializer.SerializeValue(ref Radius);
+    }
+
+    public bool Equals(WaypointData other)
+    {
+        return Name.Equals(other.Name) && Scene.Equals(other.Scene)
+            && Position.Equals(other.Position) && Radius.Equals(other.Radius);
+    }
+
+    public override bool Equals(object obj)
+    {
+        return obj is WaypointData other && Equals(other);
+    }
+
+    public override int GetHashCode()
+    {
+        unchecked
+        {
+            return (((Name.GetHashCode() * 397) ^ Scene.GetHashCode()) * 397
+                ^ Position.GetHashCode()) * 397 ^ Radius.GetHashCode();
+        }
+    }
+}
+
 public sealed class PlayerInventory : NetworkBehaviour
 {
     public const int MaximumSlots = 24;
@@ -113,6 +160,14 @@ public sealed class PlayerInventory : NetworkBehaviour
         NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<bool> inventoryReady = new NetworkVariable<bool>(
         false,
+        NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Server);
+    private readonly NetworkList<WaypointData> waypoints = new NetworkList<WaypointData>(
+        null,
+        NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<int> selectedWaypointIndex = new NetworkVariable<int>(
+        -1,
         NetworkVariableReadPermission.Everyone,
         NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<bool> surveyingToolActive = new NetworkVariable<bool>(
@@ -158,8 +213,20 @@ public sealed class PlayerInventory : NetworkBehaviour
     private InventorySlot[] housingStorageItems = Array.Empty<InventorySlot>();
     private string housingStorageStructureId;
     private int housingStorageTile = -1;
+    private GameObject waypointBeacon;
+    private Material waypointBeaconMaterial;
+    private Material waypointRingMaterial;
+    private Material waypointParticleMaterial;
+    private Mesh waypointRingMesh;
+    private ParticleSystem waypointRings;
+    private ParticleSystem waypointParticles;
+    private readonly Vector3[] waypointParticleOrigins = new Vector3[32];
+    private float waypointParticleRemainder;
+    private int waypointParticleOriginIndex;
 
     public NetworkList<InventorySlot> Slots => slots;
+    public NetworkList<WaypointData> Waypoints => waypoints;
+    public int SelectedWaypointIndex => selectedWaypointIndex.Value;
     public InventorySlot[] HousingStorageItems => housingStorageItems;
     public bool HasHousingStorageSnapshot(string structureId, int tileIndex)
         => housingStorageStructureId == structureId && housingStorageTile == tileIndex;
@@ -171,6 +238,24 @@ public sealed class PlayerInventory : NetworkBehaviour
     public int Credits => credits.Value;
     public string StatusMessage => Time.unscaledTime < statusExpiresAt ? statusMessage : string.Empty;
     public bool HasDeliveryMission => deliveryStage.Value != 0;
+    public bool TryGetSelectedWaypoint(out WaypointData waypoint)
+    {
+        int index = selectedWaypointIndex.Value;
+        if (index >= 0 && index < waypoints.Count)
+        {
+            waypoint = waypoints[index];
+            return true;
+        }
+
+        waypoint = default;
+        return false;
+    }
+
+    public bool IsWaypointSceneLoaded(WaypointData waypoint)
+    {
+        return waypoint.Scene.IsEmpty || SceneManager.GetSceneByName(waypoint.Scene.ToString()).isLoaded;
+    }
+
     internal bool TryGetDeliveryDestination(out Vector3 destination, out bool isLoad)
     {
         isLoad = deliveryStage.Value == 1;
@@ -193,7 +278,19 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        waypoints.OnListChanged -= OnWaypointsChanged;
+        waypoints.OnListChanged += OnWaypointsChanged;
+        selectedWaypointIndex.OnValueChanged -= OnSelectedWaypointChanged;
+        selectedWaypointIndex.OnValueChanged += OnSelectedWaypointChanged;
+        SceneManager.activeSceneChanged -= OnWaypointSceneChanged;
+        SceneManager.activeSceneChanged += OnWaypointSceneChanged;
+        SceneManager.sceneLoaded -= OnWaypointSceneLoaded;
+        SceneManager.sceneLoaded += OnWaypointSceneLoaded;
+        SceneManager.sceneUnloaded -= OnWaypointSceneUnloaded;
+        SceneManager.sceneUnloaded += OnWaypointSceneUnloaded;
+
         if (!IsOwner) return;
+        UpdateWaypointBeacon();
 
         if (!AuthenticationService.Instance.IsSignedIn)
         {
@@ -217,13 +314,30 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     public override void OnDestroy()
     {
+        waypoints.OnListChanged -= OnWaypointsChanged;
+        selectedWaypointIndex.OnValueChanged -= OnSelectedWaypointChanged;
+        SceneManager.activeSceneChanged -= OnWaypointSceneChanged;
+        SceneManager.sceneLoaded -= OnWaypointSceneLoaded;
+        SceneManager.sceneUnloaded -= OnWaypointSceneUnloaded;
         DestroyDeliveryTiles();
+        if (waypointBeacon != null) Destroy(waypointBeacon);
+        if (waypointBeaconMaterial != null) Destroy(waypointBeaconMaterial);
+        if (waypointRingMaterial != null) Destroy(waypointRingMaterial);
+        if (waypointParticleMaterial != null) Destroy(waypointParticleMaterial);
+        if (waypointRingMesh != null) Destroy(waypointRingMesh);
+        waypoints.Dispose();
         slots.Dispose();
         base.OnDestroy();
     }
 
     public override void OnNetworkDespawn()
     {
+        waypoints.OnListChanged -= OnWaypointsChanged;
+        selectedWaypointIndex.OnValueChanged -= OnSelectedWaypointChanged;
+        SceneManager.activeSceneChanged -= OnWaypointSceneChanged;
+        SceneManager.sceneLoaded -= OnWaypointSceneLoaded;
+        SceneManager.sceneUnloaded -= OnWaypointSceneUnloaded;
+        if (waypointBeacon != null) waypointBeacon.SetActive(false);
         localPlayerId = null;
         if (IsServer && IsReady) UpdateHousingDoors(true);
         if (IsServer && inventoryReady.Value && !savedBeforeTransportShutdown)
@@ -250,6 +364,42 @@ public sealed class PlayerInventory : NetworkBehaviour
     public InventorySlot GetSlot(int index)
     {
         return slots[index];
+    }
+
+    internal void ShowWaypointStatus(string message)
+    {
+        SetLocalStatus(message);
+    }
+
+    internal void RequestAddWaypoint(string name, string scene, Vector3 position, float radius)
+    {
+        if (!IsOwner || !IsSpawned) return;
+        if (!IsReady)
+        {
+            SetLocalStatus("Inventory is not ready.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(scene) || System.Text.Encoding.UTF8.GetByteCount(scene) > 125
+            || !IsFinite(position) || float.IsNaN(radius) || float.IsInfinity(radius) || radius < 1f)
+        {
+            SetLocalStatus("That waypoint's scene, position, or radius is invalid.");
+            return;
+        }
+
+        string waypointName = TruncateWaypointName(name);
+        AddWaypointServerRpc(new FixedString64Bytes(waypointName), new FixedString128Bytes(scene), position, radius);
+    }
+
+    internal void RequestSelectWaypoint(int index)
+    {
+        if (IsOwner && IsSpawned && IsReady)
+            SelectWaypointServerRpc(index);
+    }
+
+    internal void RequestDeleteWaypoint(int index, WaypointData waypoint)
+    {
+        if (IsOwner && IsSpawned && IsReady)
+            DeleteWaypointServerRpc(index, waypoint);
     }
 
     public void RequestPickup(string pickupId)
@@ -639,7 +789,11 @@ public sealed class PlayerInventory : NetworkBehaviour
             nextHousingDoorCheck = Time.unscaledTime + 0.2f;
             UpdateHousingDoors(false);
         }
-        if (IsOwner) UpdateDeliveryTiles();
+        if (IsOwner)
+        {
+            UpdateDeliveryTiles();
+            UpdateWaypointParticles();
+        }
         if (IsServer && inventoryReady.Value && Time.unscaledTime >= nextLocationSave)
         {
             nextLocationSave = Time.unscaledTime + LocationSaveInterval;
@@ -2304,6 +2458,7 @@ public sealed class PlayerInventory : NetworkBehaviour
         try
         {
             ApplySavedItems(HostInventoryStore.LoadInventory(playerId));
+            ApplySavedWaypoints(HostInventoryStore.LoadWaypoints(playerId));
             credits.Value = HostInventoryStore.LoadCredits(playerId);
             collectedPickupIds.Clear();
 
@@ -2370,6 +2525,78 @@ public sealed class PlayerInventory : NetworkBehaviour
         {
             ReportLoadError(exception.Message);
         }
+    }
+
+    [ServerRpc]
+    private void AddWaypointServerRpc(
+        FixedString64Bytes waypointName, FixedString128Bytes sceneName, Vector3 position, float radius,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+
+        string name = waypointName.ToString().Trim();
+        string scene = sceneName.ToString();
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(scene) || !IsFinite(position)
+            || float.IsNaN(radius) || float.IsInfinity(radius) || radius < 1f)
+        {
+            ShowOwnerStatus("That waypoint is invalid.");
+            return;
+        }
+
+        List<HostInventoryStore.SavedWaypoint> savedWaypoints = CreateSavedWaypoints();
+        savedWaypoints.Add(new HostInventoryStore.SavedWaypoint
+        {
+            name = name,
+            scene = scene,
+            x = position.x,
+            y = position.y,
+            z = position.z,
+            radius = radius
+        });
+        if (!TrySaveWaypoints(savedWaypoints)) return;
+
+        waypoints.Add(new WaypointData(name, scene, position, radius));
+        selectedWaypointIndex.Value = waypoints.Count - 1;
+        ShowOwnerStatus($"Waypoint added: {name}");
+    }
+
+    [ServerRpc]
+    private void SelectWaypointServerRpc(int index, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (index < 0 || index >= waypoints.Count)
+        {
+            ShowOwnerStatus("That waypoint is no longer available.");
+            return;
+        }
+
+        selectedWaypointIndex.Value = index;
+    }
+
+    [ServerRpc]
+    private void DeleteWaypointServerRpc(int index, WaypointData expected, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (index < 0 || index >= waypoints.Count || !waypoints[index].Equals(expected))
+        {
+            ShowOwnerStatus("That waypoint is no longer available.");
+            return;
+        }
+
+        List<HostInventoryStore.SavedWaypoint> savedWaypoints = CreateSavedWaypoints();
+        savedWaypoints.RemoveAt(index);
+        if (!TrySaveWaypoints(savedWaypoints)) return;
+
+        int nextSelection = WaypointSelectionAfterRemoval(selectedWaypointIndex.Value, index);
+        waypoints.RemoveAt(index);
+        selectedWaypointIndex.Value = nextSelection;
+        ShowOwnerStatus($"Waypoint deleted: {expected.Name}");
+    }
+
+    private static int WaypointSelectionAfterRemoval(int selectedIndex, int removedIndex)
+    {
+        if (selectedIndex == removedIndex) return -1;
+        return selectedIndex > removedIndex ? selectedIndex - 1 : selectedIndex;
     }
 
     private IEnumerator RestorePlayerLocation()
@@ -3006,6 +3233,267 @@ public sealed class PlayerInventory : NetworkBehaviour
         }
     }
 
+    private List<HostInventoryStore.SavedWaypoint> CreateSavedWaypoints()
+    {
+        List<HostInventoryStore.SavedWaypoint> savedWaypoints =
+            new List<HostInventoryStore.SavedWaypoint>(waypoints.Count);
+        foreach (WaypointData waypoint in waypoints)
+        {
+            savedWaypoints.Add(new HostInventoryStore.SavedWaypoint
+            {
+                name = waypoint.Name.ToString(),
+                scene = waypoint.Scene.ToString(),
+                x = waypoint.Position.x,
+                y = waypoint.Position.y,
+                z = waypoint.Position.z,
+                radius = waypoint.Radius
+            });
+        }
+
+        return savedWaypoints;
+    }
+
+    private void ApplySavedWaypoints(List<HostInventoryStore.SavedWaypoint> savedWaypoints)
+    {
+        waypoints.Clear();
+        if (savedWaypoints != null)
+        {
+            foreach (HostInventoryStore.SavedWaypoint waypoint in savedWaypoints)
+                waypoints.Add(new WaypointData(waypoint.name, waypoint.scene,
+                    new Vector3(waypoint.x, waypoint.y, waypoint.z), waypoint.radius));
+        }
+
+        selectedWaypointIndex.Value = waypoints.Count - 1;
+    }
+
+    private void OnWaypointsChanged(NetworkListEvent<WaypointData> change)
+    {
+        UpdateWaypointBeacon();
+    }
+
+    private void OnSelectedWaypointChanged(int previousIndex, int newIndex)
+    {
+        UpdateWaypointBeacon();
+    }
+
+    private void OnWaypointSceneChanged(Scene previousScene, Scene newScene)
+    {
+        UpdateWaypointBeacon();
+    }
+
+    private void OnWaypointSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        UpdateWaypointBeacon();
+    }
+
+    private void OnWaypointSceneUnloaded(Scene scene)
+    {
+        UpdateWaypointBeacon();
+    }
+
+    private void UpdateWaypointBeacon()
+    {
+        if (!IsOwner || !IsSpawned || !TryGetSelectedWaypoint(out WaypointData waypoint)
+            || !IsWaypointSceneLoaded(waypoint))
+        {
+            if (waypointBeacon != null) waypointBeacon.SetActive(false);
+            return;
+        }
+
+        if (waypointBeacon == null)
+        {
+            Shader shader = Resources.Load<Shader>("WaypointEffect");
+            if (shader == null)
+            {
+                Debug.LogError("Could not load the waypoint effect shader.", this);
+                return;
+            }
+
+            waypointBeacon = new GameObject("Waypoint Beacon");
+            GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            beam.transform.SetParent(waypointBeacon.transform, false);
+            const float beaconHeight = 32f;
+            beam.transform.localPosition = Vector3.up * (beaconHeight * 0.5f);
+            beam.transform.localScale = new Vector3(2f, beaconHeight * 0.5f, 2f);
+            beam.name = "Waypoint Light Beam";
+            Collider beaconCollider = beam.GetComponent<Collider>();
+            beaconCollider.enabled = false;
+            Destroy(beaconCollider);
+
+            waypointBeaconMaterial = new Material(shader);
+            waypointBeaconMaterial.SetColor("_Color", new Color(0.1f, 0.8f, 1f, 0.035f));
+            waypointBeaconMaterial.SetFloat("_BeamFade", 1f);
+            Renderer beaconRenderer = beam.GetComponent<Renderer>();
+            beaconRenderer.sharedMaterial = waypointBeaconMaterial;
+            beaconRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            beaconRenderer.receiveShadows = false;
+
+            waypointRingMaterial = new Material(shader);
+            waypointRingMaterial.SetColor("_Color", new Color(0.1f, 0.8f, 1f, 0.8f));
+            waypointRingMesh = CreateWaypointRingMesh();
+            GameObject rings = new GameObject("Waypoint Particle Rings");
+            rings.transform.SetParent(waypointBeacon.transform, false);
+            waypointRings = rings.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = waypointRings.main;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            main.startLifetime = 4f;
+            main.startSpeed = 0f;
+            main.maxParticles = 8;
+            ParticleSystem.EmissionModule emission = waypointRings.emission;
+            emission.rateOverTime = 0.75f;
+            ParticleSystem.ShapeModule shape = waypointRings.shape;
+            shape.enabled = false;
+            ParticleSystem.VelocityOverLifetimeModule velocity = waypointRings.velocityOverLifetime;
+            velocity.enabled = true;
+            velocity.y = 2f;
+            Gradient fade = new Gradient();
+            fade.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.1f),
+                    new GradientAlphaKey(0f, 1f) });
+            ParticleSystem.ColorOverLifetimeModule color = waypointRings.colorOverLifetime;
+            color.enabled = true;
+            color.color = new ParticleSystem.MinMaxGradient(fade);
+            ParticleSystemRenderer ringRenderer = rings.GetComponent<ParticleSystemRenderer>();
+            ringRenderer.renderMode = ParticleSystemRenderMode.Mesh;
+            ringRenderer.alignment = ParticleSystemRenderSpace.Local;
+            ringRenderer.mesh = waypointRingMesh;
+            ringRenderer.sharedMaterial = waypointRingMaterial;
+            ringRenderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+            {
+                ParticleSystemVertexStream.Position,
+                ParticleSystemVertexStream.Color
+            });
+            ringRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            ringRenderer.receiveShadows = false;
+
+            waypointParticleMaterial = new Material(shader);
+            waypointParticleMaterial.SetColor("_Color", new Color(0.3f, 2.5f, 3f, 1f));
+            waypointParticleMaterial.SetFloat("_SoftParticle", 1f);
+            waypointParticles = CreateWaypointParticles(waypointBeacon.transform, waypointParticleMaterial);
+        }
+
+        float radius = Mathf.Max(1f, waypoint.Radius);
+        waypointBeacon.transform.position = waypoint.Position;
+        Transform beamTransform = waypointBeacon.transform.GetChild(0);
+        beamTransform.localScale = new Vector3(radius * 2f, 16f, radius * 2f);
+        waypointRings.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        waypointParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        ParticleSystem.MainModule ringMain = waypointRings.main;
+        ringMain.startSize = radius;
+        if (!waypointBeacon.activeSelf) waypointBeacon.SetActive(true);
+        SetWaypointParticleOrigins(waypoint.Position, radius, waypointParticleOrigins);
+        waypointParticleOriginIndex = 0;
+        waypointParticleRemainder = 0f;
+        waypointRings.Play();
+        waypointParticles.Play();
+        EmitWaypointParticles(waypointParticleOrigins.Length);
+    }
+
+    private static ParticleSystem CreateWaypointParticles(Transform parent, Material material)
+    {
+        GameObject particlesObject = new GameObject("Waypoint Ground Glow");
+        particlesObject.transform.SetParent(parent, false);
+        ParticleSystem particles = particlesObject.AddComponent<ParticleSystem>();
+        ParticleSystem.MainModule main = particles.main;
+        main.playOnAwake = false;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(1.5f, 2.5f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.3f, 0.55f);
+        main.startSpeed = 0f;
+        main.maxParticles = 256;
+        ParticleSystem.EmissionModule emission = particles.emission;
+        emission.enabled = false;
+        ParticleSystem.ShapeModule shape = particles.shape;
+        shape.enabled = false;
+        Gradient fade = new Gradient();
+        fade.SetKeys(
+            new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+        ParticleSystem.ColorOverLifetimeModule color = particles.colorOverLifetime;
+        color.enabled = true;
+        color.color = new ParticleSystem.MinMaxGradient(fade);
+        ParticleSystemRenderer renderer = particles.GetComponent<ParticleSystemRenderer>();
+        renderer.renderMode = ParticleSystemRenderMode.Billboard;
+        renderer.sharedMaterial = material;
+        renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+        {
+            ParticleSystemVertexStream.Position,
+            ParticleSystemVertexStream.Color,
+            ParticleSystemVertexStream.UV
+        });
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        return particles;
+    }
+
+    private static void SetWaypointParticleOrigins(Vector3 center, float radius, Vector3[] origins)
+    {
+        for (int i = 0; i < origins.Length; i++)
+        {
+            float angle = i * Mathf.PI * 2f / origins.Length;
+            Vector3 sample = center + new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+            if (Physics.Raycast(sample + Vector3.up * 10f, Vector3.down, out RaycastHit hit,
+                1010f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                sample.y = hit.point.y;
+            origins[i] = sample + Vector3.up * 0.08f;
+        }
+    }
+
+    private void UpdateWaypointParticles()
+    {
+        if (waypointBeacon == null || !waypointBeacon.activeInHierarchy || waypointParticles == null) return;
+        waypointParticleRemainder += Time.deltaTime * 48f;
+        int count = Mathf.FloorToInt(waypointParticleRemainder);
+        waypointParticleRemainder -= count;
+        EmitWaypointParticles(count);
+    }
+
+    private void EmitWaypointParticles(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 origin = waypointParticleOrigins[waypointParticleOriginIndex];
+            waypointParticleOriginIndex = (waypointParticleOriginIndex + 1) % waypointParticleOrigins.Length;
+            ParticleSystem.EmitParams particle = new ParticleSystem.EmitParams
+            {
+                position = origin,
+                velocity = Vector3.up * UnityEngine.Random.Range(0.8f, 1.8f)
+            };
+            waypointParticles.Emit(particle, 1);
+        }
+    }
+
+    private static Mesh CreateWaypointRingMesh()
+    {
+        const int segments = 96;
+        Vector3[] vertices = new Vector3[(segments + 1) * 2];
+        int[] triangles = new int[segments * 6];
+        for (int i = 0; i <= segments; i++)
+        {
+            float angle = i * Mathf.PI * 2f / segments;
+            Vector3 direction = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+            vertices[i * 2] = direction * 1.02f;
+            vertices[i * 2 + 1] = direction;
+            if (i == segments) continue;
+            int vertex = i * 2;
+            int triangle = i * 6;
+            triangles[triangle] = vertex;
+            triangles[triangle + 1] = vertex + 2;
+            triangles[triangle + 2] = vertex + 1;
+            triangles[triangle + 3] = vertex + 1;
+            triangles[triangle + 4] = vertex + 2;
+            triangles[triangle + 5] = vertex + 3;
+        }
+
+        Mesh mesh = new Mesh { name = "Waypoint Ring" };
+        mesh.vertices = vertices;
+        mesh.triangles = triangles;
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
     private static bool SameItem(HostInventoryStore.SavedItem a, HostInventoryStore.SavedItem b)
     {
         return a.itemId == b.itemId && a.quality == b.quality && a.conductivity == b.conductivity && a.speed == b.speed
@@ -3059,6 +3547,55 @@ public sealed class PlayerInventory : NetworkBehaviour
         }
 
         return false;
+    }
+
+    private bool TrySaveWaypoints(List<HostInventoryStore.SavedWaypoint> savedWaypoints)
+    {
+        try
+        {
+            HostInventoryStore.SaveWaypoints(playerId, savedWaypoints);
+            return true;
+        }
+        catch (IOException exception)
+        {
+            ReportSaveError(exception.Message);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            ReportSaveError(exception.Message);
+        }
+        catch (InvalidDataException exception)
+        {
+            ReportSaveError(exception.Message);
+        }
+        catch (ArgumentException exception)
+        {
+            ReportSaveError(exception.Message);
+        }
+
+        return false;
+    }
+
+    private static string TruncateWaypointName(string value)
+    {
+        string name = string.IsNullOrWhiteSpace(value) ? "Waypoint" : value.Trim();
+        int length = name.Length;
+        while (length > 0 && System.Text.Encoding.UTF8.GetByteCount(name.Substring(0, length)) > 61)
+        {
+            length--;
+            if (length > 0 && char.IsHighSurrogate(name[length - 1]) && char.IsLowSurrogate(name[length]))
+                length--;
+        }
+
+        string result = name.Substring(0, length).Trim();
+        return string.IsNullOrWhiteSpace(result) ? "Waypoint" : result;
+    }
+
+    private static bool IsFinite(Vector3 position)
+    {
+        return !float.IsNaN(position.x) && !float.IsInfinity(position.x)
+            && !float.IsNaN(position.y) && !float.IsInfinity(position.y)
+            && !float.IsNaN(position.z) && !float.IsInfinity(position.z);
     }
 
     private Vector3 GetDropPosition()

@@ -9,10 +9,11 @@ using Object = UnityEngine.Object;
 public class SelectionOutlineTests
 {
     [UnityTest]
-    public IEnumerator OutlineFollowsSelectedRendererVisibility()
+    public IEnumerator OrbFollowsSelectedTargetAndRendererVisibility()
     {
         GameObject target = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        GameObject selection = new GameObject("Outline visibility test");
+        GameObject other = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        GameObject selection = new GameObject("Selection visibility test");
         Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
         Component outline = selection.AddComponent(outlineType);
         try
@@ -20,17 +21,83 @@ public class SelectionOutlineTests
             MethodInfo setTarget = outlineType.GetMethod("SetTarget");
             setTarget.Invoke(outline, new object[] { target.transform });
             Renderer original = target.GetComponent<Renderer>();
-            Renderer border = target.transform.Find("Selection Outline").GetComponent<Renderer>();
-            Assert.That(border.enabled, Is.True);
+            GameObject orb = (GameObject)outlineType.GetField("selectionOrb", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(outline);
+            Assert.That(orb.activeSelf, Is.True);
+            Assert.That(orb.GetComponent<Collider>().enabled, Is.False);
+            Assert.That(orb.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").r, Is.GreaterThan(1f));
+            Assert.That(target.transform.Find("Selection Outline"), Is.Null);
+            Assert.That(orb.transform.position.y, Is.EqualTo(original.bounds.max.y + 0.4f).Within(0.001f));
+            target.transform.position = new Vector3(3f, 4f, 5f);
+            target.transform.localScale = new Vector3(2f, 3f, 4f);
+            yield return null;
+            Assert.That(orb.transform.position.x, Is.EqualTo(3f).Within(0.001f));
+            Assert.That(orb.transform.position.y, Is.EqualTo(original.bounds.max.y + 0.4f).Within(0.001f));
+            Assert.That(orb.transform.position.z, Is.EqualTo(5f).Within(0.001f));
+            Assert.That(orb.transform.lossyScale.x, Is.EqualTo(0.5f).Within(0.001f));
             original.enabled = false;
             yield return null;
-            Assert.That(border.enabled, Is.False);
+            Assert.That(orb.activeSelf, Is.False);
             original.enabled = true;
             yield return null;
-            Assert.That(border.enabled, Is.True);
-            setTarget.Invoke(outline, new object[] { null });
+            Assert.That(orb.activeSelf, Is.True);
+            other.transform.position = new Vector3(-2f, 1f, 0f);
+            setTarget.Invoke(outline, new object[] { other.transform });
+            Assert.That(orb.activeSelf, Is.True);
+            Assert.That(orb.transform.position.x, Is.EqualTo(-2f).Within(0.001f));
+            other.SetActive(false);
             yield return null;
-            Assert.That(target.transform.Find("Selection Outline"), Is.Null);
+            Assert.That(orb.activeSelf, Is.False);
+            Assert.That(outlineType.GetProperty("Target").GetValue(outline), Is.Null);
+            setTarget.Invoke(outline, new object[] { target.transform });
+            setTarget.Invoke(outline, new object[] { null });
+            Assert.That(orb.activeSelf, Is.False);
+            setTarget.Invoke(outline, new object[] { target.transform });
+            ((Behaviour)outline).enabled = false;
+            Assert.That(orb.activeSelf, Is.False);
+        }
+        finally
+        {
+            Object.Destroy(target);
+            Object.Destroy(other);
+            Object.Destroy(selection);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator OrbIsLargerAndAboveTargetNameplate()
+    {
+        GameObject target = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Type textType = Type.GetType("TMPro.TextMeshPro, Unity.TextMeshPro");
+        Type settingsType = Type.GetType("TMPro.TMP_Settings, Unity.TextMeshPro");
+        Assert.That(textType, Is.Not.Null);
+        Assert.That(settingsType, Is.Not.Null);
+        GameObject nameplateObject = new GameObject("Test nameplate");
+        nameplateObject.transform.SetParent(target.transform, false);
+        nameplateObject.transform.localPosition = Vector3.up * 4f;
+        Component nameplate = nameplateObject.AddComponent(textType);
+        object font = settingsType.GetProperty("defaultFontAsset", BindingFlags.Public | BindingFlags.Static)
+            .GetValue(null);
+        Assert.That(font, Is.Not.Null);
+        textType.GetProperty("font").SetValue(nameplate, font);
+        textType.GetProperty("fontSize").SetValue(nameplate, 32f);
+        textType.GetProperty("text").SetValue(nameplate, "Selected target");
+
+        GameObject selection = new GameObject("Selection nameplate test");
+        Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
+        Component outline = selection.AddComponent(outlineType);
+        try
+        {
+            outlineType.GetMethod("SetTarget").Invoke(outline, new object[] { target.transform });
+            yield return null;
+
+            GameObject orb = (GameObject)outlineType
+                .GetField("selectionOrb", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(outline);
+            Renderer nameplateRenderer = (Renderer)nameplate.GetComponent(typeof(Renderer));
+            Assert.That(nameplateRenderer, Is.Not.Null);
+            Assert.That(orb.transform.lossyScale.x, Is.EqualTo(0.5f).Within(0.001f));
+            Assert.That(orb.transform.position.y,
+                Is.GreaterThan(nameplateRenderer.bounds.max.y));
         }
         finally
         {
@@ -269,7 +336,7 @@ public class SelectionOutlineTests
     }
 
     [UnityTest]
-    public IEnumerator PowerCubeVendorRequiresSelectionAndActionRange()
+    public IEnumerator PowerCubeVendorIsSelectableAtAnyDistanceButActionsRequireRange()
     {
         Type interactionType = Type.GetType("PlayerInteraction, Assembly-CSharp");
         Type vendorType = Type.GetType("PowerCubeVendor, Assembly-CSharp");
@@ -278,14 +345,33 @@ public class SelectionOutlineTests
 
         GameObject player = new GameObject("Vendor test player");
         GameObject vendor = new GameObject("Vendor test machine");
+        GameObject cameraObject = null;
         try
         {
             Component interaction = player.AddComponent(interactionType);
             Component machine = vendor.AddComponent(vendorType);
             MethodInfo click = interactionType.GetMethod("HandleWorldTargetClick", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo select = interactionType.GetMethod("SelectWorldTarget", BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo valid = interactionType.GetMethod("IsWorldMenuTargetValid", BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo label = interactionType.GetMethod("GetActionLabel", BindingFlags.Instance | BindingFlags.NonPublic);
             FieldInfo menuOpen = interactionType.GetField("radialMenuOpen", BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo mainCamera = interactionType.GetField("mainCamera", BindingFlags.Instance | BindingFlags.NonPublic);
+            cameraObject = new GameObject("Vendor selection camera", typeof(Camera));
+            Camera camera = cameraObject.GetComponent<Camera>();
+            camera.orthographic = true;
+            camera.pixelRect = new Rect(0f, 0f, 800f, 600f);
+            camera.transform.position = new Vector3(0f, 1f, -10f);
+            camera.transform.rotation = Quaternion.identity;
+            mainCamera.SetValue(interaction, camera);
+
+            vendor.transform.position = new Vector3(0f, 0f, 250f);
+            Physics.SyncTransforms();
+            select.Invoke(interaction, new object[] { new Vector2(400f, 300f), Vector2.zero });
+            Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
+            Assert.That(outlineType.GetProperty("Target").GetValue(player.GetComponent(outlineType)),
+                Is.EqualTo(vendor.transform));
+            Assert.That(vendorType.GetMethod("CanInteract").Invoke(machine, new object[] { player.transform.position }), Is.False);
+            Assert.That(menuOpen.GetValue(interaction), Is.EqualTo(false));
 
             vendor.transform.position = new Vector3(2.01f, 0f, 0f);
             click.Invoke(interaction, new object[] { vendor.transform, Vector2.zero });
@@ -308,21 +394,22 @@ public class SelectionOutlineTests
         {
             Object.Destroy(player);
             Object.Destroy(vendor);
+            Object.Destroy(cameraObject);
         }
         yield return null;
     }
 
     [UnityTest]
-    public IEnumerator CubeAndScaledVehicleShowAnOutlineThatClears()
+    public IEnumerator CubeAndScaledVehicleShowAGlowingOrbThatClears()
     {
         Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
         Assert.That(outlineType, Is.Not.Null);
-        Material template = Resources.Load<Material>("SelectionOutline");
+        Material template = Resources.Load<Material>("RuntimeGlow");
         Assert.That(template, Is.Not.Null);
         Assert.That(template.shader.isSupported, Is.True);
 
-        GameObject cameraObject = new GameObject("Outline test camera");
-        GameObject owner = new GameObject("Outline test owner");
+        GameObject cameraObject = new GameObject("Selection test camera");
+        GameObject owner = new GameObject("Selection test owner");
         GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
         RenderTexture target = new RenderTexture(128, 128, 24);
         Texture2D pixels = new Texture2D(128, 128, TextureFormat.RGB24, false);
@@ -341,7 +428,7 @@ public class SelectionOutlineTests
             Camera camera = cameraObject.AddComponent<Camera>();
             camera.transform.position = cube.transform.position + new Vector3(0f, 0f, -10f);
             camera.orthographic = true;
-            camera.orthographicSize = 2f;
+            camera.orthographicSize = 3f;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.black;
             camera.cullingMask = 1 << testLayer;

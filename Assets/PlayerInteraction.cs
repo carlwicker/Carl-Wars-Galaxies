@@ -28,9 +28,13 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private const float SlotSpacing = 6f;
     private static Rect InventoryPanel => new Rect(12f, 90f,
         Mathf.Min(12f + GridColumns * (SlotSize + SlotSpacing) + 12f, Mathf.Max(0f, Screen.width - 24f)),
-        Mathf.Min(38f + 4f * (SlotSize + SlotSpacing) + 12f, Mathf.Max(0f, Screen.height - 102f)));
+        Mathf.Min(62f + 4f * (SlotSize + SlotSpacing) + 12f, Mathf.Max(0f, Screen.height - 102f)));
     private static GUISkin inventorySkin;
     private static GUIStyle inventorySlotStyle;
+    private static GUISkin playerInventorySkin;
+    private static GUIStyle playerInventoryPanelStyle;
+    private static GUIStyle playerInventoryControlStyle;
+    private static Texture2D playerInventoryBackground;
 
     [SerializeField] private PlayerInventory inventory;
     [SerializeField] private PlayerChat playerChat;
@@ -103,6 +107,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private int selectedSlot;
     private int selectedInventorySlot = -1;
     private Vector2 inventoryScrollPosition;
+    private Vector2 waypointScrollPosition;
+    private bool waypointTabSelected;
     private Vector2 radialCenter;
     private Rect radialBounds;
 
@@ -583,46 +589,50 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (mainCamera == null) return;
 
         Ray ray = mainCamera.ScreenPointToRay(mousePosition);
-        int hitCount = Physics.RaycastNonAlloc(
+        RaycastHit[] targetHits = Physics.RaycastAll(
             ray,
-            raycastHits,
-            200f,
+            Mathf.Infinity,
             Physics.DefaultRaycastLayers,
-            QueryTriggerInteraction.Ignore);
+            QueryTriggerInteraction.Collide);
 
         Collider closestCollider = null;
         float closestDistance = float.MaxValue;
         Collider closestVisibleCollider = null;
         float closestVisibleDistance = float.MaxValue;
-        for (int i = 0; i < hitCount; i++)
+        for (int i = 0; i < targetHits.Length; i++)
         {
-            Collider hitCollider = raycastHits[i].collider;
+            Collider hitCollider = targetHits[i].collider;
             if (hitCollider == null) continue;
+            if (hitCollider.isTrigger && hitCollider.GetComponentInParent<NpcCombatant>() == null
+                && hitCollider.GetComponentInParent<TerminalCombatTarget>() == null) continue;
 
             Transform hitTransform = hitCollider.transform;
             if (hitTransform == transform || hitTransform.IsChildOf(transform)) continue;
-            if (raycastHits[i].distance < closestDistance)
+            if (targetHits[i].distance < closestDistance)
             {
                 closestCollider = hitCollider;
-                closestDistance = raycastHits[i].distance;
+                closestDistance = targetHits[i].distance;
             }
             HousingStructure hitHouse = hitCollider.GetComponentInParent<HousingStructure>();
             if ((hitHouse == null || !hitHouse.IsHiddenCutawayCollider(hitCollider))
-                && raycastHits[i].distance < closestVisibleDistance)
+                && targetHits[i].distance < closestVisibleDistance)
             {
                 closestVisibleCollider = hitCollider;
-                closestVisibleDistance = raycastHits[i].distance;
+                closestVisibleDistance = targetHits[i].distance;
             }
         }
         if (closestCollider != null && closestVisibleCollider != null)
         {
             HousingStructure hiddenHouse = closestCollider.GetComponentInParent<HousingStructure>();
+            WorldPickup visiblePickup = closestVisibleCollider.GetComponentInParent<WorldPickup>();
             if (hiddenHouse != null && hiddenHouse.IsHiddenCutawayCollider(closestCollider)
                 && hiddenHouse.ContainsPlayer(transform.position)
-                && closestVisibleCollider.GetComponentInParent<HousingStructure>() == hiddenHouse
-                && (hiddenHouse.TryGetFloorTile(closestVisibleCollider.transform, out _)
-                    || hiddenHouse.TryGetWallLight(closestVisibleCollider.transform, out _)
-                    || hiddenHouse.TryGetStorageTerminal(closestVisibleCollider.transform, out _)))
+                && ((closestVisibleCollider.GetComponentInParent<HousingStructure>() == hiddenHouse
+                    && (hiddenHouse.TryGetFloorTile(closestVisibleCollider.transform, out _)
+                        || hiddenHouse.TryGetWallLight(closestVisibleCollider.transform, out _)
+                        || hiddenHouse.TryGetStorageTerminal(closestVisibleCollider.transform, out _)))
+                    || (visiblePickup != null && visiblePickup.CanBePickedUp
+                        && hiddenHouse.ContainsPlayer(visiblePickup.transform.position))))
                 closestCollider = closestVisibleCollider;
         }
 
@@ -641,7 +651,17 @@ public sealed class PlayerInteraction : NetworkBehaviour
             MissionTerminalMarker mission = closestCollider.GetComponentInParent<MissionTerminalMarker>();
             PadTerminalMarker padTerminal = closestCollider.GetComponentInParent<PadTerminalMarker>();
             CombatDummy dummy = closestCollider.GetComponentInParent<CombatDummy>();
-            if (vehicle != null)
+            NpcCombatant npc = closestCollider.GetComponentInParent<NpcCombatant>();
+            TerminalCombatTarget terminalTarget = closestCollider.GetComponentInParent<TerminalCombatTarget>();
+            if (terminalTarget != null && terminalTarget.IsAvailable)
+            {
+                target = terminalTarget.transform;
+            }
+            else if (npc != null && npc.IsAvailable)
+            {
+                target = npc.transform;
+            }
+            else if (vehicle != null)
             {
                 target = vehicle.transform;
             }
@@ -674,10 +694,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
                         housingTileOpen = false;
                         housingLightOpen = false;
                         inventory.RequestHousingStorage(housingStructure.StructureId, storageTile);
+                        return;
                     }
-                    return;
+                    target = closestCollider.transform;
                 }
-                if (housingStructure.ContainsPlayer(transform.position)
+                else if (housingStructure.ContainsPlayer(transform.position)
                     && housingStructure.TryGetWallLight(closestCollider.transform, out int lightIndex))
                 {
                     SelectHousingInteriorTarget(closestCollider.transform);
@@ -687,7 +708,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
                     housingTileOpen = false;
                     return;
                 }
-                if (housingStructure.ContainsPlayer(transform.position)
+                else if (housingStructure.ContainsPlayer(transform.position)
                     && housingStructure.TryGetFloorTile(closestCollider.transform, out int tileIndex))
                 {
                     housingLightOpen = false;
@@ -704,28 +725,26 @@ public sealed class PlayerInteraction : NetworkBehaviour
                     return;
                 }
                 // Walls, roof and other structure parts can't be selected from inside.
-                if (!housingStructure.ContainsPlayer(transform.position))
+                else if (!housingStructure.ContainsPlayer(transform.position))
                     target = housingStructure.transform;
             }
-            else if (vendor != null && vendor.CanInteract(transform.position))
+            else if (vendor != null && vendor.isActiveAndEnabled)
             {
                 target = vendor.transform;
             }
-            else if (shuttlePort != null && shuttlePort.CanInteract(transform.position))
+            else if (shuttlePort != null && shuttlePort.isActiveAndEnabled)
             {
                 target = shuttlePort.transform;
             }
-            else if (padTerminal != null && padTerminal.Garage != null
-                && padTerminal.Garage.CanInteractWithPadTerminal(padTerminal.PadIndex, transform.position))
+            else if (padTerminal != null && padTerminal.isActiveAndEnabled && padTerminal.Garage != null)
             {
                 target = padTerminal.transform;
             }
-            else if (mission != null && mission.Garage != null
-                && mission.Garage.CanInteractWithMissionTerminal(transform.position))
+            else if (mission != null && mission.isActiveAndEnabled && mission.Garage != null)
             {
                 target = mission.transform;
             }
-            else if (garage != null && garage.CanInteract(transform.position))
+            else if (garage != null && garage.isActiveAndEnabled)
             {
                 target = garage.transform;
             }
@@ -1291,7 +1310,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     {
         Debug.Log($"DrawInventory called. Inventory ready: {(inventory != null ? inventory.IsReady : false)}");
         Rect panel = UIDragManager.GetRect("player-inventory", InventoryPanel, 32f);
-        GUI.Box(panel, "Inventory / Transfer (I)");
+        EnsurePlayerInventoryStyles();
+        GUI.Box(panel, "Inventory / Transfer (I)", playerInventoryPanelStyle);
         if (inventory == null || !inventory.IsReady)
         {
             GUI.Label(new Rect(panel.x + 12f, panel.y + 32f, 300f, 24f), "Loading inventory...");
@@ -1299,8 +1319,19 @@ public sealed class PlayerInteraction : NetworkBehaviour
         }
 
         if (selectedInventorySlot >= inventory.Slots.Count) selectedInventorySlot = -1;
-        Rect viewport = new Rect(panel.x + 12f, panel.y + 38f,
-            panel.width - 24f, panel.height - 50f);
+        Rect itemTab = new Rect(panel.x + 12f, panel.y + 28f, 100f, 26f);
+        Rect waypointTab = new Rect(panel.x + 118f, panel.y + 28f, 140f, 26f);
+        if (GUI.Button(itemTab, "Items", playerInventoryControlStyle)) waypointTabSelected = false;
+        if (GUI.Button(waypointTab, "Waypoints", playerInventoryControlStyle)) waypointTabSelected = true;
+        DrawPlayerInventorySelection(waypointTabSelected ? waypointTab : itemTab);
+        Rect viewport = new Rect(panel.x + 12f, panel.y + 62f,
+            panel.width - 24f, panel.height - 74f);
+        if (waypointTabSelected)
+        {
+            DrawWaypointInventory(viewport);
+            return;
+        }
+
         Rect content = new Rect(0f, 0f, GridColumns * (SlotSize + SlotSpacing) - SlotSpacing,
             4f * (SlotSize + SlotSpacing) - SlotSpacing);
         Vector2 guiMousePosition = Event.current.mousePosition;
@@ -1346,12 +1377,12 @@ public sealed class PlayerInteraction : NetworkBehaviour
                         Event.current.Use();
                     }
                 }
-                GUI.Box(slotRect, label, InventorySlotStyle);
-                if (i == selectedInventorySlot) DrawSelectedSlotBorder(slotRect);
+                GUI.Box(slotRect, label, playerInventoryControlStyle);
+                if (i == selectedInventorySlot) DrawPlayerInventorySelection(slotRect);
             }
             else
             {
-                GUI.Box(slotRect, string.Empty, InventorySlotStyle);
+                GUI.Box(slotRect, string.Empty, playerInventoryControlStyle);
             }
         }
         GUI.EndScrollView();
@@ -1362,8 +1393,114 @@ public sealed class PlayerInteraction : NetworkBehaviour
             InventorySlot draggedSlot = inventory.GetSlot(draggedSlotIndex);
             Vector2 mousePos = Event.current.mousePosition;
             GUI.Box(new Rect(mousePos.x - SlotSize * 0.5f, mousePos.y - SlotSize * 0.5f, SlotSize, SlotSize),
-                $"{draggedSlot.ItemName}\nx{draggedSlot.Count}", InventorySlotStyle);
+                $"{draggedSlot.ItemName}\nx{draggedSlot.Count}", playerInventoryControlStyle);
         }
+    }
+
+    private void DrawWaypointInventory(Rect viewport)
+    {
+        const float rowHeight = 72f;
+        const float rowSpacing = 6f;
+        float contentHeight = Mathf.Max(viewport.height,
+            inventory.Waypoints.Count * (rowHeight + rowSpacing));
+        Rect content = new Rect(0f, 0f, Mathf.Max(0f, viewport.width - 16f), contentHeight);
+        waypointScrollPosition = GUI.BeginScrollView(viewport, waypointScrollPosition, content);
+
+        if (inventory.Waypoints.Count == 0)
+        {
+            GUI.Label(new Rect(8f, 8f, content.width - 16f, 32f),
+                "No waypoints. Select a target and type /way.");
+        }
+
+        for (int i = 0; i < inventory.Waypoints.Count; i++)
+        {
+            WaypointData waypoint = inventory.Waypoints[i];
+            Rect row = new Rect(0f, i * (rowHeight + rowSpacing), content.width, rowHeight);
+            Rect selectButton = new Rect(row.x, row.y, Mathf.Max(0f, row.width - 74f), row.height);
+            Rect deleteButton = new Rect(row.xMax - 68f, row.y + 20f, 68f, 30f);
+            string activeMarker = i == inventory.SelectedWaypointIndex ? "ACTIVE  " : string.Empty;
+            string scene = waypoint.Scene.IsEmpty ? "Unknown" : waypoint.Scene.ToString();
+            string label = $"{activeMarker}{waypoint.Name}\nScene: {scene}\n"
+                + $"X {waypoint.Position.x:0.0}  Z {waypoint.Position.z:0.0}";
+            if (GUI.Button(selectButton, label, playerInventoryControlStyle))
+                inventory.RequestSelectWaypoint(i);
+            if (i == inventory.SelectedWaypointIndex) DrawPlayerInventorySelection(selectButton);
+            if (GUI.Button(deleteButton, "Delete", playerInventoryControlStyle))
+            {
+                inventory.RequestDeleteWaypoint(i, waypoint);
+                break;
+            }
+        }
+
+        GUI.EndScrollView();
+    }
+
+    private static void EnsurePlayerInventoryStyles()
+    {
+        if (playerInventoryBackground == null)
+            playerInventoryBackground = CreatePlayerInventoryBackground();
+        if (playerInventoryPanelStyle != null && playerInventorySkin == GUI.skin) return;
+
+        playerInventorySkin = GUI.skin;
+        playerInventoryPanelStyle = CreatePlayerInventoryStyle(GUI.skin.box);
+        playerInventoryControlStyle = CreatePlayerInventoryStyle(GUI.skin.button);
+        playerInventoryControlStyle.fontSize = 11;
+        playerInventoryControlStyle.wordWrap = true;
+        playerInventoryControlStyle.alignment = TextAnchor.MiddleCenter;
+        playerInventoryControlStyle.clipping = TextClipping.Clip;
+    }
+
+    private static GUIStyle CreatePlayerInventoryStyle(GUIStyle source)
+    {
+        GUIStyle style = new GUIStyle(source) { border = new RectOffset(8, 8, 8, 8) };
+        GUIStyleState[] states =
+        {
+            style.normal, style.hover, style.active, style.focused,
+            style.onNormal, style.onHover, style.onActive, style.onFocused
+        };
+        foreach (GUIStyleState state in states)
+        {
+            state.background = playerInventoryBackground;
+            state.scaledBackgrounds = System.Array.Empty<Texture2D>();
+            state.textColor = Color.white;
+        }
+        return style;
+    }
+
+    private static Texture2D CreatePlayerInventoryBackground()
+    {
+        const int size = 32;
+        Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            name = "Inventory Blue Glow",
+            hideFlags = HideFlags.HideAndDontSave,
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear
+        };
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                int distance = Mathf.Min(Mathf.Min(x, size - 1 - x), Mathf.Min(y, size - 1 - y));
+                float glow = Mathf.Pow(Mathf.Clamp01(1f - distance / 7f), 2f);
+                texture.SetPixel(x, y, new Color(0.02f * glow, 0.45f * glow, glow, 1f));
+            }
+        }
+        texture.Apply();
+        return texture;
+    }
+
+    private static void DrawPlayerInventorySelection(Rect rect)
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        const float thickness = 2f;
+        Color previousColor = GUI.color;
+        GUI.color = new Color(0.5f, 0.9f, 1f);
+        GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, thickness), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(rect.x, rect.yMax - thickness, rect.width, thickness), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(rect.x, rect.y, thickness, rect.height), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(rect.xMax - thickness, rect.y, thickness, rect.height), Texture2D.whiteTexture);
+        GUI.color = previousColor;
     }
 
     internal static GUIStyle InventorySlotStyle
@@ -1461,6 +1598,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void TryOpenInteractionMenu(Transform target, Vector2 guiPosition)
     {
+        TerminalCombatTarget terminalTarget = target.GetComponent<TerminalCombatTarget>();
+        if (terminalTarget != null && (!terminalTarget.IsAvailable || terminalTarget.IsLightCube)) return;
         PadTerminalMarker pad = target.GetComponent<PadTerminalMarker>();
         if (pad != null && pad.Garage != null && pad.Garage.CanInteractWithPadTerminal(pad.PadIndex, transform.position))
         {
@@ -1482,7 +1621,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             missionTerminalOpen = true;
             return;
         }
-        ShuttlePort shuttlePort = target.GetComponent<ShuttlePort>();
+        ShuttlePort shuttlePort = target.GetComponentInParent<ShuttlePort>();
         if (shuttlePort != null && shuttlePort.CanInteract(transform.position))
         {
             CloseRadialMenu();
@@ -1490,7 +1629,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             shuttleTerminalOpen = true;
             return;
         }
-        HousingTerminal housingTerminal = target.GetComponent<HousingTerminal>();
+        HousingTerminal housingTerminal = target.GetComponentInParent<HousingTerminal>();
         if (housingTerminal != null && housingTerminal.isActiveAndEnabled
             && housingTerminal.IsWithinRange(transform.position))
         {
@@ -1499,7 +1638,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             housingTerminalOpen = true;
             return;
         }
-        GarageTerminal garage = target.GetComponent<GarageTerminal>();
+        GarageTerminal garage = target.GetComponentInParent<GarageTerminal>();
         if (garage != null && garage.CanInteract(transform.position))
         {
             CloseRadialMenu();
@@ -1509,7 +1648,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
             garageOpen = true;
             return;
         }
-        CraftingTerminal terminal = target.GetComponent<CraftingTerminal>();
+        CraftingTerminal terminal = target.GetComponentInParent<CraftingTerminal>();
         if (terminal != null && terminal.isActiveAndEnabled
             && IsWithinItemInteractionRange(transform.position, target.position)
             && terminal.IsWithinRange(transform.position))
@@ -1532,7 +1671,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
         WorldPickup pickup = target.GetComponent<WorldPickup>();
         GlowCube glowCube = target.GetComponent<GlowCube>();
-        PowerCubeVendor vendor = target.GetComponent<PowerCubeVendor>();
+        PowerCubeVendor vendor = target.GetComponentInParent<PowerCubeVendor>();
         if (!IsWithinItemInteractionRange(transform.position, target.position)) return;
         if (pickup != null && pickup.CanBePickedUp)
         {

@@ -51,6 +51,8 @@ public sealed class GarageTerminal : NetworkBehaviour
     private Material missionLightMaterial;
     private Material terminalScreenMaterial;
     private Material missionScreenMaterial;
+    private TerminalCombatTarget terminalCombatTarget;
+    private TerminalCombatTarget missionCombatTarget;
     private StarportEnvironment starportEnvironment;
     private readonly NetworkList<ulong> landingClearances = new NetworkList<ulong>();
     private readonly NetworkList<ulong> clearancePlayers = new NetworkList<ulong>();
@@ -65,10 +67,11 @@ public sealed class GarageTerminal : NetworkBehaviour
     public bool IsRepairGarage => repairGarage;
     public bool IsStarport => starport;
     public bool CanInteract(Vector3 position) =>
-        !repairGarage && isActiveAndEnabled
+        !repairGarage && isActiveAndEnabled && terminalCombatTarget != null && terminalCombatTarget.IsAvailable
         && PlayerInteraction.IsWithinItemInteractionRange(position, TerminalPosition);
     public bool CanInteractWithMissionTerminal(Vector3 position) =>
         !repairGarage && !starport && offersDeliveryMissions && isActiveAndEnabled
+        && missionCombatTarget != null && missionCombatTarget.IsAvailable
         && PlayerInteraction.IsWithinItemInteractionRange(position, MissionTerminalPosition);
     internal bool CanInteractWithPadTerminal(int index, Vector3 position) =>
         starport && isActiveAndEnabled && starportEnvironment != null
@@ -165,7 +168,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         terminalScreenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
-            starport ? "Starport terminal light cube" : "Vehicle terminal light cube");
+            starport ? "Starport terminal light cube" : "Vehicle terminal light cube", true);
         GameObject label = new GameObject("Garage terminal nameplate");
         label.transform.SetParent(body.transform, false);
         TerminalLightCube.PositionNameplate(label.transform, body.transform.position);
@@ -178,6 +181,8 @@ public sealed class GarageTerminal : NetworkBehaviour
         text.text = starport ? "Starport Terminal" : "Vehicle Garage Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+        terminalCombatTarget = TerminalCombatTarget.Create(body,
+            starport ? "Starport Terminal" : "Vehicle Garage Terminal");
 
         if (starport || !offersDeliveryMissions) return;
 
@@ -191,7 +196,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         mission.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         TerminalScreen.ApplyBodyMaterial(mission.GetComponent<Renderer>());
         missionScreenMaterial = TerminalScreen.Create(mission.transform);
-        missionLightMaterial = TerminalLightCube.Create(transform, mission.transform.position, "Mission terminal light cube");
+        missionLightMaterial = TerminalLightCube.Create(transform, mission.transform.position, "Mission terminal light cube", true);
         mission.AddComponent<MissionTerminalMarker>().Garage = this;
         GameObject missionLabel = new GameObject("Mission terminal nameplate");
         missionLabel.transform.SetParent(mission.transform, false);
@@ -205,6 +210,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         missionText.text = "Delivery Missions";
         missionLabel.AddComponent<UnifiedNameplate>();
         missionLabel.AddComponent<LookAtCamera>();
+        missionCombatTarget = TerminalCombatTarget.Create(mission, "Delivery Missions");
     }
 
     public override void OnNetworkSpawn()

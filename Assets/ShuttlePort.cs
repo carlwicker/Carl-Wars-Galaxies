@@ -18,6 +18,7 @@ public sealed class ShuttlePort : NetworkBehaviour
     private Material tileMaterial;
     private Material terminalLightMaterial;
     private Material terminalScreenMaterial;
+    private TerminalCombatTarget terminalCombatTarget;
     private Material strobeMaterial;
     private readonly Light[] landingStrobes = new Light[4];
     private bool strobesLit;
@@ -33,7 +34,7 @@ public sealed class ShuttlePort : NetworkBehaviour
 
     public bool CanInteract(Vector3 position)
     {
-        return isActiveAndEnabled
+        return isActiveAndEnabled && terminalCombatTarget != null && terminalCombatTarget.IsAvailable
             && PlayerInteraction.IsWithinItemInteractionRange(position, TerminalPosition);
     }
 
@@ -175,7 +176,7 @@ public sealed class ShuttlePort : NetworkBehaviour
         terminal.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         TerminalScreen.ApplyBodyMaterial(terminal.GetComponent<Renderer>());
         terminalScreenMaterial = TerminalScreen.Create(terminal.transform);
-        terminalLightMaterial = TerminalLightCube.Create(transform, terminal.transform.position, "Shuttle terminal light cube");
+        terminalLightMaterial = TerminalLightCube.Create(transform, terminal.transform.position, "Shuttle terminal light cube", true);
 
         GameObject label = new GameObject("Shuttle Ticket Terminal Nameplate");
         label.transform.SetParent(terminal.transform, false);
@@ -189,6 +190,7 @@ public sealed class ShuttlePort : NetworkBehaviour
         text.text = $"{portName} Tickets";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+        terminalCombatTarget = TerminalCombatTarget.Create(terminal, $"{portName} Tickets");
     }
 
     private void CreateLandingStrobes()

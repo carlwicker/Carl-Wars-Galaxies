@@ -4,10 +4,10 @@ using TMPro;
 using Unity.Netcode;
 using UnityEngine;
 
+[RequireComponent(typeof(StarportNpcManager))]
 public sealed class StarportEnvironment : MonoBehaviour
 {
     internal const int PadsPerShip = 3;
-    private const int NpcCount = 4;
     private const float PadGap = 5f;
     private const float PadSizeIncrease = 5f;
     private const float FirstRowStart = -49f;
@@ -40,8 +40,8 @@ public sealed class StarportEnvironment : MonoBehaviour
     private Material padMaterial;
     private Material npcMaterial;
     private readonly List<LandingPad> pads = new List<LandingPad>();
-    private readonly Transform[] npcs = new Transform[NpcCount];
-    private readonly bool[] missingNpcGround = new bool[NpcCount];
+    private readonly Transform[] npcs = new Transform[StarportNpcManager.NpcCount];
+    private readonly bool[] missingNpcGround = new bool[StarportNpcManager.NpcCount];
     private GarageTerminal terminal;
 
     public bool IsReady { get; private set; }
@@ -73,7 +73,12 @@ public sealed class StarportEnvironment : MonoBehaviour
             enabled = false;
             return;
         }
-        CreateNpcs();
+        if (!CreateNpcs())
+        {
+            ClearLandingPads();
+            enabled = false;
+            return;
+        }
         IsReady = true;
     }
 
@@ -133,7 +138,7 @@ public sealed class StarportEnvironment : MonoBehaviour
         pad.TerminalScreenMaterial = TerminalScreen.Create(body.transform);
         if (pad.TerminalScreenMaterial == null) return false;
         pad.TerminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
-            $"{pad.AssetId} Pad {pad.Number} terminal light cube", out pad.TerminalLight);
+            $"{pad.AssetId} Pad {pad.Number} terminal light cube", out pad.TerminalLight, true);
         if (pad.TerminalLightMaterial == null) return false;
         GameObject label = new GameObject("Pad terminal nameplate");
         label.transform.SetParent(body.transform, false);
@@ -147,6 +152,7 @@ public sealed class StarportEnvironment : MonoBehaviour
         text.text = "Starship Storage Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
+        TerminalCombatTarget.Create(body, "Starship Storage Terminal");
         return true;
     }
 
@@ -296,6 +302,7 @@ public sealed class StarportEnvironment : MonoBehaviour
     internal bool CanInteractWithPadTerminal(int index, Vector3 position)
     {
         return IsReady && index >= 0 && index < pads.Count && pads[index].Terminal != null
+            && pads[index].Terminal.TryGetComponent(out TerminalCombatTarget combatTarget) && combatTarget.IsAvailable
             && PlayerInteraction.IsWithinItemInteractionRange(position, pads[index].Terminal.transform.position);
     }
 
@@ -385,8 +392,14 @@ public sealed class StarportEnvironment : MonoBehaviour
             && Mathf.Abs(local.z - pad.Center.z) <= pad.Length * 0.5f;
     }
 
-    private void CreateNpcs()
+    private bool CreateNpcs()
     {
+        StarportNpcManager npcManager = GetComponent<StarportNpcManager>();
+        if (npcManager == null)
+        {
+            Debug.LogError("Starport NPC manager is missing.", this);
+            return false;
+        }
         for (int i = 0; i < npcs.Length; i++)
         {
             GameObject npc = new GameObject($"Starport NPC {i + 1}");
@@ -401,7 +414,14 @@ public sealed class StarportEnvironment : MonoBehaviour
             collider.enabled = false;
             Destroy(collider);
             body.GetComponent<Renderer>().sharedMaterial = npcMaterial;
+            CapsuleCollider targetCollider = npc.AddComponent<CapsuleCollider>();
+            targetCollider.isTrigger = true;
+            targetCollider.center = Vector3.up;
+            NpcCombatant combatant = npc.AddComponent<NpcCombatant>();
+            combatant.Initialize(npcManager, i, body, targetCollider, $"Starport NPC {i + 1}");
+            npcManager.Register(i, combatant);
         }
+        return true;
     }
 
     private void Update()

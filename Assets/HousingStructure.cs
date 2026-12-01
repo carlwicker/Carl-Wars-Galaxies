@@ -90,6 +90,14 @@ public sealed class HousingStructure : MonoBehaviour
         return null;
     }
 
+    public static bool ContainsPlayerInAnyStructure(Vector3 position)
+    {
+        foreach (HousingStructure structure in activeStructures)
+            if (structure != null && structure.ContainsPlayer(position))
+                return true;
+        return false;
+    }
+
     public static HousingStructure FindOwnedInterior(string ownerPlayerId, Vector3 position)
     {
         if (string.IsNullOrEmpty(ownerPlayerId)) return null;
