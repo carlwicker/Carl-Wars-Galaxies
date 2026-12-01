@@ -117,6 +117,88 @@ public class PlayerMovementSpawnTests
     }
 
     [Test]
+    public void StorageTerminalBuildEnforcesOwnershipCostAndTileOccupancy()
+    {
+        Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        Type dataType = Type.GetType("HostInventoryStore+SaveData, Assembly-CSharp");
+        BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        MethodInfo storageBuild = store.GetMethod("BuildHousingStorageTerminal", flags);
+        MethodInfo medicalBuild = store.GetMethod("BuildHousingMedicalTerminal", flags);
+        object data = JsonUtility.FromJson(
+            "{\"players\":[{\"playerId\":\"owner\",\"credits\":2000}],"
+            + "\"housingStructures\":[{\"structureId\":\"house\",\"ownerPlayerId\":\"owner\",\"size\":0,"
+            + "\"medicalTerminalTiles\":1}]}", dataType);
+
+        Assert.That(storageBuild.Invoke(null, new object[] { data, "visitor", "house", 1, 0, null }), Is.False);
+        Assert.That(storageBuild.Invoke(null, new object[] { data, "owner", "house", 0, 0, null }), Is.False);
+        object[] build = { data, "owner", "house", 63, 0, null };
+        Assert.That(storageBuild.Invoke(null, build), Is.True);
+        Assert.That(build[4], Is.EqualTo(1000));
+        Assert.That(medicalBuild.Invoke(null, new object[] { data, "owner", "house", 63, 0, null }), Is.False);
+        object loaded = JsonUtility.FromJson(JsonUtility.ToJson(data), dataType);
+        IList houses = (IList)dataType.GetField("housingStructures").GetValue(loaded);
+        object house = houses[0];
+        Assert.That(house.GetType().GetField("storageTerminalTiles").GetValue(house), Is.EqualTo(1UL << 63));
+        IList terminals = (IList)house.GetType().GetField("storageTerminals").GetValue(house);
+        Assert.That(terminals.Count, Is.EqualTo(1));
+        Assert.That(terminals[0].GetType().GetField("tileIndex").GetValue(terminals[0]), Is.EqualTo(63));
+    }
+
+    [Test]
+    public void StorageTransfersRespectCapacityAndPreserveItemAttributes()
+    {
+        Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        Type dataType = Type.GetType("HostInventoryStore+SaveData, Assembly-CSharp");
+        Type itemType = Type.GetType("HostInventoryStore+SavedItem, Assembly-CSharp");
+        Type inventory = Type.GetType("PlayerInventory, Assembly-CSharp");
+        BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        MethodInfo transfer = inventory.GetMethod("TryTransferHousingStorageItems", flags);
+        MethodInfo toSlot = inventory.GetMethod("ToInventorySlot", flags);
+        object data = JsonUtility.FromJson(
+            "{\"players\":[{\"playerId\":\"owner\",\"items\":[{\"itemId\":\"resource\",\"itemName\":\"Resource\","
+            + "\"count\":2,\"quality\":750,\"conductivity\":800}]}],"
+            + "\"housingStructures\":[{\"structureId\":\"house\",\"ownerPlayerId\":\"owner\","
+            + "\"storageTerminalTiles\":1,\"storageTerminals\":[{\"tileIndex\":0,\"items\":[]}]}]}", dataType);
+        IList players = (IList)dataType.GetField("players").GetValue(data);
+        IList items = (IList)players[0].GetType().GetField("items").GetValue(players[0]);
+        IList houses = (IList)dataType.GetField("housingStructures").GetValue(data);
+        IList terminals = (IList)houses[0].GetType().GetField("storageTerminals").GetValue(houses[0]);
+        IList storage = (IList)terminals[0].GetType().GetField("items").GetValue(terminals[0]);
+        for (int i = 0; i < 50; i++)
+        {
+            object filler = Activator.CreateInstance(itemType);
+            itemType.GetField("itemId").SetValue(filler, "filler" + i);
+            itemType.GetField("itemName").SetValue(filler, "Filler");
+            itemType.GetField("count").SetValue(filler, 1);
+            storage.Add(filler);
+        }
+        object expected = toSlot.Invoke(null, new[] { items[0] });
+        object[] full = { items, storage, 0, true, expected, null };
+        Assert.That(transfer.Invoke(null, full), Is.False);
+        Assert.That(items.Count, Is.EqualTo(1));
+        Assert.That(storage.Count, Is.EqualTo(50));
+
+        storage.RemoveAt(49);
+        object[] deposit = { items, storage, 0, true, expected, null };
+        Assert.That(transfer.Invoke(null, deposit), Is.True);
+        Assert.That(items.Count, Is.Zero);
+        Assert.That(storage.Count, Is.EqualTo(50));
+        object restored = JsonUtility.FromJson(JsonUtility.ToJson(data), dataType);
+        IList restoredHouses = (IList)dataType.GetField("housingStructures").GetValue(restored);
+        IList restoredTerminals = (IList)restoredHouses[0].GetType().GetField("storageTerminals").GetValue(restoredHouses[0]);
+        IList restoredStorage = (IList)restoredTerminals[0].GetType().GetField("items").GetValue(restoredTerminals[0]);
+        Assert.That(itemType.GetField("quality").GetValue(restoredStorage[49]), Is.EqualTo(750));
+        Assert.That(itemType.GetField("conductivity").GetValue(restoredStorage[49]), Is.EqualTo(800));
+        object[] withdraw = { items, storage, 49, false, toSlot.Invoke(null, new[] { storage[49] }), null };
+        Assert.That(transfer.Invoke(null, withdraw), Is.True);
+        Assert.That(itemType.GetField("count").GetValue(items[0]), Is.EqualTo(2));
+        object[] stale = { items, storage, 49, false, expected, null };
+        Assert.That(transfer.Invoke(null, stale), Is.False);
+        Assert.That(items.Count, Is.EqualTo(1));
+        Assert.That(storage.Count, Is.EqualTo(49));
+    }
+
+    [Test]
     public void HousingInteriorSettingsPreserveLegacyDefaultsAndPersistIndependently()
     {
         Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
@@ -345,6 +427,7 @@ public class PlayerMovementSpawnTests
             savedType.GetField("structureId").SetValue(saved, "interior-rpc-test");
             savedType.GetField("ownerPlayerId").SetValue(saved, "owner");
             savedType.GetField("floorTilesLocked").SetValue(saved, true);
+            savedType.GetField("storageTerminalTiles").SetValue(saved, 1UL << 63);
             savedType.GetField("wallLightBrightness").SetValue(saved, new[] { 0, 3, 5, 10 });
             inventoryType.GetMethod("SyncHousingStructure", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(inventory, new[] { saved, Activator.CreateInstance(rpcParamsType) });
@@ -352,6 +435,7 @@ public class PlayerMovementSpawnTests
             house = (Component)housingType.GetMethod("GetById").Invoke(null, new object[] { "interior-rpc-test" });
             Assert.That(house, Is.Not.Null);
             Assert.That(housingType.GetProperty("FloorTilesLocked").GetValue(house), Is.True);
+            Assert.That(housingType.GetMethod("IsStorageTerminal").Invoke(house, new object[] { 63 }), Is.True);
             for (int i = 0; i < 4; i++)
                 Assert.That(house.transform.Find($"Wall light cube {i + 1}").GetComponent<Light>().intensity,
                     Is.EqualTo(new[] { 0f, 3f, 5f, 10f }[i]));

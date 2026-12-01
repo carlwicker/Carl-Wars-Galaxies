@@ -7,6 +7,8 @@ public sealed class HousingStructure : MonoBehaviour
 {
     public const int FloorGridSize = 8;
     public const int MedicalTerminalCost = 1000;
+    public const int StorageTerminalCost = 1000;
+    public const int StorageTerminalSlots = 50;
     public const int WallLightCount = 4;
     public const int DefaultWallLightBrightness = 1;
     public const int MaximumWallLightBrightness = 10;
@@ -34,13 +36,16 @@ public sealed class HousingStructure : MonoBehaviour
     private Renderer rearWallRenderer;
     private Renderer[] frontWallRenderers;
     private Material medicalScreenMaterial;
+    private Material storageScreenMaterial;
     private readonly Transform[] floorTiles = new Transform[FloorGridSize * FloorGridSize];
     private readonly GameObject[] medicalTerminals = new GameObject[FloorGridSize * FloorGridSize];
+    private readonly GameObject[] storageTerminals = new GameObject[FloorGridSize * FloorGridSize];
     private readonly Transform[] wallLightCubes = new Transform[WallLightCount];
     private readonly Light[] wallLights = new Light[WallLightCount];
     private readonly Material[] wallLightMaterials = new Material[WallLightCount];
     private readonly int[] wallLightBrightness = new int[WallLightCount];
     private ulong medicalTerminalTiles;
+    private ulong storageTerminalTiles;
 
     public string StructureId { get; private set; }
     public string OwnerPlayerId { get; private set; }
@@ -109,7 +114,31 @@ public sealed class HousingStructure : MonoBehaviour
 
     public bool IsFloorTileOccupied(int index)
     {
-        return index >= 0 && index < floorTiles.Length && (medicalTerminalTiles & (1UL << index)) != 0;
+        return index >= 0 && index < floorTiles.Length
+            && ((medicalTerminalTiles | storageTerminalTiles) & (1UL << index)) != 0;
+    }
+
+    public bool IsStorageTerminal(int index)
+    {
+        return index >= 0 && index < floorTiles.Length && (storageTerminalTiles & (1UL << index)) != 0;
+    }
+
+    public bool TryGetStorageTerminal(Transform target, out int index)
+    {
+        for (int i = 0; i < storageTerminals.Length; i++)
+            if (storageTerminals[i] != null && target.IsChildOf(storageTerminals[i].transform))
+            {
+                index = i;
+                return true;
+            }
+        index = -1;
+        return false;
+    }
+
+    public bool CanAccessStorageTerminal(int index, Vector3 position)
+    {
+        return IsStorageTerminal(index) && storageTerminals[index] != null && ContainsPlayer(position)
+            && PlayerInteraction.IsWithinItemInteractionRange(position, storageTerminals[index].transform.position);
     }
 
     public bool TryGetWallLight(Transform target, out int index)
@@ -230,6 +259,23 @@ public sealed class HousingStructure : MonoBehaviour
         }
     }
 
+    public void SetStorageTerminalTiles(ulong tiles)
+    {
+        if ((Size != 0 && tiles != 0) || (tiles & medicalTerminalTiles) != 0)
+            throw new System.IO.InvalidDataException("Invalid housing storage terminal tiles.");
+        storageTerminalTiles = tiles;
+        for (int i = 0; i < storageTerminals.Length; i++)
+        {
+            bool occupied = (tiles & (1UL << i)) != 0;
+            if (occupied && storageTerminals[i] == null) storageTerminals[i] = CreateStorageTerminal(i);
+            else if (!occupied && storageTerminals[i] != null)
+            {
+                Destroy(storageTerminals[i]);
+                storageTerminals[i] = null;
+            }
+        }
+    }
+
     private static Vector3 GetTilePosition(int index)
     {
         return new Vector3(index % FloorGridSize - 3.5f, 0.4f, index / FloorGridSize - 3.5f);
@@ -272,6 +318,40 @@ public sealed class HousingStructure : MonoBehaviour
         return terminal;
     }
 
+    private GameObject CreateStorageTerminal(int index)
+    {
+        GameObject terminal = new GameObject($"Storage Terminal {index}");
+        terminal.transform.SetParent(transform, false);
+        terminal.transform.localPosition = GetTilePosition(index);
+        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        body.name = "Storage terminal body";
+        body.transform.SetParent(terminal.transform, false);
+        body.transform.localPosition = Vector3.up * 0.7f;
+        body.transform.localScale = new Vector3(0.6f, 1.4f, 0.6f);
+        if (houseMaterial != null) body.GetComponent<Renderer>().sharedMaterial = houseMaterial;
+        if (storageScreenMaterial == null)
+            storageScreenMaterial = RuntimeGlowMaterial.Create(Color.cyan, new Color(0f, 3f, 4f));
+        GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        screen.name = "Storage terminal screen";
+        screen.transform.SetParent(terminal.transform, false);
+        screen.transform.localPosition = new Vector3(0f, 1.03f, 0.305f);
+        screen.transform.localScale = new Vector3(0.48f, 0.4f, 0.02f);
+        screen.GetComponent<Collider>().enabled = false;
+        if (storageScreenMaterial != null) screen.GetComponent<Renderer>().sharedMaterial = storageScreenMaterial;
+        GameObject label = new GameObject("Storage terminal nameplate");
+        label.transform.SetParent(terminal.transform, false);
+        label.transform.localPosition = Vector3.up * 1.8f;
+        label.transform.localScale = Vector3.one * 0.04f;
+        TextMeshPro text = label.AddComponent<TextMeshPro>();
+        text.font = TMP_Settings.defaultFontAsset;
+        text.fontSize = 32;
+        text.alignment = TextAlignmentOptions.Center;
+        text.rectTransform.sizeDelta = new Vector2(70f, 8f);
+        text.text = "Storage Terminal";
+        label.AddComponent<UnifiedNameplate>();
+        label.AddComponent<LookAtCamera>();
+        return terminal;
+    }
     public static HousingStructure GetById(string structureId)
     {
         HousingStructure[] structures = FindObjectsByType<HousingStructure>();
@@ -684,6 +764,7 @@ public sealed class HousingStructure : MonoBehaviour
         foreach (Material material in wallLightMaterials)
             if (material != null) Destroy(material);
         if (medicalScreenMaterial != null) Destroy(medicalScreenMaterial);
+        if (storageScreenMaterial != null) Destroy(storageScreenMaterial);
         if (tileHighlightMaterial != null) Destroy(tileHighlightMaterial);
         if (houseMaterial != null) Destroy(houseMaterial);
         if (windowMaterial != null) Destroy(windowMaterial);

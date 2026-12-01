@@ -92,6 +92,13 @@ public static class HostInventoryStore
     }
 
     [Serializable]
+    public sealed class SavedHousingStorage
+    {
+        public int tileIndex;
+        public List<SavedItem> items = new List<SavedItem>();
+    }
+
+    [Serializable]
     public sealed class SavedHousingStructure
     {
         public string structureId;
@@ -107,6 +114,8 @@ public static class HostInventoryStore
         public float damagePercent;
         public long lastMaintenanceUnixSeconds;
         public ulong medicalTerminalTiles;
+        public ulong storageTerminalTiles;
+        public List<SavedHousingStorage> storageTerminals = new List<SavedHousingStorage>();
         public bool floorTilesLocked;
         public int[] wallLightBrightness;
     }
@@ -613,13 +622,92 @@ public static class HostInventoryStore
         SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
         if (structure == null || structure.size != 0 || structure.floorTilesLocked || tileIndex < 0
             || tileIndex >= HousingStructure.FloorGridSize * HousingStructure.FloorGridSize
-            || (structure.medicalTerminalTiles & (1UL << tileIndex)) != 0) return false;
+            || ((structure.medicalTerminalTiles | structure.storageTerminalTiles) & (1UL << tileIndex)) != 0) return false;
         PlayerSave player = GetOrCreatePlayer(data, playerId);
         if (player.credits < HousingStructure.MedicalTerminalCost) return false;
         player.credits -= HousingStructure.MedicalTerminalCost;
         structure.medicalTerminalTiles |= 1UL << tileIndex;
         updatedCredits = player.credits;
         updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
+    public static bool TryBuildHousingStorageTerminal(string playerId, string structureId, int tileIndex,
+        out int updatedCredits, out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId)
+            || tileIndex < 0 || tileIndex >= HousingStructure.FloorGridSize * HousingStructure.FloorGridSize)
+            throw new InvalidDataException("Invalid housing storage terminal placement.");
+        SaveData data = ReadSaveData();
+        bool success = BuildHousingStorageTerminal(data, playerId, structureId, tileIndex,
+            out updatedCredits, out updatedStructure);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool BuildHousingStorageTerminal(SaveData data, string playerId, string structureId,
+        int tileIndex, out int updatedCredits, out SavedHousingStructure updatedStructure)
+    {
+        updatedCredits = 0;
+        updatedStructure = null;
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        if (structure == null || structure.size != 0 || structure.floorTilesLocked || tileIndex < 0
+            || tileIndex >= HousingStructure.FloorGridSize * HousingStructure.FloorGridSize
+            || ((structure.medicalTerminalTiles | structure.storageTerminalTiles) & (1UL << tileIndex)) != 0)
+            return false;
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        if (player.credits < HousingStructure.StorageTerminalCost) return false;
+        player.credits -= HousingStructure.StorageTerminalCost;
+        structure.storageTerminalTiles |= 1UL << tileIndex;
+        if (structure.storageTerminals == null) structure.storageTerminals = new List<SavedHousingStorage>();
+        structure.storageTerminals.Add(new SavedHousingStorage { tileIndex = tileIndex });
+        updatedCredits = player.credits;
+        updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
+    private static SavedHousingStorage FindHousingStorage(SavedHousingStructure structure, int tileIndex)
+    {
+        if (tileIndex < 0 || tileIndex >= HousingStructure.FloorGridSize * HousingStructure.FloorGridSize
+            || (structure.storageTerminalTiles & (1UL << tileIndex)) == 0) return null;
+        if (structure.storageTerminals != null)
+            foreach (SavedHousingStorage storage in structure.storageTerminals)
+                if (storage != null && storage.tileIndex == tileIndex)
+                {
+                    if (storage.items == null || storage.items.Count > HousingStructure.StorageTerminalSlots)
+                        throw new InvalidDataException("The host save contains invalid housing storage contents.");
+                    foreach (SavedItem item in storage.items)
+                        if (item == null || string.IsNullOrWhiteSpace(item.itemId) || string.IsNullOrWhiteSpace(item.itemName)
+                            || item.count <= 0 || item.count > PlayerInventory.MaximumStackSize
+                            || System.Text.Encoding.UTF8.GetByteCount(item.itemId) > 29
+                            || System.Text.Encoding.UTF8.GetByteCount(item.itemName) > 29)
+                            throw new InvalidDataException("The host save contains an invalid housing storage item.");
+                    return storage;
+                }
+        throw new InvalidDataException("The host save is missing a housing storage terminal.");
+    }
+
+    public static List<SavedItem> LoadHousingStorage(string playerId, string structureId, int tileIndex)
+    {
+        SaveData data = ReadSaveData();
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        SavedHousingStorage storage = structure != null ? FindHousingStorage(structure, tileIndex) : null;
+        return storage != null ? CloneItems(storage.items) : null;
+    }
+
+    public static bool SaveHousingStorageTransfer(string playerId, string structureId, int tileIndex,
+        List<SavedItem> playerItems, List<SavedItem> storageItems)
+    {
+        if (playerItems == null || playerItems.Count > PlayerInventory.MaximumSlots || storageItems == null
+            || storageItems.Count > HousingStructure.StorageTerminalSlots)
+            throw new InvalidDataException("Invalid housing storage transfer.");
+        SaveData data = ReadSaveData();
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        SavedHousingStorage storage = structure != null ? FindHousingStorage(structure, tileIndex) : null;
+        if (storage == null) return false;
+        GetOrCreatePlayer(data, playerId).items = CloneItems(playerItems);
+        storage.items = CloneItems(storageItems);
+        WriteSaveData(data);
         return true;
     }
 
@@ -1101,6 +1189,13 @@ public static class HostInventoryStore
 
     private static SavedHousingStructure CloneHousingStructure(SavedHousingStructure structure)
     {
+        List<SavedHousingStorage> storageTerminals = new List<SavedHousingStorage>();
+        if (structure.storageTerminals != null)
+            foreach (SavedHousingStorage storage in structure.storageTerminals)
+            {
+                if (storage == null) throw new InvalidDataException("The host save contains invalid housing storage.");
+                storageTerminals.Add(new SavedHousingStorage { tileIndex = storage.tileIndex, items = CloneItems(storage.items) });
+            }
         return new SavedHousingStructure
         {
             structureId = structure.structureId,
@@ -1116,6 +1211,8 @@ public static class HostInventoryStore
             damagePercent = structure.damagePercent,
             lastMaintenanceUnixSeconds = structure.lastMaintenanceUnixSeconds,
             medicalTerminalTiles = structure.medicalTerminalTiles,
+            storageTerminalTiles = structure.storageTerminalTiles,
+            storageTerminals = storageTerminals,
             floorTilesLocked = structure.floorTilesLocked,
             wallLightBrightness = GetHousingLightBrightness(structure)
         };

@@ -32,6 +32,13 @@ and Mind regeneration still applies, but the terminal does not restore Mind.
 Built terminals persist with the house, rotate with it, and are lost without a
 refund when the house is removed or destroyed.
 
+The owner can also build a Storage Terminal on an empty, unobstructed small
+house tile for 1,000 credits. Click it from within 2 meters to transfer entire
+stacks between the inventory and its 50 storage slots (up to 99 items per stack).
+Only the owner can access it. Each terminal has separate contents, saved with
+the house. Removing the house or losing it to unpaid maintenance destroys all
+stored items.
+
 Every house has a light cube on each interior wall, initially set to dim.
 Anyone inside can click a cube to adjust its brightness independently from 0
 (off) to 10. Wall-light settings persist with the house and rotate with it.

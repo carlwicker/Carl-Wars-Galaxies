@@ -155,8 +155,14 @@ public sealed class PlayerInventory : NetworkBehaviour
     private bool savedBeforeTransportShutdown;
     private string statusMessage = string.Empty;
     private float statusExpiresAt;
+    private InventorySlot[] housingStorageItems = Array.Empty<InventorySlot>();
+    private string housingStorageStructureId;
+    private int housingStorageTile = -1;
 
     public NetworkList<InventorySlot> Slots => slots;
+    public InventorySlot[] HousingStorageItems => housingStorageItems;
+    public bool HasHousingStorageSnapshot(string structureId, int tileIndex)
+        => housingStorageStructureId == structureId && housingStorageTile == tileIndex;
     public bool IsReady => inventoryReady.Value;
     internal string AuthenticatedPlayerId => playerId;
     internal string LocalPlayerId => localPlayerId;
@@ -339,6 +345,30 @@ public sealed class PlayerInventory : NetworkBehaviour
         if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId)
             && tileIndex >= 0 && tileIndex < HousingStructure.FloorGridSize * HousingStructure.FloorGridSize)
             RequestBuildHousingMedicalTerminalServerRpc(new FixedString64Bytes(structureId), tileIndex);
+    }
+
+    public void RequestBuildHousingStorageTerminal(string structureId, int tileIndex)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId)
+            && tileIndex >= 0 && tileIndex < HousingStructure.FloorGridSize * HousingStructure.FloorGridSize)
+            RequestBuildHousingStorageTerminalServerRpc(new FixedString64Bytes(structureId), tileIndex);
+    }
+
+    public void RequestHousingStorage(string structureId, int tileIndex)
+    {
+        housingStorageStructureId = null;
+        housingStorageTile = -1;
+        housingStorageItems = Array.Empty<InventorySlot>();
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
+            RequestHousingStorageServerRpc(new FixedString64Bytes(structureId), tileIndex);
+    }
+
+    public void RequestHousingStorageTransfer(string structureId, int tileIndex, int slotIndex,
+        bool toStorage, InventorySlot expected)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
+            RequestHousingStorageTransferServerRpc(new FixedString64Bytes(structureId), tileIndex,
+                slotIndex, toStorage, expected);
     }
 
     public void RequestHousingFloorLock(string structureId, bool locked)
@@ -1331,6 +1361,157 @@ public sealed class PlayerInventory : NetworkBehaviour
     }
 
     [ServerRpc]
+    private void RequestBuildHousingStorageTerminalServerRpc(FixedString64Bytes requestedStructureId,
+        int tileIndex, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        HousingStructure structure = GetManageableHousing(structureId);
+        if (structure == null) return;
+        if (!structure.ContainsPlayer(transform.position) || !structure.CanBuildMedicalTerminal(tileIndex))
+        {
+            ShowOwnerStatus("Enter the house and choose an unlocked, unobstructed floor tile.");
+            return;
+        }
+        try
+        {
+            if (!HostInventoryStore.TryBuildHousingStorageTerminal(playerId, structureId, tileIndex,
+                out int balance, out HostInventoryStore.SavedHousingStructure updated))
+            {
+                ShowOwnerStatus("Unable to build: the tile may be occupied or you need 1,000 credits.");
+                return;
+            }
+            credits.Value = balance;
+            SyncHousingStructure(updated);
+            ShowOwnerStatus($"Storage terminal built. Wallet balance: {balance}.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    private bool CanAccessHousingStorage(string structureId, int tileIndex)
+    {
+        HousingStructure structure = GetManageableHousing(structureId);
+        if (structure != null && structure.CanAccessStorageTerminal(tileIndex, transform.position)) return true;
+        ShowOwnerStatus("Move within 2 meters of your storage terminal inside the house.");
+        return false;
+    }
+
+    [ServerRpc]
+    private void RequestHousingStorageServerRpc(FixedString64Bytes requestedStructureId, int tileIndex,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        if (!CanAccessHousingStorage(structureId, tileIndex)) return;
+        try
+        {
+            List<HostInventoryStore.SavedItem> storage = HostInventoryStore.LoadHousingStorage(playerId, structureId, tileIndex);
+            if (storage == null) { ShowOwnerStatus("That storage terminal is no longer available."); return; }
+            SendHousingStorageSnapshot(requestedStructureId, tileIndex, storage);
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    [ServerRpc]
+    private void RequestHousingStorageTransferServerRpc(FixedString64Bytes requestedStructureId, int tileIndex,
+        int slotIndex, bool toStorage, InventorySlot expected, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        if (!CanAccessHousingStorage(structureId, tileIndex)) return;
+        try
+        {
+            List<HostInventoryStore.SavedItem> storage = HostInventoryStore.LoadHousingStorage(playerId, structureId, tileIndex);
+            if (storage == null) { ShowOwnerStatus("That storage terminal is no longer available."); return; }
+            List<HostInventoryStore.SavedItem> items = CreateSavedItems();
+            if (!TryTransferHousingStorageItems(items, storage, slotIndex, toStorage, expected, out string error))
+            {
+                ShowOwnerStatus(error);
+                SendHousingStorageSnapshot(requestedStructureId, tileIndex, storage);
+                return;
+            }
+            if (!HostInventoryStore.SaveHousingStorageTransfer(playerId, structureId, tileIndex, items, storage))
+            {
+                ShowOwnerStatus("That storage terminal is no longer available.");
+                return;
+            }
+            ApplySavedItems(items);
+            SendHousingStorageSnapshot(requestedStructureId, tileIndex, storage);
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    private static bool TryTransferHousingStorageItems(List<HostInventoryStore.SavedItem> items,
+        List<HostInventoryStore.SavedItem> storage, int slotIndex, bool toStorage, InventorySlot expected,
+        out string error)
+    {
+        List<HostInventoryStore.SavedItem> source = toStorage ? items : storage;
+        List<HostInventoryStore.SavedItem> destination = toStorage ? storage : items;
+        int limit = toStorage ? HousingStructure.StorageTerminalSlots : MaximumSlots;
+        if (slotIndex < 0 || slotIndex >= source.Count || !ToInventorySlot(source[slotIndex]).Equals(expected))
+        {
+            error = "Items changed. Please try again.";
+            return false;
+        }
+        HostInventoryStore.SavedItem item = source[slotIndex];
+        if (item.itemId == DeliveryCargoId)
+        {
+            error = "Mission cargo cannot be transferred.";
+            return false;
+        }
+        int available = Mathf.Max(0, limit - destination.Count) * MaximumStackSize;
+        if (item.itemId != "engine_prototype")
+            foreach (HostInventoryStore.SavedItem existing in destination)
+                if (SameItem(existing, item)) available += Mathf.Max(0, MaximumStackSize - existing.count);
+        if (available < item.count)
+        {
+            error = toStorage ? "Storage is full." : "Your inventory is full.";
+            return false;
+        }
+        if (!TryAddItem(destination, item.itemId, item.itemName, item.count, item.quality, item.speed,
+            item.experimentPoints, item.conductivity, item.energyUsed, item.potentialEnergy,
+            item.coldResistance, item.decayResistance, item.entangleResistance, limit))
+            throw new InvalidDataException("Housing storage transfer failed after capacity validation.");
+        source.RemoveAt(slotIndex);
+        error = string.Empty;
+        return true;
+    }
+
+    private static InventorySlot ToInventorySlot(HostInventoryStore.SavedItem item)
+    {
+        return new InventorySlot(item.itemId, item.itemName, item.count, item.quality, item.speed,
+            item.experimentPoints, item.conductivity, item.energyUsed, item.potentialEnergy,
+            item.coldResistance, item.decayResistance, item.entangleResistance);
+    }
+
+    private void SendHousingStorageSnapshot(FixedString64Bytes structureId, int tileIndex,
+        List<HostInventoryStore.SavedItem> storage)
+    {
+        InventorySlot[] snapshot = new InventorySlot[storage.Count];
+        for (int i = 0; i < storage.Count; i++) snapshot[i] = ToInventorySlot(storage[i]);
+        ReceiveHousingStorageClientRpc(structureId, tileIndex, snapshot,
+            new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } } });
+    }
+
+    [ClientRpc]
+    private void ReceiveHousingStorageClientRpc(FixedString64Bytes structureId, int tileIndex,
+        InventorySlot[] items, ClientRpcParams clientRpcParams = default)
+    {
+        housingStorageStructureId = structureId.ToString();
+        housingStorageTile = tileIndex;
+        housingStorageItems = items;
+    }
+
+    [ServerRpc]
     private void RequestWithdrawHousingCreditsServerRpc(
         FixedString64Bytes requestedStructureId, int amount, ServerRpcParams rpcParams = default)
     {
@@ -1440,7 +1621,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             new FixedString64Bytes(structure.ownerPlayerId), new FixedString64Bytes(ownerName),
             new FixedString64Bytes(houseName), structure.size, new Vector3(structure.x, structure.y, structure.z),
             structure.rotationQuarterTurns, structure.credits, structure.damagePercent,
-            existing != null && existing.IsDoorOpen, structure.medicalTerminalTiles, structure.floorTilesLocked,
+            existing != null && existing.IsDoorOpen, structure.medicalTerminalTiles, structure.storageTerminalTiles, structure.floorTilesLocked,
             HostInventoryStore.GetHousingLightBrightness(structure), clientRpcParams);
         if (existing != null && existing.OwnerInside)
             SetHousingOccupiedClientRpc(ToNetworkHousingStructureId(structure.structureId), true, clientRpcParams);
@@ -1449,7 +1630,7 @@ public sealed class PlayerInventory : NetworkBehaviour
     [ClientRpc]
     private void SyncHousingStructureClientRpc(FixedString64Bytes structureId, FixedString64Bytes ownerPlayerId,
         FixedString64Bytes ownerName, FixedString64Bytes houseName, int size, Vector3 position,
-        int rotationQuarterTurns, int houseCredits, float damagePercent, bool doorOpen, ulong medicalTerminalTiles,
+        int rotationQuarterTurns, int houseCredits, float damagePercent, bool doorOpen, ulong medicalTerminalTiles, ulong storageTerminalTiles,
         bool floorTilesLocked, int[] wallLightBrightness,
         ClientRpcParams clientRpcParams = default)
     {
@@ -1457,6 +1638,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             ownerName.ToString(), houseName.ToString(), size, position, rotationQuarterTurns,
             houseCredits, damagePercent, doorOpen);
         structure.SetMedicalTerminalTiles(medicalTerminalTiles);
+        structure.SetStorageTerminalTiles(storageTerminalTiles);
         structure.SetInteriorSettings(floorTilesLocked, wallLightBrightness);
     }
 
@@ -2691,9 +2873,10 @@ public sealed class PlayerInventory : NetworkBehaviour
         SetLocalStatus(message.ToString());
     }
 
-    private bool TryAddItem(List<HostInventoryStore.SavedItem> items, string itemId, string itemName, int count,
+    private static bool TryAddItem(List<HostInventoryStore.SavedItem> items, string itemId, string itemName, int count,
         int quality = 0, int speed = 0, int experimentPoints = 0, int conductivity = 0, float energyUsed = 0f,
-        int potentialEnergy = 0, int coldResistance = 0, int decayResistance = 0, int entangleResistance = 0)
+        int potentialEnergy = 0, int coldResistance = 0, int decayResistance = 0, int entangleResistance = 0,
+        int maximumSlots = MaximumSlots)
     {
         if (count <= 0) return false;
 
@@ -2714,7 +2897,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             }
         }
 
-        while (remaining > 0 && items.Count < MaximumSlots)
+        while (remaining > 0 && items.Count < maximumSlots)
         {
             int amountToAdd = Mathf.Min(remaining, MaximumStackSize);
             items.Add(new HostInventoryStore.SavedItem

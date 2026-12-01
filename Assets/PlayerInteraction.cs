@@ -58,6 +58,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private bool housingManagementOpen;
     private bool housingTileOpen;
     private bool housingLightOpen;
+    private bool housingStorageOpen;
     private GarageTerminal selectedGarage;
     private string[] garageSpawnNames;
     private Vector2 garageScroll;
@@ -73,6 +74,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private HousingStructure selectedTileHouse;
     private int selectedHouseTile = -1;
     private HousingStructure selectedLightHouse;
+    private HousingStructure selectedStorageHouse;
+    private int selectedStorageTile = -1;
+    private Vector2 housingStoragePlayerScroll;
+    private Vector2 housingStorageScroll;
     private HousingStructure ownedInterior;
     private HousingStructure ownedHouse;
     private int selectedWallLight = -1;
@@ -105,7 +110,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     internal float SunBrightness => sunBrightness.Value;
     public bool IsCombatInputBlocked => inventoryOpen || characterSheetOpen || craftingOpen || garageOpen || missionTerminalOpen
         || shuttleTerminalOpen || padTerminalOpen || housingTerminalOpen || housingManagementOpen
-        || housingTileOpen || housingLightOpen || placingHousingDeedSlot >= 0 || radialMenuOpen
+        || housingTileOpen || housingLightOpen || housingStorageOpen || placingHousingDeedSlot >= 0 || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
     internal bool IsPlayerInventoryOpen => inventoryOpen;
 
@@ -358,6 +363,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (housingLightOpen && (selectedLightHouse == null
             || !selectedLightHouse.ContainsPlayer(transform.position)))
             housingLightOpen = false;
+        if (housingStorageOpen && (selectedStorageHouse == null || inventory == null
+            || selectedStorageHouse.OwnerPlayerId != inventory.LocalPlayerId
+            || !selectedStorageHouse.CanAccessStorageTerminal(selectedStorageTile, transform.position)))
+            housingStorageOpen = false;
         UpdateFloorTileHighlight();
 
         if (radialMenuOpen && menuContext != MenuContext.UseItem && !IsWorldMenuTargetValid())
@@ -387,6 +396,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 if (placingHousingDeedSlot >= 0)
                 {
                     placingHousingDeedSlot = -1;
+                }
+                else if (housingStorageOpen)
+                {
+                    housingStorageOpen = false;
                 }
                 else if (housingLightOpen)
                 {
@@ -521,6 +534,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
                     && UIDragManager.GetRect("housing-floor-tile", HousingFloorTilePanel).Contains(guiPosition))
                 && !(housingLightOpen
                     && UIDragManager.GetRect("housing-wall-light", HousingWallLightPanel).Contains(guiPosition))
+                && !(housingStorageOpen
+                    && UIDragManager.GetRect("housing-storage", HousingStoragePanel).Contains(guiPosition))
                 && !(ownedInterior != null && HousingFloorLockButton.Contains(guiPosition))
                 && !(ownedHouse != null && HousingManagementButton.Contains(guiPosition))
                 && !(inventory != null && inventory.IsSurveyingToolActive
@@ -596,7 +611,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 && hiddenHouse.ContainsPlayer(transform.position)
                 && closestVisibleCollider.GetComponentInParent<HousingStructure>() == hiddenHouse
                 && (hiddenHouse.TryGetFloorTile(closestVisibleCollider.transform, out _)
-                    || hiddenHouse.TryGetWallLight(closestVisibleCollider.transform, out _)))
+                    || hiddenHouse.TryGetWallLight(closestVisibleCollider.transform, out _)
+                    || hiddenHouse.TryGetStorageTerminal(closestVisibleCollider.transform, out _)))
                 closestCollider = closestVisibleCollider;
         }
 
@@ -637,6 +653,20 @@ public sealed class PlayerInteraction : NetworkBehaviour
             }
             else if (housingStructure != null && housingStructure.isActiveAndEnabled)
             {
+                if (housingStructure.TryGetStorageTerminal(closestCollider.transform, out int storageTile))
+                {
+                    if (inventory != null && housingStructure.OwnerPlayerId == inventory.LocalPlayerId
+                        && housingStructure.CanAccessStorageTerminal(storageTile, transform.position))
+                    {
+                        selectedStorageHouse = housingStructure;
+                        selectedStorageTile = storageTile;
+                        housingStorageOpen = true;
+                        housingTileOpen = false;
+                        housingLightOpen = false;
+                        inventory.RequestHousingStorage(housingStructure.StructureId, storageTile);
+                    }
+                    return;
+                }
                 if (housingStructure.ContainsPlayer(transform.position)
                     && housingStructure.TryGetWallLight(closestCollider.transform, out int lightIndex))
                 {
@@ -754,6 +784,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (housingManagementOpen) DrawHousingManagement();
         if (housingTileOpen) DrawHousingFloorTile();
         if (housingLightOpen) DrawHousingWallLight();
+        if (housingStorageOpen) DrawHousingStorage();
         if (ownedInterior != null && inventory != null
             && GUI.Button(HousingFloorLockButton, ownedInterior.FloorTilesLocked ? "Unlock floor tiles" : "Lock floor tiles"))
             inventory.RequestHousingFloorLock(ownedInterior.StructureId, !ownedInterior.FloorTilesLocked);
@@ -799,8 +830,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private static Rect PadPanel => new Rect((Screen.width - 420f) * 0.5f, 90f, 420f, 300f);
     private static Rect HousingTerminalPanel => new Rect((Screen.width - 400f) * 0.5f, 90f, 400f, 250f);
     private static Rect HousingManagementPanel => new Rect((Screen.width - 400f) * 0.5f, 90f, 400f, 390f);
-    private static Rect HousingFloorTilePanel => new Rect((Screen.width - 320f) * 0.5f, 90f, 320f, 135f);
+    private static Rect HousingFloorTilePanel => new Rect((Screen.width - 320f) * 0.5f, 90f, 320f, 170f);
     private static Rect HousingWallLightPanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 110f);
+    private static Rect HousingStoragePanel => new Rect((Screen.width - 600f) * 0.5f, 90f,
+        600f, Mathf.Min(500f, Screen.height - 100f));
     private static Rect HousingFloorLockButton => new Rect(Mathf.Max(12f, Screen.width - 210f), 90f, 198f, 28f);
     private Rect HousingManagementButton => new Rect(Mathf.Max(12f, Screen.width - 210f),
         ownedInterior != null ? 122f : 90f, 198f, 28f);
@@ -871,15 +904,58 @@ public sealed class PlayerInteraction : NetworkBehaviour
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label($"Floor tile {selectedHouseTile % HousingStructure.FloorGridSize + 1},"
             + $"{selectedHouseTile / HousingStructure.FloorGridSize + 1}");
-        if (selectedTileHouse.IsFloorTileOccupied(selectedHouseTile))
+        if (selectedTileHouse.IsStorageTerminal(selectedHouseTile))
+            GUILayout.Label("Storage Terminal installed.");
+        else if (selectedTileHouse.IsFloorTileOccupied(selectedHouseTile))
             GUILayout.Label("MT-01 Medical Terminal installed.");
         else
         {
             GUILayout.Label("Only the house owner can build.");
             if (GUILayout.Button("Build MT-01 Medical Terminal - 1,000 credits") && inventory != null)
                 inventory.RequestBuildHousingMedicalTerminal(selectedTileHouse.StructureId, selectedHouseTile);
+            if (GUILayout.Button("Build Storage Terminal - 1,000 credits") && inventory != null)
+                inventory.RequestBuildHousingStorageTerminal(selectedTileHouse.StructureId, selectedHouseTile);
         }
         if (GUILayout.Button("Close")) housingTileOpen = false;
+        GUILayout.EndArea();
+    }
+
+    private void DrawHousingStorage()
+    {
+        if (selectedStorageHouse == null || inventory == null) return;
+        Rect panel = UIDragManager.GetRect("housing-storage", HousingStoragePanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
+        GUILayout.Label("Storage Terminal - click a stack to transfer it");
+        if (!inventory.HasHousingStorageSnapshot(selectedStorageHouse.StructureId, selectedStorageTile))
+            GUILayout.Label("Loading storage...");
+        else
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.BeginVertical(GUILayout.Width(panel.width * 0.47f));
+            GUILayout.Label($"Inventory ({inventory.Slots.Count}/{PlayerInventory.MaximumSlots})");
+            housingStoragePlayerScroll = GUILayout.BeginScrollView(housingStoragePlayerScroll);
+            for (int i = 0; i < inventory.Slots.Count; i++)
+            {
+                InventorySlot slot = inventory.Slots[i];
+                if (GUILayout.Button($"{slot.ItemName} x{slot.Count}  >"))
+                    inventory.RequestHousingStorageTransfer(selectedStorageHouse.StructureId, selectedStorageTile, i, true, slot);
+            }
+            GUILayout.EndScrollView();
+            GUILayout.EndVertical();
+            GUILayout.BeginVertical();
+            GUILayout.Label($"Storage ({inventory.HousingStorageItems.Length}/{HousingStructure.StorageTerminalSlots})");
+            housingStorageScroll = GUILayout.BeginScrollView(housingStorageScroll);
+            for (int i = 0; i < inventory.HousingStorageItems.Length; i++)
+            {
+                InventorySlot slot = inventory.HousingStorageItems[i];
+                if (GUILayout.Button($"<  {slot.ItemName} x{slot.Count}"))
+                    inventory.RequestHousingStorageTransfer(selectedStorageHouse.StructureId, selectedStorageTile, i, false, slot);
+            }
+            GUILayout.EndScrollView();
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+        }
+        if (GUILayout.Button("Close")) housingStorageOpen = false;
         GUILayout.EndArea();
     }
 
@@ -949,7 +1025,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         }
         else
         {
-            GUILayout.Label("Return the deed and maintenance balance?");
+            GUILayout.Label("Return the deed and maintenance balance? Stored items will be destroyed.");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Confirm removal") && inventory != null)
             {
