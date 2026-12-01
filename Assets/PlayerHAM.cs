@@ -78,7 +78,7 @@ public sealed class PlayerHAM : NetworkBehaviour
                 overheadBarsVisible = false;
             wasInCombat = inCombat;
 
-            if (chat == null || !chat.IsChatActive)
+            if (chat == null || (!chat.IsChatActive && !chat.IsExitMenuOpen))
             {
                 Keyboard keyboard = Keyboard.current;
                 if (keyboard != null && keyboard.hKey.wasPressedThisFrame)

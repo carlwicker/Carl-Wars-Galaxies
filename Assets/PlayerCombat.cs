@@ -65,7 +65,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void Update()
     {
         if (!IsSpawned || !IsOwner || interaction.IsCombatInputBlocked
-            || (chat != null && chat.IsChatActive)) return;
+            || (chat != null && (chat.IsChatActive || chat.IsExitMenuOpen))) return;
         Keyboard keyboard = Keyboard.current;
         if (keyboard == null) return;
         if (keyboard.digit1Key.wasPressedThisFrame) RequestAction(0);

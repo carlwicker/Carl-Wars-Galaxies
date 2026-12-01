@@ -51,6 +51,7 @@ public sealed class HousingStructure : MonoBehaviour
     public string OwnerPlayerId { get; private set; }
     public string OwnerName { get; private set; }
     public string HouseName { get; private set; }
+    public bool IsPublic { get; private set; }
     public int Size { get; private set; }
     public int RotationQuarterTurns { get; private set; }
     public int Credits { get; private set; }
@@ -363,7 +364,7 @@ public sealed class HousingStructure : MonoBehaviour
     }
 
     public static HousingStructure CreateOrUpdate(
-        string structureId, string ownerPlayerId, string ownerName, string houseName, int size,
+        string structureId, string ownerPlayerId, string ownerName, string houseName, bool isPublic, int size,
         Vector3 position, int rotationQuarterTurns, int credits, float damagePercent, bool doorOpen)
     {
         HousingStructure structure = GetById(structureId);
@@ -378,7 +379,7 @@ public sealed class HousingStructure : MonoBehaviour
             structure.Build();
         }
 
-        structure.ApplyState(ownerPlayerId, ownerName, houseName, size, position, rotationQuarterTurns,
+        structure.ApplyState(ownerPlayerId, ownerName, houseName, isPublic, size, position, rotationQuarterTurns,
             credits, damagePercent);
         structure.SetDoorOpen(doorOpen, !created);
         if (created && doorOpen && structure.door != null)
@@ -386,12 +387,13 @@ public sealed class HousingStructure : MonoBehaviour
         return structure;
     }
 
-    public void ApplyState(string ownerPlayerId, string ownerName, string houseName, int size,
+    public void ApplyState(string ownerPlayerId, string ownerName, string houseName, bool isPublic, int size,
         Vector3 position, int rotationQuarterTurns, int credits, float damagePercent)
     {
         OwnerPlayerId = ownerPlayerId;
         if (!string.IsNullOrWhiteSpace(ownerName)) OwnerName = ownerName;
         HouseName = string.IsNullOrWhiteSpace(houseName) ? $"{HousingTerminal.GetSizeName(size)} House" : houseName;
+        IsPublic = isPublic;
         Size = size;
         RotationQuarterTurns = rotationQuarterTurns;
         Credits = credits;

@@ -334,6 +334,12 @@ public sealed class PlayerInventory : NetworkBehaviour
         RequestUpdateHousingServerRpc(new FixedString64Bytes(structureId), new FixedString64Bytes(name.Trim()), false);
     }
 
+    public void RequestSetHousingPublic(string structureId, bool isPublic)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
+            RequestSetHousingPublicServerRpc(new FixedString64Bytes(structureId), isPublic);
+    }
+
     public void RequestRemoveHousing(string structureId)
     {
         if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
@@ -722,6 +728,30 @@ public sealed class PlayerInventory : NetworkBehaviour
                 SyncHousingStructure(structure);
             foreach (string structureId in destroyedIds)
                 DestroyHousingStructureClientRpc(ToNetworkHousingStructureId(structureId));
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    [ServerRpc]
+    private void RequestSetHousingPublicServerRpc(FixedString64Bytes requestedStructureId, bool isPublic,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        if (GetManageableHousing(structureId) == null) return;
+        try
+        {
+            if (!HostInventoryStore.TrySetHousingPublic(playerId, structureId, isPublic,
+                out HostInventoryStore.SavedHousingStructure updatedStructure))
+            {
+                ShowOwnerStatus("Only the owner can change house access.");
+                return;
+            }
+            SyncHousingStructure(updatedStructure);
+            ShowOwnerStatus(isPublic ? "House is now public." : "House is now private.");
         }
         catch (IOException exception) { ReportHousingSaveError(exception.Message); }
         catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
@@ -1619,7 +1649,8 @@ public sealed class PlayerInventory : NetworkBehaviour
             throw new InvalidDataException("A housing name or rotation cannot be synchronized.");
         SyncHousingStructureClientRpc(ToNetworkHousingStructureId(structure.structureId),
             new FixedString64Bytes(structure.ownerPlayerId), new FixedString64Bytes(ownerName),
-            new FixedString64Bytes(houseName), structure.size, new Vector3(structure.x, structure.y, structure.z),
+            new FixedString64Bytes(houseName), structure.isPublic, structure.size,
+            new Vector3(structure.x, structure.y, structure.z),
             structure.rotationQuarterTurns, structure.credits, structure.damagePercent,
             existing != null && existing.IsDoorOpen, structure.medicalTerminalTiles, structure.storageTerminalTiles, structure.floorTilesLocked,
             HostInventoryStore.GetHousingLightBrightness(structure), clientRpcParams);
@@ -1629,13 +1660,13 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     [ClientRpc]
     private void SyncHousingStructureClientRpc(FixedString64Bytes structureId, FixedString64Bytes ownerPlayerId,
-        FixedString64Bytes ownerName, FixedString64Bytes houseName, int size, Vector3 position,
+        FixedString64Bytes ownerName, FixedString64Bytes houseName, bool isPublic, int size, Vector3 position,
         int rotationQuarterTurns, int houseCredits, float damagePercent, bool doorOpen, ulong medicalTerminalTiles, ulong storageTerminalTiles,
         bool floorTilesLocked, int[] wallLightBrightness,
         ClientRpcParams clientRpcParams = default)
     {
         HousingStructure structure = HousingStructure.CreateOrUpdate(structureId.ToString(), ownerPlayerId.ToString(),
-            ownerName.ToString(), houseName.ToString(), size, position, rotationQuarterTurns,
+            ownerName.ToString(), houseName.ToString(), isPublic, size, position, rotationQuarterTurns,
             houseCredits, damagePercent, doorOpen);
         structure.SetMedicalTerminalTiles(medicalTerminalTiles);
         structure.SetStorageTerminalTiles(storageTerminalTiles);
@@ -1652,16 +1683,26 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     private void UpdateHousingDoors(bool close)
     {
+        PlayerInventory[] players = FindObjectsByType<PlayerInventory>();
         foreach (HousingStructure structure in FindObjectsByType<HousingStructure>())
         {
-            if (structure.OwnerPlayerId != playerId) continue;
-            bool occupied = !close && structure.ContainsPlayer(transform.position);
+            bool occupied = false;
+            bool open = false;
+            foreach (PlayerInventory candidate in players)
+            {
+                if (!candidate.IsSpawned || !candidate.IsReady || (close && candidate == this)) continue;
+                bool isOwner = candidate.playerId == structure.OwnerPlayerId;
+                if (isOwner && structure.ContainsPlayer(candidate.transform.position))
+                    occupied = true;
+                if (structure.ContainsPlayer(candidate.transform.position)
+                    || ((isOwner || structure.IsPublic) && structure.IsNearDoor(candidate.transform.position)))
+                    open = true;
+            }
             if (occupied != structure.OwnerInside)
             {
                 structure.SetOwnerInside(occupied);
                 SetHousingOccupiedClientRpc(ToNetworkHousingStructureId(structure.StructureId), occupied);
             }
-            bool open = !close && structure.IsNearDoor(transform.position);
             if (open == structure.IsDoorOpen) continue;
             structure.SetDoorOpen(open, true);
             SetHousingDoorClientRpc(ToNetworkHousingStructureId(structure.StructureId), open);

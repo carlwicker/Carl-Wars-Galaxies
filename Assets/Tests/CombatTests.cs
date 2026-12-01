@@ -126,6 +126,80 @@ public class CombatTests
     }
 
     [UnityTest]
+    public IEnumerator ExitMenuDoesNotBlockMovementOrActivateHiddenChat()
+    {
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type chatType = Type.GetType("PlayerChat, Assembly-CSharp");
+        Type movementType = Type.GetType("PlayerMovement, Assembly-CSharp");
+        player = new GameObject("Exit Menu Test Player");
+        player.AddComponent(networkObjectType);
+        Component chat = player.AddComponent(chatType);
+        Component movement = player.AddComponent(movementType);
+        ((Behaviour)chat).enabled = false;
+        ((Behaviour)movement).enabled = false;
+        chatType.GetProperty("IsOwner").GetSetMethod(true).Invoke(chat, new object[] { true });
+        movementType.GetProperty("IsOwner").GetSetMethod(true).Invoke(movement, new object[] { true });
+
+        Type inputSystem = Type.GetType("UnityEngine.InputSystem.InputSystem, Unity.InputSystem");
+        Type inputDevice = Type.GetType("UnityEngine.InputSystem.InputDevice, Unity.InputSystem");
+        Type keyType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+        Type keyboardState = Type.GetType("UnityEngine.InputSystem.LowLevel.KeyboardState, Unity.InputSystem");
+        object keyboard = inputSystem.GetMethod("AddDevice", new[] { typeof(string), typeof(string), typeof(string) })
+            .Invoke(null, new object[] { "Keyboard", null, null });
+        MethodInfo queueState = null;
+        foreach (MethodInfo method in inputSystem.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            if (method.Name == "QueueStateEvent" && method.IsGenericMethodDefinition)
+                queueState = method.MakeGenericMethod(keyboardState);
+
+        MethodInfo handleChatInput = chatType.GetMethod("HandleInput", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo updateMovement = movementType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+        PropertyInfo menuOpen = chatType.GetProperty("IsExitMenuOpen");
+        PropertyInfo chatActive = chatType.GetProperty("IsChatActive");
+        MethodInfo openMenu = chatType.GetMethod("OpenExitMenu", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo closeMenu = chatType.GetMethod("CloseExitMenu", BindingFlags.Instance | BindingFlags.NonPublic);
+        try
+        {
+            void SetKey(string key)
+            {
+                Array keys = Array.CreateInstance(keyType, key == null ? 0 : 1);
+                if (key != null) keys.SetValue(Enum.Parse(keyType, key), 0);
+                object state = Activator.CreateInstance(keyboardState, new object[] { keys });
+                queueState.Invoke(null, new[] { keyboard, state, (object)(-1d) });
+                inputSystem.GetMethod("Update", Type.EmptyTypes).Invoke(null, null);
+            }
+
+            yield return null;
+            openMenu.Invoke(chat, null);
+            Assert.That((bool)menuOpen.GetValue(chat), Is.True);
+            SetKey("W");
+            Vector3 start = player.transform.position;
+            updateMovement.Invoke(movement, null);
+            Vector3 moved = player.transform.position - start;
+            Assert.That(new Vector2(moved.x, moved.z).magnitude, Is.GreaterThan(0f),
+                "The exit menu must not disable player movement.");
+
+            handleChatInput.Invoke(chat, new object[] { false, true });
+            Assert.That((bool)chatActive.GetValue(chat), Is.False,
+                "Enter must not open chat behind the exit menu.");
+            handleChatInput.Invoke(chat, new object[] { true, false });
+            Assert.That((bool)menuOpen.GetValue(chat), Is.False);
+            Assert.That((bool)chatActive.GetValue(chat), Is.False);
+            yield return null;
+            SetKey("W");
+            start = player.transform.position;
+            updateMovement.Invoke(movement, null);
+            moved = player.transform.position - start;
+            Assert.That(new Vector2(moved.x, moved.z).magnitude, Is.GreaterThan(0f),
+                "Movement must still work after closing the menu.");
+        }
+        finally
+        {
+            closeMenu.Invoke(chat, null);
+            inputSystem.GetMethod("RemoveDevice", new[] { inputDevice }).Invoke(null, new[] { keyboard });
+        }
+    }
+
+    [UnityTest]
     public IEnumerator HamHotkeyTogglesOnlyOutsideChat()
     {
         yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);

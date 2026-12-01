@@ -21,6 +21,8 @@ public class PlayerChat : NetworkBehaviour
     private UnifiedNameplate bubbleNameplate;
     private NameplateBackground bubbleBackground;
     private PlayerHAM ham;
+    private PlayerInteraction playerInteraction;
+    private VehicleInteraction vehicleInteraction;
     private Vector3 bubbleBaseLocalPosition;
     private string chatInput = string.Empty;
     private int chatActivationFrame = -1;
@@ -33,6 +35,8 @@ public class PlayerChat : NetworkBehaviour
     private void Awake()
     {
         ham = GetComponent<PlayerHAM>();
+        playerInteraction = GetComponent<PlayerInteraction>();
+        vehicleInteraction = GetComponent<VehicleInteraction>();
         EnsureBubble();
     }
 
@@ -87,10 +91,14 @@ public class PlayerChat : NetworkBehaviour
 
         bool enterPressed = keyboard.enterKey.wasPressedThisFrame
             || keyboard.numpadEnterKey.wasPressedThisFrame;
+        HandleInput(keyboard.escapeKey.wasPressedThisFrame, enterPressed);
+    }
 
+    private void HandleInput(bool escapePressed, bool enterPressed)
+    {
         if (IsChatActive)
         {
-            if (keyboard.escapeKey.wasPressedThisFrame)
+            if (escapePressed)
             {
                 CancelChat();
             }
@@ -101,14 +109,20 @@ public class PlayerChat : NetworkBehaviour
             return;
         }
 
-        if (keyboard.escapeKey.wasPressedThisFrame)
+        if (escapePressed)
         {
+            if ((playerInteraction != null && playerInteraction.DidHandleEscapeThisFrame)
+                || (vehicleInteraction != null && vehicleInteraction.DidHandleEscapeThisFrame))
+                return;
+
             if (IsExitMenuOpen)
                 CloseExitMenu();
             else
                 OpenExitMenu();
             return;
         }
+
+        if (IsExitMenuOpen) return;
 
         if (enterPressed)
         {
@@ -182,6 +196,10 @@ public class PlayerChat : NetworkBehaviour
             (Screen.height - height) * 0.5f,
             width,
             height);
+        Color previousGuiColor = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, 0.65f);
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+        GUI.color = previousGuiColor;
         GUI.Box(panel, GUIContent.none);
         GUILayout.BeginArea(panel);
         GUILayout.Space(18f);

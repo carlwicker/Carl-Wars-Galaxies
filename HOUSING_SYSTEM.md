@@ -15,7 +15,9 @@ the owner needs room in their inventory for the deed. Rotation requires clear
 space. The house displays its name and owner above a glowing door marker. Its
 sliding door makes a sliding sound while moving, a steam sound when it opens,
 and a locking sound once it closes. It opens when the owner approaches and
-closes when they leave.
+closes when they leave. Houses start private; the owner can switch access
+between private (only the owner can open the door) and public (any player can
+open it by approaching). The access setting is saved with the house.
 While a player is inside, the roof and the two camera-facing walls are hidden
 only for that player; their colliders remain in place.
 

@@ -105,6 +105,7 @@ public static class HostInventoryStore
         public string ownerPlayerId;
         public string ownerName;
         public string houseName;
+        public bool isPublic;
         public int size;
         public int rotationQuarterTurns;
         public float x;
@@ -765,6 +766,28 @@ public static class HostInventoryStore
         return true;
     }
 
+    public static bool TrySetHousingPublic(string playerId, string structureId, bool isPublic,
+        out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId))
+            throw new InvalidDataException("Invalid housing access request.");
+        SaveData data = ReadSaveData();
+        bool success = SetHousingPublic(data, playerId, structureId, isPublic, out updatedStructure);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool SetHousingPublic(SaveData data, string playerId, string structureId, bool isPublic,
+        out SavedHousingStructure updatedStructure)
+    {
+        updatedStructure = null;
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        if (structure == null) return false;
+        structure.isPublic = isPublic;
+        updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
     public static bool TryRemoveHousing(string playerId, string structureId, List<SavedItem> items,
         out int updatedCredits)
     {
@@ -1202,6 +1225,7 @@ public static class HostInventoryStore
             ownerPlayerId = structure.ownerPlayerId,
             ownerName = structure.ownerName,
             houseName = structure.houseName,
+            isPublic = structure.isPublic,
             size = structure.size,
             rotationQuarterTurns = structure.rotationQuarterTurns,
             x = structure.x,

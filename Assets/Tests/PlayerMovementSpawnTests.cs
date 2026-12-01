@@ -85,6 +85,32 @@ public class PlayerMovementSpawnTests
     }
 
     [Test]
+    public void HousingAccessDefaultsToPrivateAndCanOnlyBeChangedByOwner()
+    {
+        Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        Type dataType = Type.GetType("HostInventoryStore+SaveData, Assembly-CSharp");
+        MethodInfo setPublic = store.GetMethod("SetHousingPublic",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        object data = JsonUtility.FromJson(
+            "{\"players\":[],\"housingStructures\":[{\"structureId\":\"house\",\"ownerPlayerId\":\"owner\"}]}",
+            dataType);
+
+        IList houses = (IList)dataType.GetField("housingStructures").GetValue(data);
+        FieldInfo isPublic = houses[0].GetType().GetField("isPublic");
+        Assert.That(isPublic.GetValue(houses[0]), Is.EqualTo(false));
+
+        object[] visitorArgs = { data, "visitor", "house", true, null };
+        Assert.That(setPublic.Invoke(null, visitorArgs), Is.False);
+        object[] ownerArgs = { data, "owner", "house", true, null };
+        Assert.That(setPublic.Invoke(null, ownerArgs), Is.True);
+        Assert.That(isPublic.GetValue(ownerArgs[4]), Is.EqualTo(true));
+
+        object loadedData = JsonUtility.FromJson(JsonUtility.ToJson(data), dataType);
+        IList loadedHouses = (IList)dataType.GetField("housingStructures").GetValue(loadedData);
+        Assert.That(isPublic.GetValue(loadedHouses[0]), Is.EqualTo(true));
+    }
+
+    [Test]
     public void MedicalTerminalPurchaseIsOwnerOnlyAtomicAndPersistsAllTileBits()
     {
         Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");

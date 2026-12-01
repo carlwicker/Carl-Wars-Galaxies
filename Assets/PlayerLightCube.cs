@@ -74,7 +74,7 @@ public sealed class PlayerLightCube : NetworkBehaviour
 
     private void Update()
     {
-        if (!IsSpawned || !IsOwner || (chat != null && chat.IsChatActive)) return;
+        if (!IsSpawned || !IsOwner || (chat != null && (chat.IsChatActive || chat.IsExitMenuOpen))) return;
         Keyboard keyboard = Keyboard.current;
         if (keyboard == null) return;
 

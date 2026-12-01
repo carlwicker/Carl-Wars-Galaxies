@@ -93,6 +93,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private string surveyMessage = "Ready - select Survey.";
     private Vector2 craftingScroll;
     private bool radialMenuOpen;
+    public bool DidHandleEscapeThisFrame { get; private set; }
     private bool isDraggingItem;
     private int draggedSlotIndex = -1;
     private MenuContext menuContext;
@@ -319,7 +320,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
     private void Update()
     {
+        DidHandleEscapeThisFrame = false;
         if (!IsOwner) return;
+
+        if (playerChat != null && playerChat.IsExitMenuOpen)
+            return;
 
         if (playerChat != null && playerChat.IsChatActive)
         {
@@ -393,6 +398,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             if (keyboard.escapeKey.wasPressedThisFrame)
             {
+                DidHandleEscapeThisFrame = placingHousingDeedSlot >= 0
+                    || housingStorageOpen || housingLightOpen || housingTileOpen
+                    || housingManagementOpen || housingTerminalOpen || characterSheetOpen
+                    || missionTerminalOpen || padTerminalOpen || shuttleTerminalOpen
+                    || garageOpen || craftingOpen || radialMenuOpen || inventoryOpen;
                 if (placingHousingDeedSlot >= 0)
                 {
                     placingHousingDeedSlot = -1;
@@ -829,7 +839,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private static Rect ShuttlePanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 240f);
     private static Rect PadPanel => new Rect((Screen.width - 420f) * 0.5f, 90f, 420f, 300f);
     private static Rect HousingTerminalPanel => new Rect((Screen.width - 400f) * 0.5f, 90f, 400f, 250f);
-    private static Rect HousingManagementPanel => new Rect((Screen.width - 400f) * 0.5f, 90f, 400f, 390f);
+    private static Rect HousingManagementPanel => new Rect((Screen.width - 400f) * 0.5f, 90f, 400f, 430f);
     private static Rect HousingFloorTilePanel => new Rect((Screen.width - 320f) * 0.5f, 90f, 320f, 170f);
     private static Rect HousingWallLightPanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 110f);
     private static Rect HousingStoragePanel => new Rect((Screen.width - 600f) * 0.5f, 90f,
@@ -983,6 +993,11 @@ public sealed class PlayerInteraction : NetworkBehaviour
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label(selectedHousingStructure.HouseName);
         GUILayout.Label($"Owner: {selectedHousingStructure.OwnerName ?? "Unknown"}");
+        GUILayout.Label($"Access: {(selectedHousingStructure.IsPublic ? "Public" : "Private")}");
+        if (GUILayout.Button(selectedHousingStructure.IsPublic ? "Make house private" : "Make house public")
+            && inventory != null)
+            inventory.RequestSetHousingPublic(selectedHousingStructure.StructureId,
+                !selectedHousingStructure.IsPublic);
         GUILayout.Label($"Maintenance account: {selectedHousingStructure.Credits:N0} credits");
         GUILayout.Label($"Daily upkeep: {HousingTerminal.GetDailyMaintenance(selectedHousingStructure.Size):N0} credits");
         GUILayout.Label($"Condition: {100f - selectedHousingStructure.DamagePercent:0}%");

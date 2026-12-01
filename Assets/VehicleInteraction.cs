@@ -16,6 +16,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
     private bool menuOpen;
     private bool inventoryOpen;
     private bool communicationsOpen;
+    public bool DidHandleEscapeThisFrame { get; private set; }
     private string communicationsStatus = "Contact the starport to request a landing pad.";
     private InventorySlot[] cargoToDestroy;
     private int selectedPlayerSlot = -1;
@@ -122,7 +123,9 @@ public sealed class VehicleInteraction : NetworkBehaviour
 
     private void Update()
     {
+        DidHandleEscapeThisFrame = false;
         if (!IsOwner) return;
+        if (playerChat != null && playerChat.IsExitMenuOpen) return;
         if (playerChat != null && playerChat.IsChatActive)
         {
             menuOpen = false;
@@ -162,6 +165,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         if (keyboard.pKey.wasPressedThisFrame) communicationsOpen = false;
         if (keyboard.escapeKey.wasPressedThisFrame)
         {
+            DidHandleEscapeThisFrame = menuOpen || inventoryOpen || communicationsOpen;
             menuOpen = false;
             inventoryOpen = false;
             communicationsOpen = false;
