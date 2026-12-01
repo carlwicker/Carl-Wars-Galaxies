@@ -604,7 +604,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     }
 
     private static Rect CraftingPanel => new Rect((Screen.width - 500f) * 0.5f, 90f, 500f, 500f);
-    private static Rect CharacterSheetPanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 150f);
+    private static Rect CharacterSheetPanel => new Rect((Screen.width - 360f) * 0.5f, 60f, 360f, 520f);
     private static Rect GaragePanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 260f);
     private static Rect MissionPanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 210f);
     private static Rect ShuttlePanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 240f);
@@ -668,6 +668,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private void DrawCharacterSheet()
     {
         PlayerIdentity identity = GetComponent<PlayerIdentity>();
+        PlayerHAM ham = playerHAM != null ? playerHAM : GetComponent<PlayerHAM>();
         Rect panel = UIDragManager.GetRect("character-sheet", CharacterSheetPanel);
         GUILayout.BeginArea(panel, GUI.skin.box);
         GUILayout.Label("Character Sheet (P)");
@@ -675,6 +676,33 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             GUILayout.Label($"Name: {identity.PlayerName.Value}");
             GUILayout.Label($"Race: {identity.PlayerRace.Value}");
+            GUILayout.Label($"Credits: {(inventory != null ? inventory.Credits : 0)}");
+            GUILayout.Label($"Location: {transform.position.x:0}, {transform.position.y:0}, {transform.position.z:0}");
+            GUILayout.Label($"Owned vehicles: {identity.OwnedVehicleCount}");
+            if (ham != null)
+                GUILayout.Label($"HAM: H {ham.Health:0}/100 | A {ham.Action:0}/100 | M {ham.Mind:0}/100");
+
+            GUILayout.Space(6f);
+            GUILayout.Label($"Inventory ({(inventory != null ? inventory.Slots.Count : 0)}/{PlayerInventory.MaximumSlots})");
+            if (inventory != null)
+            {
+                for (int i = 0; i < inventory.Slots.Count; i++)
+                {
+                    InventorySlot slot = inventory.Slots[i];
+                    GUILayout.Label($"  {slot.ItemName} x{slot.Count}");
+                }
+            }
+
+            GUILayout.Space(6f);
+            GUILayout.Label($"Skill points: {identity.SkillPoints.Value}/{PlayerIdentity.MaximumSkillPoints}");
+            for (int i = 0; i < PlayerIdentity.AvailableSkillBoxes.Length; i++)
+            {
+                string skillBox = PlayerIdentity.AvailableSkillBoxes[i];
+                if (identity.HasSkillBox(skillBox))
+                    GUILayout.Label($"  {skillBox}");
+                else if (GUILayout.Button($"Learn {skillBox} ({PlayerIdentity.SkillBoxCost} SP)"))
+                    identity.RequestSkillBox(skillBox);
+            }
         }
         else
             GUILayout.Label("Character identity unavailable.");

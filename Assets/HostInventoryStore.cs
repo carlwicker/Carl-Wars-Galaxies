@@ -101,11 +101,34 @@ public static class HostInventoryStore
     }
 
     [Serializable]
+    public sealed class SavedCharacterProfile
+    {
+        public string characterName;
+        public string characterRace;
+        public int credits;
+        public SavedPlayerLocation location;
+        public List<SavedItem> inventory = new List<SavedItem>();
+        public List<SavedVehicle> ownedVehicles = new List<SavedVehicle>();
+        public float health;
+        public float action;
+        public float mind;
+        public int skillPoints;
+        public List<string> skillBoxes = new List<string>();
+    }
+
+    [Serializable]
     private sealed class PlayerSave
     {
         public string playerId;
+        public string characterName;
+        public string characterRace;
         public List<SavedItem> items = new List<SavedItem>();
         public int credits;
+        public int skillPoints = 250;
+        public List<string> skillBoxes = new List<string>();
+        public float health = 100f;
+        public float action = 100f;
+        public float mind = 100f;
         // Distinguishes legacy saves from a valid position at the origin.
         public bool hasLocation;
         public SavedPlayerLocation location;
@@ -152,6 +175,107 @@ public static class HostInventoryStore
             }
         }
         return 0;
+    }
+
+    public static SavedCharacterProfile LoadCharacterProfile(string playerId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new InvalidDataException("Cannot load a profile without a player ID.");
+
+        SaveData data = ReadSaveData();
+        PlayerSave player = null;
+        foreach (PlayerSave entry in data.players)
+        {
+            if (entry == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (entry.playerId == playerId) { player = entry; break; }
+        }
+
+        bool isLegacyProfile = player != null
+            && string.IsNullOrEmpty(player.characterName)
+            && string.IsNullOrEmpty(player.characterRace)
+            && (player.skillBoxes == null || player.skillBoxes.Count == 0)
+            && player.skillPoints == 0;
+        SavedCharacterProfile profile = new SavedCharacterProfile
+        {
+            characterName = player != null ? player.characterName : string.Empty,
+            characterRace = player != null ? player.characterRace : string.Empty,
+            credits = player != null ? player.credits : 0,
+            location = GetPlayerLocation(data, playerId),
+            inventory = player != null ? CloneItems(player.items) : new List<SavedItem>(),
+            health = player != null ? player.health : 100f,
+            action = player != null ? player.action : 100f,
+            mind = player != null ? player.mind : 100f,
+            skillPoints = player == null || isLegacyProfile ? 250 : Mathf.Clamp(player.skillPoints, 0, 250),
+            skillBoxes = player != null && player.skillBoxes != null
+                ? new List<string>(player.skillBoxes) : new List<string>()
+        };
+
+        foreach (SavedVehicle vehicle in data.vehicles)
+        {
+            if (vehicle == null) throw new InvalidDataException("The host save contains an invalid vehicle.");
+            if (vehicle.ownerPlayerId == playerId && !vehicle.destroyed)
+                profile.ownedVehicles.Add(vehicle);
+        }
+
+        return profile;
+    }
+
+    public static void SaveCharacterProfile(
+        string playerId, string characterName, string characterRace,
+        int skillPoints, List<string> skillBoxes)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new InvalidDataException("Cannot save a profile without a player ID.");
+        if (string.IsNullOrWhiteSpace(characterName)
+            || System.Text.Encoding.UTF8.GetByteCount(characterName) > 29)
+            throw new InvalidDataException("The character name is invalid.");
+        if (Array.IndexOf(CharacterLoginManager.Races, characterRace) < 0)
+            throw new InvalidDataException("The character race is invalid.");
+        if (skillPoints < 0 || skillPoints > 250)
+            throw new InvalidDataException("The skill point total is invalid.");
+
+        SaveData data = ReadSaveData();
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        player.characterName = characterName;
+        player.characterRace = characterRace;
+        player.skillPoints = skillPoints;
+        player.skillBoxes = skillBoxes != null ? new List<string>(skillBoxes) : new List<string>();
+        WriteSaveData(data);
+    }
+
+    public static void SaveCharacterHam(string playerId, float health, float action, float mind)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new InvalidDataException("Cannot save HAM without a player ID.");
+        ValidateHamValue(health, nameof(health));
+        ValidateHamValue(action, nameof(action));
+        ValidateHamValue(mind, nameof(mind));
+
+        SaveData data = ReadSaveData();
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        player.health = health;
+        player.action = action;
+        player.mind = mind;
+        WriteSaveData(data);
+    }
+
+    private static PlayerSave GetOrCreatePlayer(SaveData data, string playerId)
+    {
+        foreach (PlayerSave entry in data.players)
+        {
+            if (entry == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (entry.playerId == playerId) return entry;
+        }
+
+        PlayerSave player = new PlayerSave { playerId = playerId };
+        data.players.Add(player);
+        return player;
+    }
+
+    private static void ValidateHamValue(float value, string name)
+    {
+        if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f || value > 100f)
+            throw new InvalidDataException($"The player's {name} value is invalid.");
     }
 
     public static SavedPlayerLocation LoadPlayerLocation(string playerId)

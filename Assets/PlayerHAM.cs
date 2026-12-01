@@ -2,6 +2,7 @@ using System;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using System.IO;
 
 public sealed class PlayerHAM : NetworkBehaviour
 {
@@ -21,6 +22,8 @@ public sealed class PlayerHAM : NetworkBehaviour
     private PlayerMovement movement;
     private bool overheadBarsVisible;
     private bool wasInCombat;
+    private PlayerInventory inventory;
+    private bool profileHamLoaded;
 
     private readonly NetworkVariable<float> health = new NetworkVariable<float>(
         MaximumPool, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -63,6 +66,7 @@ public sealed class PlayerHAM : NetworkBehaviour
     {
         chat = GetComponent<PlayerChat>();
         movement = GetComponent<PlayerMovement>();
+        inventory = GetComponent<PlayerInventory>();
     }
 
     private void Update()
@@ -83,9 +87,48 @@ public sealed class PlayerHAM : NetworkBehaviour
         }
 
         if (!IsSpawned || !IsServer) return;
+        if (!profileHamLoaded && inventory != null && inventory.IsReady
+            && !string.IsNullOrWhiteSpace(inventory.AuthenticatedPlayerId))
+        {
+            LoadProfileHam();
+        }
         if (health.Value > 0f && action.Value > 0f && mind.Value > 0f
             && (action.Value < MaximumPool || mind.Value < MaximumPool))
             Restore(0f, 4f * Time.deltaTime, 4f * Time.deltaTime);
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        if (IsServer && profileHamLoaded && inventory != null
+            && !string.IsNullOrWhiteSpace(inventory.AuthenticatedPlayerId))
+        {
+            try
+            {
+                HostInventoryStore.SaveCharacterHam(
+                    inventory.AuthenticatedPlayerId, health.Value, action.Value, mind.Value);
+            }
+            catch (IOException exception) { Debug.LogError($"Could not save HAM profile: {exception.Message}", this); }
+            catch (UnauthorizedAccessException exception) { Debug.LogError($"Could not save HAM profile: {exception.Message}", this); }
+            catch (InvalidDataException exception) { Debug.LogError($"Could not save HAM profile: {exception.Message}", this); }
+            catch (ArgumentException exception) { Debug.LogError($"Could not save HAM profile: {exception.Message}", this); }
+        }
+    }
+
+    private void LoadProfileHam()
+    {
+        try
+        {
+            HostInventoryStore.SavedCharacterProfile profile =
+                HostInventoryStore.LoadCharacterProfile(inventory.AuthenticatedPlayerId);
+            health.Value = profile.health <= 0f ? MaximumPool : profile.health;
+            action.Value = profile.action <= 0f ? MaximumPool : profile.action;
+            mind.Value = profile.mind <= 0f ? MaximumPool : profile.mind;
+            profileHamLoaded = true;
+        }
+        catch (IOException exception) { Debug.LogError($"Could not load HAM profile: {exception.Message}", this); }
+        catch (UnauthorizedAccessException exception) { Debug.LogError($"Could not load HAM profile: {exception.Message}", this); }
+        catch (InvalidDataException exception) { Debug.LogError($"Could not load HAM profile: {exception.Message}", this); }
+        catch (ArgumentException exception) { Debug.LogError($"Could not load HAM profile: {exception.Message}", this); }
     }
 
     public bool TrySpendCombatResources(float actionCost, float mindCost)
