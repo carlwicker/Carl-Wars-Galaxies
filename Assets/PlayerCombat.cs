@@ -156,6 +156,88 @@ public sealed class PlayerCombat : NetworkBehaviour
             dummy.ApplyDamageFrom(action.HealthDamage, action.ActionDamage, action.MindDamage, transform.position);
     }
 
+    private sealed class LaserBolt : MonoBehaviour
+    {
+        private const float Travel = 0.09f;
+        private const float TrailLength = 2.5f;
+        private LineRenderer line;
+        private Vector3 start, end;
+        private float age;
+
+        public static void Spawn(Vector3 from, Vector3 to)
+        {
+            GameObject go = new GameObject("Laser Bolt");
+            LaserBolt bolt = go.AddComponent<LaserBolt>();
+            bolt.start = from;
+            bolt.end = to;
+            bolt.line = go.AddComponent<LineRenderer>();
+            Shader shader = Shader.Find("Sprites/Default");
+            if (shader != null) bolt.line.material = new Material(shader);
+            bolt.line.positionCount = 2;
+            bolt.line.useWorldSpace = true;
+            bolt.line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            bolt.line.widthCurve = new AnimationCurve(new Keyframe(0f, 0.02f), new Keyframe(1f, 0.1f));
+            Gradient gradient = new Gradient();
+            gradient.SetKeys(
+                new[] { new GradientColorKey(new Color(1f, 0.2f, 0.2f), 0f), new GradientColorKey(new Color(1f, 0.85f, 0.85f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 1f) });
+            bolt.line.colorGradient = gradient;
+            bolt.line.widthMultiplier = 1f;
+
+            Light glow = go.AddComponent<Light>();
+            glow.color = new Color(1f, 0.25f, 0.2f);
+            glow.intensity = 6f;
+            glow.range = 4f;
+            glow.shadows = LightShadows.None;
+            bolt.Apply();
+        }
+
+        private void Update()
+        {
+            age += Time.deltaTime;
+            if (age > Travel + 0.06f) { Destroy(gameObject); return; }
+            Apply();
+        }
+
+        private void Apply()
+        {
+            float total = Vector3.Distance(start, end);
+            Vector3 direction = total > 0.001f ? (end - start) / total : Vector3.forward;
+            float head = Mathf.Min(total, total * Mathf.Clamp01(age / Travel));
+            float tail = Mathf.Max(0f, head - TrailLength);
+            line.SetPosition(0, start + direction * tail);
+            line.SetPosition(1, start + direction * head);
+            transform.position = start + direction * head;
+        }
+    }
+
+    private static AudioClip laserClip;
+
+    // Procedural "pew": a fast downward frequency sweep with a sharp decay.
+    private static AudioClip LaserClip
+    {
+        get
+        {
+            if (laserClip != null) return laserClip;
+            const int sampleRate = 44100;
+            const float length = 0.28f;
+            float[] samples = new float[(int)(sampleRate * length)];
+            float phase = 0f;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float t = i / (float)samples.Length;
+                float frequency = Mathf.Lerp(1800f, 260f, Mathf.Sqrt(t));
+                phase += 2f * Mathf.PI * frequency / sampleRate;
+                float envelope = Mathf.Pow(1f - t, 2f) * Mathf.Min(1f, i / 40f);
+                float tone = Mathf.Sin(phase) + 0.35f * Mathf.Sign(Mathf.Sin(phase * 2f));
+                samples[i] = Mathf.Clamp(tone * envelope * 0.8f, -1f, 1f);
+            }
+            laserClip = AudioClip.Create("Laser Pistol", samples.Length, 1, sampleRate, false);
+            laserClip.SetData(samples, 0);
+            return laserClip;
+        }
+    }
+
     [ClientRpc]
     private void PlayMuzzleFlashClientRpc(Vector3 targetPosition)
     {
@@ -202,6 +284,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         muzzleLight.intensity = 15f;
         muzzleLight.range = 2.5f;
         muzzleLight.shadows = LightShadows.None;
+
+        AudioSource.PlayClipAtPoint(LaserClip, muzzlePosition, 1f);
+        LaserBolt.Spawn(muzzlePosition, targetPosition + Vector3.up * 0f);
 
         flash.Play();
         Destroy(flashObject, 0.25f);
