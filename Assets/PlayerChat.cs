@@ -15,6 +15,7 @@ public class PlayerChat : NetworkBehaviour
     [SerializeField] private Transform visualRoot;
 
     public bool IsChatActive { get; private set; }
+    public bool IsExitMenuOpen { get; private set; }
 
     private TMP_Text bubbleText;
     private UnifiedNameplate bubbleNameplate;
@@ -25,6 +26,9 @@ public class PlayerChat : NetworkBehaviour
     private int chatActivationFrame = -1;
     private bool focusInputOnNextGuiPass;
     private Coroutine hideBubbleCoroutine;
+    private CursorLockMode previousCursorLockState;
+    private bool previousCursorVisibility;
+    private GUIStyle exitMenuTitleStyle;
 
     private void Awake()
     {
@@ -66,6 +70,7 @@ public class PlayerChat : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        CloseExitMenu();
         if (hideBubbleCoroutine != null)
         {
             StopCoroutine(hideBubbleCoroutine);
@@ -96,6 +101,15 @@ public class PlayerChat : NetworkBehaviour
             return;
         }
 
+        if (keyboard.escapeKey.wasPressedThisFrame)
+        {
+            if (IsExitMenuOpen)
+                CloseExitMenu();
+            else
+                OpenExitMenu();
+            return;
+        }
+
         if (enterPressed)
         {
             IsChatActive = true;
@@ -106,7 +120,15 @@ public class PlayerChat : NetworkBehaviour
 
     private void OnGUI()
     {
-        if (!IsOwner || !IsChatActive) return;
+        if (!IsOwner) return;
+
+        if (IsExitMenuOpen)
+        {
+            DrawExitMenu();
+            return;
+        }
+
+        if (!IsChatActive) return;
 
         Rect chatPanel = UIDragManager.GetRect("player-chat",
             new Rect(12f, Screen.height - 72f, 420f, 60f), new Rect(0f, 0f, 18f, 60f));
@@ -131,6 +153,63 @@ public class PlayerChat : NetworkBehaviour
         GUILayout.EndHorizontal();
         GUILayout.EndArea();
 
+    }
+
+    private void OpenExitMenu()
+    {
+        previousCursorLockState = Cursor.lockState;
+        previousCursorVisibility = Cursor.visible;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        IsExitMenuOpen = true;
+    }
+
+    private void CloseExitMenu()
+    {
+        if (!IsExitMenuOpen) return;
+
+        IsExitMenuOpen = false;
+        Cursor.lockState = previousCursorLockState;
+        Cursor.visible = previousCursorVisibility;
+    }
+
+    private void DrawExitMenu()
+    {
+        float width = Mathf.Min(320f, Screen.width - 24f);
+        float height = 190f;
+        Rect panel = new Rect(
+            (Screen.width - width) * 0.5f,
+            (Screen.height - height) * 0.5f,
+            width,
+            height);
+        GUI.Box(panel, GUIContent.none);
+        GUILayout.BeginArea(panel);
+        GUILayout.Space(18f);
+
+        if (exitMenuTitleStyle == null)
+        {
+            exitMenuTitleStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 22,
+                fontStyle = FontStyle.Bold
+            };
+        }
+
+        GUILayout.Label("Game Menu", exitMenuTitleStyle, GUILayout.Height(36f));
+        GUILayout.Space(14f);
+        if (GUILayout.Button("Resume", GUILayout.Height(36f)))
+            CloseExitMenu();
+        GUILayout.Space(8f);
+        if (GUILayout.Button("Exit Game", GUILayout.Height(36f)))
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+        GUILayout.EndArea();
     }
 
     private void SendChat()

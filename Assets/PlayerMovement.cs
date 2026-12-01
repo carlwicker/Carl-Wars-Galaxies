@@ -173,6 +173,12 @@ public class PlayerMovement : NetworkBehaviour
             wasOnShuttle = false;
         }
 
+        if (playerChat != null && playerChat.IsExitMenuOpen)
+        {
+            SetDrivingSignals(controlledVehicle, false, false);
+            return;
+        }
+
         if (playerChat == null || !playerChat.IsChatActive)
         {
             Vehicle vehicle = null;
