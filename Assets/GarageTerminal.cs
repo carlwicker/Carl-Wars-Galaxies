@@ -162,7 +162,7 @@ public sealed class GarageTerminal : NetworkBehaviour
             terminalPosition.y = terminalHeight;
         body.transform.position = terminalPosition + Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        body.GetComponent<Renderer>().material.color = Color.gray;
+        TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         terminalScreenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
             starport ? "Starport terminal light cube" : "Vehicle terminal light cube");
@@ -189,7 +189,7 @@ public sealed class GarageTerminal : NetworkBehaviour
             missionPosition.y = missionHeight;
         mission.transform.position = missionPosition + Vector3.up;
         mission.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        mission.GetComponent<Renderer>().material.color = Color.gray;
+        TerminalScreen.ApplyBodyMaterial(mission.GetComponent<Renderer>());
         missionScreenMaterial = TerminalScreen.Create(mission.transform);
         missionLightMaterial = TerminalLightCube.Create(transform, mission.transform.position, "Mission terminal light cube");
         mission.AddComponent<MissionTerminalMarker>().Garage = this;

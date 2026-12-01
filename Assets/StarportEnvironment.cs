@@ -126,7 +126,7 @@ public sealed class StarportEnvironment : MonoBehaviour
         body.transform.position = grounded + Vector3.up;
         body.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        body.GetComponent<Renderer>().material.color = Color.gray;
+        TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         pad.Terminal = body.AddComponent<PadTerminalMarker>();
         pad.Terminal.Garage = terminal;
         pad.Terminal.PadIndex = index;

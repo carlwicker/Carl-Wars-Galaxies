@@ -292,7 +292,7 @@ public sealed class HousingStructure : MonoBehaviour
         body.transform.SetParent(terminal.transform, false);
         body.transform.localPosition = Vector3.up * 0.7f;
         body.transform.localScale = new Vector3(0.6f, 1.4f, 0.6f);
-        if (houseMaterial != null) body.GetComponent<Renderer>().sharedMaterial = houseMaterial;
+        TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
 
         if (medicalScreenMaterial == null)
             medicalScreenMaterial = RuntimeGlowMaterial.Create(Color.red, new Color(4f, 0f, 0f));
@@ -329,7 +329,7 @@ public sealed class HousingStructure : MonoBehaviour
         body.transform.SetParent(terminal.transform, false);
         body.transform.localPosition = Vector3.up * 0.7f;
         body.transform.localScale = new Vector3(0.6f, 1.4f, 0.6f);
-        if (houseMaterial != null) body.GetComponent<Renderer>().sharedMaterial = houseMaterial;
+        TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         if (storageScreenMaterial == null)
             storageScreenMaterial = RuntimeGlowMaterial.Create(Color.cyan, new Color(0f, 3f, 4f));
         GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);

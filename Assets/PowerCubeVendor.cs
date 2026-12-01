@@ -19,7 +19,7 @@ public sealed class PowerCubeVendor : MonoBehaviour
         body.transform.SetParent(transform, false);
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        body.GetComponent<Renderer>().material.color = Color.gray;
+        TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Power cube terminal light cube");
 
         screenMaterial = TerminalScreen.Create(body.transform, "Power cube display");
@@ -47,6 +47,20 @@ public sealed class PowerCubeVendor : MonoBehaviour
 
 internal static class TerminalScreen
 {
+    private static Material bodyMaterial;
+
+    internal static void ApplyBodyMaterial(Renderer renderer)
+    {
+        if (bodyMaterial == null)
+            bodyMaterial = Resources.Load<Material>("TerminalBody");
+        if (bodyMaterial == null)
+        {
+            Debug.LogError("Terminal body material Resources/TerminalBody.mat is missing.", renderer);
+            return;
+        }
+        renderer.sharedMaterial = bodyMaterial;
+    }
+
     internal static Material Create(Transform body, string name = "Terminal screen")
     {
         Material material = RuntimeGlowMaterial.Create(new Color(0.1f, 1f, 0.2f), new Color(0.1f, 5f, 0.2f));

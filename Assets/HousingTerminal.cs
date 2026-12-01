@@ -74,7 +74,7 @@ public sealed class HousingTerminal : MonoBehaviour
         body.transform.SetParent(transform, false);
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        body.GetComponent<Renderer>().material.color = new Color(0.35f, 0.55f, 0.7f);
+        TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         screenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
             "Housing terminal light cube");

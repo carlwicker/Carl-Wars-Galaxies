@@ -526,7 +526,19 @@ public class PlayerMovementSpawnTests
             Assert.That(canBuild.Invoke(house, new object[] { 63 }), Is.False);
             Transform terminal = house.transform.Find("MT-01 Medical Terminal 63");
             Assert.That(terminal, Is.Not.Null);
-            Assert.That(terminal.Find("Glowing red screen"), Is.Not.Null);
+            Material bodyMaterial = Resources.Load<Material>("TerminalBody");
+            Assert.That(bodyMaterial, Is.Not.Null);
+            Assert.That(terminal.Find("Terminal body").GetComponent<Renderer>().sharedMaterial, Is.EqualTo(bodyMaterial));
+            Material medicalScreen = terminal.Find("Glowing red screen").GetComponent<Renderer>().sharedMaterial;
+            Assert.That(medicalScreen.IsKeywordEnabled("_EMISSION"), Is.True);
+            Assert.That(medicalScreen.GetColor("_EmissionColor").r, Is.GreaterThan(1f));
+            housingType.GetMethod("SetStorageTerminalTiles").Invoke(house, new object[] { 1UL << 62 });
+            Transform storage = house.transform.Find("Storage Terminal 62");
+            Assert.That(storage, Is.Not.Null);
+            Assert.That(storage.Find("Storage terminal body").GetComponent<Renderer>().sharedMaterial, Is.EqualTo(bodyMaterial));
+            Material storageScreen = storage.Find("Storage terminal screen").GetComponent<Renderer>().sharedMaterial;
+            Assert.That(storageScreen.IsKeywordEnabled("_EMISSION"), Is.True);
+            Assert.That(storageScreen.GetColor("_EmissionColor").b, Is.GreaterThan(1f));
             Assert.That(terminal.Find("Medical terminal nameplate").GetComponent("TextMeshPro")
                 .GetType().GetProperty("text").GetValue(terminal.Find("Medical terminal nameplate").GetComponent("TextMeshPro")),
                 Is.EqualTo("MT-01 Medical Terminal"));

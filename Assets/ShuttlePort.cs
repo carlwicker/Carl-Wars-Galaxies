@@ -16,7 +16,6 @@ public sealed class ShuttlePort : NetworkBehaviour
     private Collider ground;
     private Mesh tileMesh;
     private Material tileMaterial;
-    private Material terminalMaterial;
     private Material terminalLightMaterial;
     private Material terminalScreenMaterial;
     private Material strobeMaterial;
@@ -174,8 +173,7 @@ public sealed class ShuttlePort : NetworkBehaviour
         if (TryGroundHeight(position, out float height)) position.y = height;
         terminal.transform.position = position + Vector3.up;
         terminal.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        terminalMaterial = terminal.GetComponent<Renderer>().material;
-        terminalMaterial.color = Color.gray;
+        TerminalScreen.ApplyBodyMaterial(terminal.GetComponent<Renderer>());
         terminalScreenMaterial = TerminalScreen.Create(terminal.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, terminal.transform.position, "Shuttle terminal light cube");
 
@@ -297,7 +295,6 @@ public sealed class ShuttlePort : NetworkBehaviour
     {
         if (tileMesh != null) Destroy(tileMesh);
         if (tileMaterial != null) Destroy(tileMaterial);
-        if (terminalMaterial != null) Destroy(terminalMaterial);
         if (terminalLightMaterial != null) Destroy(terminalLightMaterial);
         if (terminalScreenMaterial != null) Destroy(terminalScreenMaterial);
         if (strobeMaterial != null) Destroy(strobeMaterial);

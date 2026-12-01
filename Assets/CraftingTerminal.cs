@@ -14,7 +14,7 @@ public sealed class CraftingTerminal : MonoBehaviour
         body.transform.SetParent(transform, false);
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
-        body.GetComponent<Renderer>().material.color = Color.gray;
+        TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         screenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Crafting terminal light cube");
 

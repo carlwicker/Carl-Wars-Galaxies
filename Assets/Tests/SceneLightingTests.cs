@@ -884,6 +884,7 @@ public class SceneLightingTests
             {
                 ("Crafting Terminal", "Terminal body", "Crafting terminal light cube", "Terminal nameplate"),
                 ("Power Cube Terminal", "Power cube terminal body", "Power cube terminal light cube", "Power cube terminal nameplate"),
+                ("Housing Terminal", "Housing terminal body", "Housing terminal light cube", "Housing terminal nameplate"),
                 ("Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube", "Vehicle spawn terminal/Garage terminal nameplate"),
                 ("Vehicle Garage", "Delivery Mission Terminal", "Mission terminal light cube", "Delivery Mission Terminal/Mission terminal nameplate"),
                 ("Starport Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube", "Vehicle spawn terminal/Garage terminal nameplate"),
@@ -952,7 +953,10 @@ public class SceneLightingTests
         Assert.That(screen.GetComponent<MeshFilter>().sharedMesh,
             Is.EqualTo(referenceScreen.GetComponent<MeshFilter>().sharedMesh));
         Material material = screen.GetComponent<Renderer>().sharedMaterial;
-        Assert.That(body.GetComponent<Renderer>().sharedMaterial.color, Is.EqualTo(Color.gray));
+        Material bodyMaterial = body.GetComponent<Renderer>().sharedMaterial;
+        Assert.That(bodyMaterial, Is.EqualTo(Resources.Load<Material>("TerminalBody")));
+        Assert.That(bodyMaterial.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+        Assert.That(bodyMaterial.color, Is.EqualTo(Color.gray));
         Assert.That(material.color, Is.EqualTo(referenceScreen.GetComponent<Renderer>().sharedMaterial.color));
         Assert.That(material.color.g, Is.GreaterThan(material.color.r));
         Assert.That(material.color.g, Is.GreaterThan(material.color.b));
