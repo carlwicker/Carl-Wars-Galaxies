@@ -1,0 +1,72 @@
+# Carl Wars Galaxies
+
+A player-driven 3D sandbox MMO prototype inspired by Star Wars Galaxies (Pre-NGE), built in Unity with **primitive cube geometry** instead of high-poly models. Players, vehicles, droids, structures and items are all assembled from scaled cubes, which keeps rendering light and the world modular.
+
+## Design pillars
+
+- **Player-driven economy** – weapons, armor, vehicles, droids and buildings are meant to be crafted by players from shifting resource spawns.
+- **Skill-box freedom** – no rigid classes; mix skill trees up to a 250 skill point cap.
+- **Interdependence** – combatants need medics and entertainers, crafters need scouts, cities need merchants.
+- **Modular primitive look** – e.g. a 1x1x4 hover bike or a 5x15x5 heavy droid, with physical Engine and Power cube slots.
+
+## Tech stack
+
+| Area | Technology |
+| --- | --- |
+| Engine | Unity 6 (`6000.6.8f1`) |
+| Rendering | Universal Render Pipeline 17.6 |
+| Input | Unity Input System 1.20 |
+| Networking | Netcode for GameObjects 2.14 + Unity Relay + Anonymous Authentication |
+| Persistence | Host-local JSON (`HostInventoryStore.cs`) |
+
+The prototype supports roughly 1–8 players per session. The long-term target is sharded dedicated servers with area-of-interest culling and a central database.
+
+## Current features
+
+- **Player & camera** – camera-relative WASD movement, orbiting/zooming camera, named characters and unified nameplates.
+- **Chat** – networked text chat with overhead speech bubbles.
+- **Inventory** – 24-slot grid with stacking, pick up, drop, split, combine and use.
+- **Combat** – Health/Action/Mind (HAM) pools, five pistol actions on keys `1`–`5`, targetable training dummies and vehicles, range and line-of-sight checks, cooldowns, muzzle flash, laser bolt and laser sound.
+- **Vehicles** – cube-built vehicles with Engine and Power cube slots, cargo, hover physics, collision and damage.
+- **Crafting** – crafting terminal and schematics for engine and power cubes; power cube vendor.
+- **World** – uneven terrain, starport, northern town, scheduled shuttles, street lights, housing terminals and structures, garage terminals.
+
+## Getting started
+
+1. Install Unity Hub and Unity **6000.6.8f1** (or a compatible Unity 6 version).
+2. Clone the repository:
+   ```
+   git clone https://github.com/carlwicker/Carl-Wars-Galaxies.git
+   ```
+3. Open the folder in Unity Hub and let it import packages.
+4. Open `Assets/Scenes/SampleScene.unity`.
+5. Link the project to a Unity Cloud project (Project Settings > Services) so Relay and Authentication work.
+6. Press Play. One player hosts; others join with the join code.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `W A S D` | Move |
+| Mouse | Orbit camera / select targets |
+| Scroll | Zoom |
+| `1`–`5` | Combat actions (target a dummy or vehicle first) |
+| Right-click | Radial context menu |
+
+## Project layout
+
+- `Assets/` – game scripts (`Player*.cs`, `Vehicle*.cs`, `Housing*.cs`, `Crafting*.cs`, …), scenes, prefabs and shaders.
+- `Assets/Tests/` – automated tests (combat, movement, shuttles, vehicles).
+- `Packages/` – Unity package manifest.
+- `*.md` – design and implementation notes (vehicles, collisions, nameplates, housing).
+
+## Roadmap
+
+1. **Prototype stabilization** – finish the vehicle refactor, verify hover physics, power cube spawner.
+2. **Resource & crafting loop** – resource concentration maps, survey tool, harvesters, full crafting UI.
+3. **HAM combat depth** – wounds, battle fatigue, medic items, entertainer buffs.
+4. **Dedicated servers & persistence** – headless shards, database persistence, player structures, vendors and skill-box progression.
+
+## Contributing
+
+Issues and pull requests are welcome. Unity generates the `.csproj` files, so don't edit them by hand; they are regenerated when you open the project in Unity.
