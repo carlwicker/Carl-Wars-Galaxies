@@ -636,7 +636,13 @@ public sealed class HousingStructure : MonoBehaviour
         }
 
         lightMaterial = TerminalLightCube.Create(transform,
-            transform.TransformPoint(new Vector3(0f, height - 1.2f, depth * 0.5f)), "House door light cube");
+            transform.TransformPoint(new Vector3(0f, height - 1.2f, depth * 0.5f)),
+            "House door light cube", out GameObject exteriorLightCube);
+        if (exteriorLightCube != null)
+        {
+            exteriorLightCube.transform.localPosition =
+                new Vector3(0f, height + 0.3f, depth * 0.5f + 0.6f);
+        }
 
         GameObject label = new GameObject("House nameplate");
         label.transform.SetParent(transform, false);

@@ -108,6 +108,11 @@ public class SceneLightingTests
             Component nameplate = terminal.transform.Find("Housing terminal nameplate").GetComponent("TextMeshPro");
             Assert.That(nameplate.GetType().GetProperty("text").GetValue(nameplate),
                 Is.EqualTo("Housing Terminal"));
+            Transform lightCube = terminal.transform.Find("Housing terminal light cube");
+            Assert.That(lightCube, Is.Not.Null);
+            Type flickerType = Type.GetType("TerminalLightFlicker, Assembly-CSharp");
+            Assert.That(flickerType, Is.Not.Null);
+            Assert.That(lightCube.GetComponent(flickerType), Is.Not.Null);
             Type housingType = terminal.GetComponent("HousingTerminal").GetType();
             MethodInfo deedPrice = housingType.GetMethod("GetDeedPrice");
             MethodInfo dailyMaintenance = housingType.GetMethod("GetDailyMaintenance");

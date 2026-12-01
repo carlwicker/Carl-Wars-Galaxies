@@ -252,6 +252,54 @@ public class PlayerMovementSpawnTests
     }
 
     [UnityTest]
+    public IEnumerator HouseEntranceLightFlickersAndRestoresItsGlow()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        Component house = (Component)housingType.GetMethod("CreateOrUpdate").Invoke(null, new object[]
+        {
+            "house-exterior-light-flicker-test", "owner", "Owner", "Home", 0,
+            new Vector3(10000f, 1000f, 10000f), 0, 0, 0f, false
+        });
+        try
+        {
+            Transform cube = house.transform.Find("House door light cube");
+            Transform door = house.transform.Find("Sliding door");
+            Assert.That(cube.localPosition.y,
+                Is.GreaterThan(door.localPosition.y + door.localScale.y * 0.5f));
+            Light light = cube.GetComponent<Light>();
+            Type flickerType = Type.GetType("TerminalLightFlicker, Assembly-CSharp");
+            Assert.That(flickerType, Is.Not.Null);
+            Component flicker = cube.GetComponent(flickerType);
+            Assert.That(flicker, Is.Not.Null);
+            Material material = cube.GetComponent<Renderer>().sharedMaterial;
+            float baseIntensity = light.intensity;
+            Color baseEmission = material.GetColor("_EmissionColor");
+            MethodInfo updateFlicker = flickerType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+            flickerType.GetField("nextFlickerTime", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(flicker, Time.time - 1f);
+
+            updateFlicker.Invoke(flicker, null);
+            Assert.That(light.intensity, Is.LessThan(baseIntensity));
+            Assert.That(material.GetColor("_EmissionColor").maxColorComponent,
+                Is.LessThan(baseEmission.maxColorComponent));
+
+            flickerType.GetField("flickerEndTime", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(flicker, Time.time - 1f);
+            updateFlicker.Invoke(flicker, null);
+            Assert.That(light.intensity, Is.EqualTo(baseIntensity));
+            Assert.That(material.GetColor("_EmissionColor"), Is.EqualTo(baseEmission));
+            Assert.That((float)flickerType.GetField("nextFlickerTime",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(flicker), Is.GreaterThan(Time.time));
+        }
+        finally
+        {
+            Object.Destroy(house.gameObject);
+        }
+
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator HousingInteriorSettingsSynchronizeThroughHostRpc()
     {
         Type services = Type.GetType("Unity.Services.Core.UnityServices, Unity.Services.Core");

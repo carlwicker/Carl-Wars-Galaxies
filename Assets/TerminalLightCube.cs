@@ -37,6 +37,7 @@ internal static class TerminalLightCube
         light.color = color;
         light.intensity = 5f;
         light.range = 10f;
+        cube.AddComponent<TerminalLightFlicker>();
         return material;
     }
 }
