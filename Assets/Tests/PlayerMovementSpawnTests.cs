@@ -144,9 +144,9 @@ public class PlayerMovementSpawnTests
     [UnityTest]
     public IEnumerator OwnerSpawnStartsAboveTerrainWhenNetworkSpawnIsAtOrigin()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        testScene = SceneManager.GetSceneByName("SampleScene");
+        testScene = SceneManager.GetSceneByName("Coronet");
         Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
 
         Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");

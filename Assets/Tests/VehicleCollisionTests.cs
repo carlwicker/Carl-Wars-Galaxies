@@ -114,14 +114,14 @@ public class VehicleCollisionTests
             UnityEngine.Object.Destroy(existingManager.gameObject);
         }
         yield return null;
-        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        if (SceneManager.GetSceneByName("Coronet").isLoaded)
         {
             emptyScene = SceneManager.CreateScene("VehicleEntryTestSetup");
             Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
-            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
-                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+            while (SceneManager.GetSceneByName("Coronet").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("Coronet"));
         }
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
         testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
@@ -252,12 +252,12 @@ public class VehicleCollisionTests
             UnityEngine.Object.Destroy(existingManager.gameObject);
         }
         yield return null;
-        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        if (SceneManager.GetSceneByName("Coronet").isLoaded)
         {
             emptyScene = SceneManager.CreateScene("HeadlightMenuTestSetup");
             Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
-            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
-                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+            while (SceneManager.GetSceneByName("Coronet").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("Coronet"));
         }
         Type services = Type.GetType("Unity.Services.Core.UnityServices, Unity.Services.Core");
         var initialize = (System.Threading.Tasks.Task)services.GetMethod("InitializeAsync", Type.EmptyTypes).Invoke(null, null);
@@ -267,9 +267,9 @@ public class VehicleCollisionTests
         object auth = authType.GetProperty("Instance").GetValue(null);
         if ((bool)auth.GetType().GetProperty("IsSignedIn").GetValue(auth))
             Assert.Ignore("The test requires an unsigned session to avoid loading a real player inventory.");
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        testScene = SceneManager.GetSceneByName("SampleScene");
+        testScene = SceneManager.GetSceneByName("Coronet");
         Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
 
         Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
@@ -458,16 +458,16 @@ public class VehicleCollisionTests
             UnityEngine.Object.Destroy(existingManager.gameObject);
         }
         yield return null;
-        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        if (SceneManager.GetSceneByName("Coronet").isLoaded)
         {
             emptyScene = SceneManager.CreateScene("RearLightTestSetup");
             Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
-            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
-                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+            while (SceneManager.GetSceneByName("Coronet").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("Coronet"));
         }
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        testScene = SceneManager.GetSceneByName("SampleScene");
+        testScene = SceneManager.GetSceneByName("Coronet");
         Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
         manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
         object config = managerType.GetField("NetworkConfig").GetValue(manager);
@@ -804,7 +804,7 @@ public class VehicleCollisionTests
     [UnityTest]
     public IEnumerator NavigationLightViolationRequiresAnAirbornePilotedStarshipWithLightsOff()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         Type groundType = Type.GetType("UnevenGround, Assembly-CSharp");
@@ -1327,9 +1327,9 @@ public class VehicleCollisionTests
     }
 
     [UnityTest]
-    public IEnumerator SampleSceneContainsVisibleGarageAndVehiclePrefab()
+    public IEnumerator CoronetContainsVisibleGarageAndVehiclePrefab()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
         testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         GameObject bike = Array.Find(testScene.GetRootGameObjects(), root => root.name == "74-Z Speeder Bike");
@@ -1781,7 +1781,7 @@ public class VehicleCollisionTests
     [UnityTest]
     public IEnumerator StarportProvidesShipsAndGroundOnlyLanding()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         testScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
 
@@ -1796,7 +1796,7 @@ public class VehicleCollisionTests
         Assert.That(ground, Is.Not.Null);
         Transform tile = starport.transform.Find("starship_scout Landing Pad 1");
         Assert.That(tile, Is.Not.Null);
-        Transform terminalBody = starport.transform.Find("Starship spawn terminal");
+        Transform terminalBody = starport.transform.Find("Starport Terminal");
         Assert.That(terminalBody, Is.Not.Null);
         Assert.That(starport.transform.InverseTransformPoint(terminalBody.position).z, Is.LessThan(-50f));
         Transform lightCube = starport.transform.Find("Starport terminal light cube");
@@ -1943,16 +1943,16 @@ public class VehicleCollisionTests
             UnityEngine.Object.Destroy(existingManager.gameObject);
         }
         yield return null;
-        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        if (SceneManager.GetSceneByName("Coronet").isLoaded)
         {
             emptyScene = SceneManager.CreateScene("DestroyerSpawnTestSetup");
             Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
-            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
-                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+            while (SceneManager.GetSceneByName("Coronet").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("Coronet"));
         }
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        testScene = SceneManager.GetSceneByName("SampleScene");
+        testScene = SceneManager.GetSceneByName("Coronet");
         Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
         manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
         object config = managerType.GetField("NetworkConfig").GetValue(manager);
@@ -2565,16 +2565,16 @@ public class VehicleCollisionTests
             UnityEngine.Object.Destroy(existingManager.gameObject);
         }
         yield return null;
-        if (SceneManager.GetSceneByName("SampleScene").isLoaded)
+        if (SceneManager.GetSceneByName("Coronet").isLoaded)
         {
             emptyScene = SceneManager.CreateScene("TowingLoadTestSetup");
             Assert.That(SceneManager.SetActiveScene(emptyScene), Is.True);
-            while (SceneManager.GetSceneByName("SampleScene").isLoaded)
-                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("SampleScene"));
+            while (SceneManager.GetSceneByName("Coronet").isLoaded)
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByName("Coronet"));
         }
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        testScene = SceneManager.GetSceneByName("SampleScene");
+        testScene = SceneManager.GetSceneByName("Coronet");
         Assert.That(SceneManager.SetActiveScene(testScene), Is.True);
         manager = UnityEngine.Object.FindAnyObjectByType(managerType) as Component;
         object config = managerType.GetField("NetworkConfig").GetValue(manager);

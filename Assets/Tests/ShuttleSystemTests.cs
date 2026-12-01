@@ -231,9 +231,9 @@ public class ShuttleSystemTests
     }
 
     [UnityTest]
-    public IEnumerator SampleSceneContainsTwoNetworkedPortsAndOneScheduledShuttle()
+    public IEnumerator CoronetContainsTwoNetworkedPortsAndOneScheduledShuttle()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
 
         Type portType = Type.GetType("ShuttlePort, Assembly-CSharp");
@@ -260,13 +260,13 @@ public class ShuttleSystemTests
         Assert.That(indices, Is.EquivalentTo(new[] { 0, 1 }));
         Assert.That(((Component)shuttles[0]).GetComponent(networkObjectType), Is.Not.Null);
 
-        yield return SceneManager.UnloadSceneAsync("SampleScene");
+        yield return SceneManager.UnloadSceneAsync("Coronet");
     }
 
     [UnityTest]
     public IEnumerator ShuttleportStrobesAlwaysBlinkAndWarnForPlayerVehicles()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         GameObject shipObject = null;

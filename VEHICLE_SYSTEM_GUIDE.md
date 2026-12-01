@@ -47,7 +47,7 @@ and per-distance rates before charging.
 
 ## Planetary shuttle
 
-The SampleScene has North and South Shuttleports near (0, 320) and (0, -320).
+The Coronet has North and South Shuttleports near (0, 320) and (0, -320).
 Select either port's ticket terminal to buy a one-way ticket for 100 credits or
 a return ticket for 180 credits (two rides). Select **Board shuttle** while it
 is docked at that port; boarding consumes one ride. The shuttle rises to orbit,

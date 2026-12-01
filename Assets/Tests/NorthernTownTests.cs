@@ -7,9 +7,9 @@ using UnityEngine.TestTools;
 public class NorthernTownTests
 {
     [UnityTest]
-    public IEnumerator SampleSceneDoesNotContainBuildingsOrNorthernTown()
+    public IEnumerator CoronetDoesNotContainBuildingsOrNorthernTown()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         try

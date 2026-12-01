@@ -39,7 +39,7 @@ public class CombatTests
         }
         if (player != null) UnityEngine.Object.Destroy(player);
         if (obstacle != null) UnityEngine.Object.Destroy(obstacle);
-        Scene scene = SceneManager.GetSceneByName("SampleScene");
+        Scene scene = SceneManager.GetSceneByName("Coronet");
         if (scene.isLoaded) yield return SceneManager.UnloadSceneAsync(scene);
         yield return null;
     }
@@ -128,9 +128,9 @@ public class CombatTests
     [UnityTest]
     public IEnumerator HamHotkeyTogglesOnlyOutsideChat()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("SampleScene")), Is.True);
+        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("Coronet")), Is.True);
 
         Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
         Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
@@ -205,9 +205,9 @@ public class CombatTests
     [UnityTest]
     public IEnumerator HostValidatesCombatCostsRangeCooldownAndDummyRespawn()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("SampleScene")), Is.True);
+        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("Coronet")), Is.True);
 
         Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
         Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
@@ -320,9 +320,9 @@ public class CombatTests
     [UnityTest]
     public IEnumerator VehicleDamagePersistsSmokesAndDestroysAtFivePercentWithRider()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         yield return null;
-        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("SampleScene")), Is.True);
+        Assert.That(SceneManager.SetActiveScene(SceneManager.GetSceneByName("Coronet")), Is.True);
 
         Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
         Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");

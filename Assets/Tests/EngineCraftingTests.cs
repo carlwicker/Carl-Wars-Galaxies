@@ -30,9 +30,9 @@ public class EngineCraftingTests
     public class CraftingSceneTests
     {
         [UnityTest]
-        public IEnumerator SampleSceneProvidesTerminalWithoutWorldPickups()
+        public IEnumerator CoronetProvidesTerminalWithoutWorldPickups()
         {
-            yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+            yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
             yield return null;
 
             Type terminalType = Type.GetType("CraftingTerminal, Assembly-CSharp");
@@ -61,7 +61,7 @@ public class EngineCraftingTests
             Assert.That(Resources.Load("SurveyingToolSchematic", schematicType), Is.Not.Null);
 
             Assert.That(UnityEngine.Object.FindObjectsByType(pickupType, FindObjectsInactive.Exclude), Is.Empty);
-            yield return SceneManager.UnloadSceneAsync("SampleScene");
+            yield return SceneManager.UnloadSceneAsync("Coronet");
         }
     }
 

@@ -154,7 +154,7 @@ public sealed class GarageTerminal : NetworkBehaviour
     private void CreateTerminal()
     {
         GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        body.name = starport ? "Starship spawn terminal" : "Vehicle spawn terminal";
+        body.name = starport ? "Starport Terminal" : "Vehicle spawn terminal";
         body.transform.SetParent(transform, false);
         if (starport) body.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
         Vector3 terminalPosition = TerminalPosition;
@@ -175,7 +175,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         text.fontSize = 32;
         text.alignment = TextAlignmentOptions.Center;
         text.rectTransform.sizeDelta = new Vector2(20, 3);
-        text.text = starport ? "Starport" : "Vehicle Garage";
+        text.text = starport ? "Starport Terminal" : "Vehicle Garage";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
 

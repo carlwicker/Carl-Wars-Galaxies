@@ -13,7 +13,7 @@ public class SceneLightingTests
     [UnityTest]
     public IEnumerator GroundIsFlatAcrossStarportAndShuttleportFootprints()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         try
@@ -97,7 +97,7 @@ public class SceneLightingTests
     [UnityTest]
     public IEnumerator StarportCreatesFlashingLandingMarkersAndWalkingNpcs()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         try
@@ -119,8 +119,13 @@ public class SceneLightingTests
                     "The entire scene ground plane should be flat.");
             }
             Assert.That(flatVertexCount, Is.EqualTo(groundMesh.vertexCount));
-            Transform standardTerminal = starport.transform.Find("Starship spawn terminal");
+            Transform standardTerminal = starport.transform.Find("Starport Terminal");
             Assert.That(standardTerminal, Is.Not.Null);
+            Component terminalNameplate = standardTerminal.Find("Garage terminal nameplate")
+                .GetComponent("TextMeshPro");
+            Assert.That(terminalNameplate, Is.Not.Null);
+            Assert.That(terminalNameplate.GetType().GetProperty("text").GetValue(terminalNameplate),
+                Is.EqualTo("Starport Terminal"));
             Type environmentType = Type.GetType("StarportEnvironment, Assembly-CSharp");
             string[] ids = { "starship_scout", "starship_freighter", "starship_interceptor", "starship_destroyer" };
             Vector2[] sizes = { new Vector2(4f, 8f), new Vector2(8f, 12f), new Vector2(5f, 7f), new Vector2(20f, 80f) };
@@ -235,7 +240,7 @@ public class SceneLightingTests
     [UnityTest]
     public IEnumerator StarportVehicleGarageProvidesClearRechargeAndSpawnArea()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         GameObject vehicle = new GameObject("Recharge footprint test");
@@ -330,7 +335,7 @@ public class SceneLightingTests
     [UnityTest]
     public IEnumerator StarportStrobesWarnForVehiclesAndShipsWithoutClearance()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         GameObject shipObject = null;
@@ -520,7 +525,7 @@ public class SceneLightingTests
     [UnityTest]
     public IEnumerator DifferentPadRequestTransfersClearanceOnlyWhenAnotherPadIsAvailable()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         Type baseType = Type.GetType("Unity.Netcode.NetworkVariableBase, Unity.Netcode.Runtime");
@@ -660,7 +665,7 @@ public class SceneLightingTests
     [UnityTest]
     public IEnumerator ReservedPadFlashesGreenAndCannotBeUsedForAnotherSpawn()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         Type baseType = Type.GetType("Unity.Netcode.NetworkVariableBase, Unity.Netcode.Runtime");
@@ -785,7 +790,7 @@ public class SceneLightingTests
     [UnityTest]
     public IEnumerator StarportUsesEachFreeMatchingPadAndReportsWhenBlocked()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         var blockers = new System.Collections.Generic.List<GameObject>();
@@ -823,9 +828,9 @@ public class SceneLightingTests
     }
 
     [UnityTest]
-    public IEnumerator SampleSceneLightsEachTerminalWithoutStreetLightCubes()
+    public IEnumerator CoronetLightsEachTerminalWithoutStreetLightCubes()
     {
-        yield return SceneManager.LoadSceneAsync("SampleScene", LoadSceneMode.Additive);
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
         Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
         yield return null;
         try
@@ -838,7 +843,7 @@ public class SceneLightingTests
                 ("Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube", "Vehicle spawn terminal/Garage terminal nameplate"),
                 ("Vehicle Garage", "Delivery Mission Terminal", "Mission terminal light cube", "Delivery Mission Terminal/Mission terminal nameplate"),
                 ("Starport Vehicle Garage", "Vehicle spawn terminal", "Vehicle terminal light cube", "Vehicle spawn terminal/Garage terminal nameplate"),
-                ("Starport", "Starship spawn terminal", "Starport terminal light cube", "Starship spawn terminal/Garage terminal nameplate"),
+                ("Starport", "Starport Terminal", "Starport terminal light cube", "Starport Terminal/Garage terminal nameplate"),
                 ("North Shuttleport", "North Shuttleport Ticket Terminal", "Shuttle terminal light cube", "North Shuttleport Ticket Terminal/Shuttle Ticket Terminal Nameplate"),
                 ("South Shuttleport", "South Shuttleport Ticket Terminal", "Shuttle terminal light cube", "South Shuttleport Ticket Terminal/Shuttle Ticket Terminal Nameplate")
             };
@@ -875,7 +880,7 @@ public class SceneLightingTests
             }
             GameObject starport = Array.Find(roots, item => item.name == "Starport");
             Assert.That(starport, Is.Not.Null);
-            Transform starportTerminal = starport.transform.Find("Starship spawn terminal");
+            Transform starportTerminal = starport.transform.Find("Starport Terminal");
             Assert.That(Quaternion.Angle(starportTerminal.localRotation, Quaternion.Euler(0f, 180f, 0f)),
                 Is.LessThan(0.01f));
             GameObject garage = Array.Find(roots, item => item.name == "Vehicle Garage");
