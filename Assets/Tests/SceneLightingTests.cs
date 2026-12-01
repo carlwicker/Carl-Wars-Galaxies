@@ -95,6 +95,36 @@ public class SceneLightingTests
     }
 
     [UnityTest]
+    public IEnumerator CoronetIncludesHousingTerminal()
+    {
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        try
+        {
+            GameObject terminal = Array.Find(scene.GetRootGameObjects(), item => item.name == "Housing Terminal");
+            Assert.That(terminal, Is.Not.Null);
+            Assert.That(terminal.GetComponent("HousingTerminal"), Is.Not.Null);
+            Component nameplate = terminal.transform.Find("Housing terminal nameplate").GetComponent("TextMeshPro");
+            Assert.That(nameplate.GetType().GetProperty("text").GetValue(nameplate),
+                Is.EqualTo("Housing Terminal"));
+            Type housingType = terminal.GetComponent("HousingTerminal").GetType();
+            MethodInfo deedPrice = housingType.GetMethod("GetDeedPrice");
+            MethodInfo dailyMaintenance = housingType.GetMethod("GetDailyMaintenance");
+            Assert.That(deedPrice.Invoke(null, new object[] { 0 }), Is.Zero);
+            Assert.That(deedPrice.Invoke(null, new object[] { 1 }), Is.Zero);
+            Assert.That(deedPrice.Invoke(null, new object[] { 2 }), Is.Zero);
+            Assert.That(dailyMaintenance.Invoke(null, new object[] { 0 }), Is.EqualTo(100));
+            Assert.That(dailyMaintenance.Invoke(null, new object[] { 1 }), Is.EqualTo(250));
+            Assert.That(dailyMaintenance.Invoke(null, new object[] { 2 }), Is.EqualTo(500));
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator StarportCreatesFlashingLandingMarkersAndWalkingNpcs()
     {
         yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
@@ -196,7 +226,11 @@ public class SceneLightingTests
                 Assert.That(lightCube.enabled, Is.True);
                 Assert.That(terminalLight.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
                     Is.GreaterThan(1f));
-                AssertNameplateAboveLight(terminal.Find("Pad terminal nameplate"), terminalLight);
+                Transform padNameplate = terminal.Find("Pad terminal nameplate");
+                AssertNameplateAboveLight(padNameplate, terminalLight);
+                Component padNameplateText = padNameplate.GetComponent("TextMeshPro");
+                Assert.That(padNameplateText.GetType().GetProperty("text").GetValue(padNameplateText),
+                    Is.EqualTo("Starship Storage Terminal"));
             }
             Assert.That(footprints.Count, Is.EqualTo(12));
             Component environment = starport.GetComponent(environmentType);
@@ -264,7 +298,12 @@ public class SceneLightingTests
             Assert.That(garageType.GetField("restoreSavedVehicles", fields)
                 .GetValue(originalGarage.GetComponent(garageType)), Is.True);
             Assert.That(garage.transform.Find("Delivery Mission Terminal"), Is.Null);
-            Assert.That(garage.transform.Find("Vehicle spawn terminal"), Is.Not.Null);
+            Transform garageTerminal = garage.transform.Find("Vehicle spawn terminal");
+            Assert.That(garageTerminal, Is.Not.Null);
+            Transform garageNameplate = garageTerminal.Find("Garage terminal nameplate");
+            Component garageNameplateText = garageNameplate.GetComponent("TextMeshPro");
+            Assert.That(garageNameplateText.GetType().GetProperty("text").GetValue(garageNameplateText),
+                Is.EqualTo("Vehicle Garage Terminal"));
             Vector3 terminalPosition = (Vector3)garageType.GetProperty("TerminalPosition").GetValue(terminal);
             Assert.That((bool)garageType.GetMethod("CanInteract").Invoke(terminal, new object[] { terminalPosition }), Is.True);
 

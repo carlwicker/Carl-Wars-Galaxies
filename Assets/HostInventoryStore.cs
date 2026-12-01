@@ -5,6 +5,8 @@ using UnityEngine;
 
 public static class HostInventoryStore
 {
+    public const int StartingCredits = 100000;
+
     [Serializable]
     public sealed class SavedItem
     {
@@ -90,6 +92,26 @@ public static class HostInventoryStore
     }
 
     [Serializable]
+    public sealed class SavedHousingStructure
+    {
+        public string structureId;
+        public string ownerPlayerId;
+        public string ownerName;
+        public string houseName;
+        public int size;
+        public int rotationQuarterTurns;
+        public float x;
+        public float y;
+        public float z;
+        public int credits;
+        public float damagePercent;
+        public long lastMaintenanceUnixSeconds;
+        public ulong medicalTerminalTiles;
+        public bool floorTilesLocked;
+        public int[] wallLightBrightness;
+    }
+
+    [Serializable]
     public sealed class SavedPlayerLocation
     {
         public float x;
@@ -141,6 +163,7 @@ public static class HostInventoryStore
         public List<string> collectedPickups = new List<string>();
         public List<SavedPickup> droppedPickups = new List<SavedPickup>();
         public List<SavedVehicle> vehicles = new List<SavedVehicle>();
+        public List<SavedHousingStructure> housingStructures = new List<SavedHousingStructure>();
     }
 
     private static string SavePath => Path.Combine(Application.persistentDataPath, "host-inventory.json");
@@ -166,7 +189,11 @@ public static class HostInventoryStore
 
     public static int LoadCredits(string playerId)
     {
-        foreach (PlayerSave player in ReadSaveData().players)
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new InvalidDataException("Cannot load credits without a player ID.");
+
+        SaveData data = ReadSaveData();
+        foreach (PlayerSave player in data.players)
         {
             if (player == null) throw new InvalidDataException("The host save contains an invalid player.");
             if (player.playerId == playerId)
@@ -174,7 +201,10 @@ public static class HostInventoryStore
                 return player.credits;
             }
         }
-        return 0;
+
+        PlayerSave newPlayer = GetOrCreatePlayer(data, playerId);
+        WriteSaveData(data);
+        return newPlayer.credits;
     }
 
     public static SavedCharacterProfile LoadCharacterProfile(string playerId)
@@ -267,7 +297,7 @@ public static class HostInventoryStore
             if (entry.playerId == playerId) return entry;
         }
 
-        PlayerSave player = new PlayerSave { playerId = playerId };
+        PlayerSave player = new PlayerSave { playerId = playerId, credits = StartingCredits };
         data.players.Add(player);
         return player;
     }
@@ -365,6 +395,364 @@ public static class HostInventoryStore
         WriteSaveData(data);
         updatedCredits = player.credits;
         return true;
+    }
+
+    public static bool TryPurchaseHousingDeed(
+        string playerId, int price, List<SavedItem> items, out int updatedCredits)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || price < 0 || items == null)
+            throw new InvalidDataException("Invalid housing deed purchase.");
+
+        SaveData data = ReadSaveData();
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        if (price > 0 && player.credits < price)
+        {
+            updatedCredits = player.credits;
+            return false;
+        }
+
+        player.items = CloneItems(items);
+        player.credits -= price;
+        WriteSaveData(data);
+        updatedCredits = player.credits;
+        return true;
+    }
+
+    public static bool TryPlaceHousingStructure(
+        string playerId, List<SavedItem> items, int deedSlot, SavedHousingStructure structure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || items == null || deedSlot < 0
+            || deedSlot >= items.Count || structure == null
+            || structure.ownerPlayerId != playerId || string.IsNullOrWhiteSpace(structure.structureId)
+            || structure.size < 0 || structure.size > 2 || structure.credits < 0
+            || structure.damagePercent < 0f || structure.damagePercent >= 100f
+            || float.IsNaN(structure.x) || float.IsInfinity(structure.x)
+            || float.IsNaN(structure.y) || float.IsInfinity(structure.y)
+            || float.IsNaN(structure.z) || float.IsInfinity(structure.z)
+            || structure.lastMaintenanceUnixSeconds <= 0)
+            throw new InvalidDataException("Invalid housing placement.");
+
+        string expectedDeedId = HousingTerminal.GetDeedId(structure.size);
+        SavedItem deed = items[deedSlot];
+        if (deed == null || deed.itemId != expectedDeedId || deed.count <= 0)
+            throw new InvalidDataException("The selected inventory slot does not contain this housing deed.");
+
+        SaveData data = ReadSaveData();
+        if (data.housingStructures.Exists(existing =>
+            existing != null && existing.structureId == structure.structureId))
+            throw new InvalidDataException("A housing structure with this ID already exists.");
+
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        if (deed.count == 1) items.RemoveAt(deedSlot);
+        else deed.count--;
+        player.items = CloneItems(items);
+        data.housingStructures.Add(CloneHousingStructure(structure));
+        WriteSaveData(data);
+        return true;
+    }
+
+    public static bool TryDepositHousingCredits(
+        string playerId, string structureId, int amount, out int updatedCredits,
+        out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId) || amount <= 0)
+            throw new InvalidDataException("Invalid housing credit deposit.");
+
+        SaveData data = ReadSaveData();
+        PlayerSave player = null;
+        foreach (PlayerSave entry in data.players)
+        {
+            if (entry == null) throw new InvalidDataException("The host save contains an invalid player.");
+            if (entry.playerId == playerId) { player = entry; break; }
+        }
+        updatedCredits = player != null ? player.credits : 0;
+        updatedStructure = null;
+        if (player == null || player.credits < amount) return false;
+
+        foreach (SavedHousingStructure structure in data.housingStructures)
+        {
+            if (structure == null) throw new InvalidDataException("The host save contains an invalid housing structure.");
+            if (structure.structureId != structureId) continue;
+            if (structure.ownerPlayerId != playerId) return false;
+            if (structure.credits > int.MaxValue - amount)
+                throw new InvalidDataException("The housing credit balance cannot accept this deposit.");
+
+            player.credits -= amount;
+            structure.credits += amount;
+            updatedCredits = player.credits;
+            updatedStructure = CloneHousingStructure(structure);
+            WriteSaveData(data);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static List<SavedHousingStructure> LoadHousingStructures()
+    {
+        SaveData data = ReadSaveData();
+        List<SavedHousingStructure> structures = data.housingStructures;
+        List<SavedHousingStructure> clones = new List<SavedHousingStructure>(structures.Count);
+        foreach (SavedHousingStructure structure in structures)
+        {
+            if (structure == null) throw new InvalidDataException("The host save contains an invalid housing structure.");
+            SavedHousingStructure clone = CloneHousingStructure(structure);
+            if (string.IsNullOrWhiteSpace(clone.ownerName))
+            {
+                foreach (PlayerSave player in data.players)
+                {
+                    if (player == null) throw new InvalidDataException("The host save contains an invalid player.");
+                    if (player.playerId == clone.ownerPlayerId)
+                    {
+                        clone.ownerName = player.characterName;
+                        break;
+                    }
+                }
+            }
+            clones.Add(clone);
+        }
+        return clones;
+    }
+
+    private static SavedHousingStructure FindOwnedHousing(SaveData data, string playerId, string structureId)
+    {
+        SavedHousingStructure structure = FindHousing(data, structureId);
+        return structure != null && structure.ownerPlayerId == playerId ? structure : null;
+    }
+
+    private static SavedHousingStructure FindHousing(SaveData data, string structureId)
+    {
+        foreach (SavedHousingStructure structure in data.housingStructures)
+        {
+            if (structure == null) throw new InvalidDataException("The host save contains an invalid housing structure.");
+            if (structure.structureId == structureId) return structure;
+        }
+        return null;
+    }
+
+    public static bool TrySetHousingFloorLocked(string playerId, string structureId, bool locked,
+        out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId))
+            throw new InvalidDataException("Invalid housing floor lock request.");
+        SaveData data = ReadSaveData();
+        bool success = SetHousingFloorLocked(data, playerId, structureId, locked, out updatedStructure);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool SetHousingFloorLocked(SaveData data, string playerId, string structureId, bool locked,
+        out SavedHousingStructure updatedStructure)
+    {
+        updatedStructure = null;
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        if (structure == null || structure.size != 0) return false;
+        structure.floorTilesLocked = locked;
+        updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
+    public static bool TrySetHousingWallLight(string structureId, int index, int brightness,
+        out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(structureId) || index < 0 || index >= HousingStructure.WallLightCount
+            || brightness < 0 || brightness > HousingStructure.MaximumWallLightBrightness)
+            throw new InvalidDataException("Invalid housing wall light request.");
+        SaveData data = ReadSaveData();
+        bool success = SetHousingWallLight(data, structureId, index, brightness, out updatedStructure);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool SetHousingWallLight(SaveData data, string structureId, int index, int brightness,
+        out SavedHousingStructure updatedStructure)
+    {
+        updatedStructure = null;
+        SavedHousingStructure structure = FindHousing(data, structureId);
+        if (structure == null) return false;
+        int[] levels = GetHousingLightBrightness(structure);
+        levels[index] = brightness;
+        structure.wallLightBrightness = levels;
+        updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
+    internal static int[] GetHousingLightBrightness(SavedHousingStructure structure)
+    {
+        // JsonUtility yields an empty array (not null) when older saves lack this field.
+        if (structure.wallLightBrightness == null || structure.wallLightBrightness.Length == 0)
+            return new[] { HousingStructure.DefaultWallLightBrightness, HousingStructure.DefaultWallLightBrightness,
+                HousingStructure.DefaultWallLightBrightness, HousingStructure.DefaultWallLightBrightness };
+        if (structure.wallLightBrightness.Length != HousingStructure.WallLightCount)
+            throw new InvalidDataException("The host save contains invalid housing wall lights.");
+        int[] levels = (int[])structure.wallLightBrightness.Clone();
+        foreach (int level in levels)
+            if (level < 0 || level > HousingStructure.MaximumWallLightBrightness)
+                throw new InvalidDataException("The host save contains an invalid housing wall light brightness.");
+        return levels;
+    }
+
+    public static bool TryBuildHousingMedicalTerminal(string playerId, string structureId, int tileIndex,
+        out int updatedCredits, out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId)
+            || tileIndex < 0 || tileIndex >= HousingStructure.FloorGridSize * HousingStructure.FloorGridSize)
+            throw new InvalidDataException("Invalid housing medical terminal placement.");
+        SaveData data = ReadSaveData();
+        bool success = BuildHousingMedicalTerminal(data, playerId, structureId, tileIndex,
+            out updatedCredits, out updatedStructure);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool BuildHousingMedicalTerminal(SaveData data, string playerId, string structureId,
+        int tileIndex, out int updatedCredits, out SavedHousingStructure updatedStructure)
+    {
+        updatedCredits = 0;
+        updatedStructure = null;
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        if (structure == null || structure.size != 0 || structure.floorTilesLocked || tileIndex < 0
+            || tileIndex >= HousingStructure.FloorGridSize * HousingStructure.FloorGridSize
+            || (structure.medicalTerminalTiles & (1UL << tileIndex)) != 0) return false;
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        if (player.credits < HousingStructure.MedicalTerminalCost) return false;
+        player.credits -= HousingStructure.MedicalTerminalCost;
+        structure.medicalTerminalTiles |= 1UL << tileIndex;
+        updatedCredits = player.credits;
+        updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
+    public static bool TryWithdrawHousingCredits(string playerId, string structureId, int amount,
+        out int updatedCredits, out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId) || amount <= 0)
+            throw new InvalidDataException("Invalid housing credit withdrawal.");
+        SaveData data = ReadSaveData();
+        bool success = WithdrawHousingCredits(data, playerId, structureId, amount,
+            out updatedCredits, out updatedStructure);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool WithdrawHousingCredits(SaveData data, string playerId, string structureId, int amount,
+        out int updatedCredits, out SavedHousingStructure updatedStructure)
+    {
+        updatedCredits = 0;
+        updatedStructure = null;
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        if (structure == null || structure.credits < amount) return false;
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        if (player.credits > int.MaxValue - amount)
+            throw new InvalidDataException("The player's credit balance cannot accept this withdrawal.");
+        structure.credits -= amount;
+        player.credits += amount;
+        updatedCredits = player.credits;
+        updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
+    public static bool TryUpdateHousing(string playerId, string structureId, string houseName,
+        int rotationQuarterTurns, out SavedHousingStructure updatedStructure)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId)
+            || string.IsNullOrWhiteSpace(houseName) || System.Text.Encoding.UTF8.GetByteCount(houseName) > 61
+            || rotationQuarterTurns < 0 || rotationQuarterTurns > 3)
+            throw new InvalidDataException("Invalid housing update.");
+        SaveData data = ReadSaveData();
+        bool success = UpdateHousing(data, playerId, structureId, houseName, rotationQuarterTurns, out updatedStructure);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool UpdateHousing(SaveData data, string playerId, string structureId,
+        string houseName, int rotationQuarterTurns, out SavedHousingStructure updatedStructure)
+    {
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        updatedStructure = null;
+        if (structure == null) return false;
+        structure.houseName = houseName;
+        structure.rotationQuarterTurns = rotationQuarterTurns;
+        updatedStructure = CloneHousingStructure(structure);
+        return true;
+    }
+
+    public static bool TryRemoveHousing(string playerId, string structureId, List<SavedItem> items,
+        out int updatedCredits)
+    {
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(structureId) || items == null)
+            throw new InvalidDataException("Invalid housing removal.");
+        SaveData data = ReadSaveData();
+        bool success = RemoveHousing(data, playerId, structureId, items, out updatedCredits);
+        if (success) WriteSaveData(data);
+        return success;
+    }
+
+    private static bool RemoveHousing(SaveData data, string playerId, string structureId, List<SavedItem> items,
+        out int updatedCredits)
+    {
+        updatedCredits = 0;
+        SavedHousingStructure structure = FindOwnedHousing(data, playerId, structureId);
+        if (structure == null) return false;
+        PlayerSave player = GetOrCreatePlayer(data, playerId);
+        if (structure.credits < 0 || player.credits > int.MaxValue - structure.credits)
+            throw new InvalidDataException("The player's credit balance cannot accept the maintenance refund.");
+        player.items = CloneItems(items);
+        player.credits += structure.credits;
+        updatedCredits = player.credits;
+        data.housingStructures.Remove(structure);
+        return true;
+    }
+
+    public static void ProcessHousingMaintenance(
+        long nowUnixSeconds, out List<SavedHousingStructure> changedStructures, out List<string> destroyedIds)
+    {
+        if (nowUnixSeconds <= 0) throw new InvalidDataException("Invalid housing maintenance time.");
+        SaveData data = ReadSaveData();
+        changedStructures = new List<SavedHousingStructure>();
+        destroyedIds = new List<string>();
+        bool changed = false;
+        const long secondsPerDay = 86400;
+
+        for (int i = data.housingStructures.Count - 1; i >= 0; i--)
+        {
+            SavedHousingStructure structure = data.housingStructures[i];
+            if (structure == null || string.IsNullOrWhiteSpace(structure.structureId)
+                || string.IsNullOrWhiteSpace(structure.ownerPlayerId) || structure.size < 0 || structure.size > 2
+                || structure.credits < 0 || float.IsNaN(structure.damagePercent)
+                || float.IsInfinity(structure.damagePercent) || structure.damagePercent < 0f
+                || structure.damagePercent >= 100f || structure.lastMaintenanceUnixSeconds <= 0
+                || float.IsNaN(structure.x) || float.IsInfinity(structure.x)
+                || float.IsNaN(structure.y) || float.IsInfinity(structure.y)
+                || float.IsNaN(structure.z) || float.IsInfinity(structure.z))
+                throw new InvalidDataException("The host save contains invalid housing data.");
+
+            long elapsedDays = (nowUnixSeconds - structure.lastMaintenanceUnixSeconds) / secondsPerDay;
+            if (elapsedDays <= 0) continue;
+
+            int dailyCost = HousingTerminal.GetDailyMaintenance(structure.size);
+            long daysProcessed = 0;
+            while (daysProcessed < elapsedDays && structure.damagePercent < 100f)
+            {
+                if (structure.credits >= dailyCost) structure.credits -= dailyCost;
+                else structure.damagePercent = Mathf.Min(100f, structure.damagePercent + 10f);
+                daysProcessed++;
+            }
+
+            structure.lastMaintenanceUnixSeconds += daysProcessed * secondsPerDay;
+            changed = true;
+            if (structure.damagePercent >= 100f)
+            {
+                destroyedIds.Add(structure.structureId);
+                data.housingStructures.RemoveAt(i);
+            }
+            else
+            {
+                changedStructures.Add(CloneHousingStructure(structure));
+            }
+        }
+
+        if (changed) WriteSaveData(data);
     }
 
     public static int CompleteDelivery(string playerId, int reward, SavedVehicle vehicle)
@@ -633,6 +1021,11 @@ public static class HostInventoryStore
             data.vehicles = new List<SavedVehicle>();
         }
 
+        if (data.housingStructures == null)
+        {
+            data.housingStructures = new List<SavedHousingStructure>();
+        }
+
         return data;
     }
 
@@ -703,6 +1096,28 @@ public static class HostInventoryStore
             x = pickup.x,
             y = pickup.y,
             z = pickup.z
+        };
+    }
+
+    private static SavedHousingStructure CloneHousingStructure(SavedHousingStructure structure)
+    {
+        return new SavedHousingStructure
+        {
+            structureId = structure.structureId,
+            ownerPlayerId = structure.ownerPlayerId,
+            ownerName = structure.ownerName,
+            houseName = structure.houseName,
+            size = structure.size,
+            rotationQuarterTurns = structure.rotationQuarterTurns,
+            x = structure.x,
+            y = structure.y,
+            z = structure.z,
+            credits = structure.credits,
+            damagePercent = structure.damagePercent,
+            lastMaintenanceUnixSeconds = structure.lastMaintenanceUnixSeconds,
+            medicalTerminalTiles = structure.medicalTerminalTiles,
+            floorTilesLocked = structure.floorTilesLocked,
+            wallLightBrightness = GetHousingLightBrightness(structure)
         };
     }
 }

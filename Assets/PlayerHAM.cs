@@ -95,6 +95,10 @@ public sealed class PlayerHAM : NetworkBehaviour
         if (health.Value > 0f && action.Value > 0f && mind.Value > 0f
             && (action.Value < MaximumPool || mind.Value < MaximumPool))
             Restore(0f, 4f * Time.deltaTime, 4f * Time.deltaTime);
+        if (profileHamLoaded && health.Value > 0f && action.Value > 0f && mind.Value > 0f
+            && (health.Value < MaximumPool || action.Value < MaximumPool)
+            && HousingStructure.IsMedicalTerminalInRange(transform.position))
+            Restore(4f * Time.deltaTime, 4f * Time.deltaTime, 0f);
     }
 
     public override void OnNetworkDespawn()

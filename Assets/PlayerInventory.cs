@@ -103,8 +103,10 @@ public sealed class PlayerInventory : NetworkBehaviour
     private const float DeliveryRechargeOffsetX = DeliveryTileHalfSize + GarageTerminal.RechargePadWidth * 0.5f;
     private const float DeliveryRechargeOffsetZ = DeliveryTileHalfSize + GarageTerminal.RechargePadLength * 0.5f;
     private const float LocationSaveInterval = 5f;
+    private const float HousingMaintenanceCheckInterval = 60f;
     private const float TransportRestoreWait = 3f;
     private static readonly string[] DeliveryDirections = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+    private static float nextHousingMaintenanceCheck;
     private readonly NetworkList<InventorySlot> slots = new NetworkList<InventorySlot>(
         null,
         NetworkVariableReadPermission.Everyone,
@@ -141,8 +143,10 @@ public sealed class PlayerInventory : NetworkBehaviour
     private Vector3 renderedLoadRechargePosition;
     private Vector3 renderedUnloadRechargePosition;
     private float nextDeliveryVisualRetry;
+    private float nextHousingDoorCheck;
 
     private string playerId;
+    private string localPlayerId;
     private float nextLocationSave;
     private HostInventoryStore.SavedPlayerLocation lastSavedLocation;
     private HostInventoryStore.SavedPlayerLocation pendingLocation;
@@ -155,6 +159,7 @@ public sealed class PlayerInventory : NetworkBehaviour
     public NetworkList<InventorySlot> Slots => slots;
     public bool IsReady => inventoryReady.Value;
     internal string AuthenticatedPlayerId => playerId;
+    internal string LocalPlayerId => localPlayerId;
     internal bool IsLocationRestorePending => locationRestorePending;
     public bool IsSurveyingToolActive => surveyingToolActive.Value;
     public int Credits => credits.Value;
@@ -200,6 +205,7 @@ public sealed class PlayerInventory : NetworkBehaviour
             return;
         }
 
+        localPlayerId = authenticatedPlayerId;
         RegisterPlayerServerRpc(new FixedString64Bytes(authenticatedPlayerId));
     }
 
@@ -212,6 +218,8 @@ public sealed class PlayerInventory : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        localPlayerId = null;
+        if (IsServer && IsReady) UpdateHousingDoors(true);
         if (IsServer && inventoryReady.Value && !savedBeforeTransportShutdown)
             SaveCurrentLocation(true);
         if (IsServer && ScheduledShuttle.Instance != null)
@@ -278,6 +286,79 @@ public sealed class PlayerInventory : NetworkBehaviour
     {
         if (IsOwner && IsSpawned && IsReady && garage != null && garage.IsSpawned)
             RequestPadShipsServerRpc(garage.NetworkObjectId, padIndex, 2, shipId);
+    }
+
+    public void RequestHousingDeed(int size)
+    {
+        if (IsOwner && IsSpawned && IsReady) RequestHousingDeedServerRpc(size);
+    }
+
+    public void RequestPlaceHousingDeed(int slotIndex, Vector3 position)
+    {
+        if (IsOwner && IsSpawned && IsReady) RequestPlaceHousingDeedServerRpc(slotIndex, position);
+    }
+
+    public void RequestDepositHousingCredits(string structureId, int amount)
+    {
+        if (IsOwner && IsSpawned && IsReady && !string.IsNullOrWhiteSpace(structureId)
+            && System.Text.Encoding.UTF8.GetByteCount(structureId) <= 61)
+            RequestDepositHousingCreditsServerRpc(new FixedString64Bytes(structureId), amount);
+    }
+
+    public void RequestWithdrawHousingCredits(string structureId, int amount)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
+            RequestWithdrawHousingCreditsServerRpc(new FixedString64Bytes(structureId), amount);
+    }
+
+    public void RequestRotateHousing(string structureId)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
+            RequestUpdateHousingServerRpc(new FixedString64Bytes(structureId), default, true);
+    }
+
+    public void RequestRenameHousing(string structureId, string name)
+    {
+        if (!IsOwner || !IsSpawned || !IsReady || !IsValidHousingId(structureId)) return;
+        if (string.IsNullOrWhiteSpace(name) || System.Text.Encoding.UTF8.GetByteCount(name.Trim()) > 61)
+        {
+            SetLocalStatus("Enter a house name of up to 61 UTF-8 bytes.");
+            return;
+        }
+        RequestUpdateHousingServerRpc(new FixedString64Bytes(structureId), new FixedString64Bytes(name.Trim()), false);
+    }
+
+    public void RequestRemoveHousing(string structureId)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
+            RequestRemoveHousingServerRpc(new FixedString64Bytes(structureId));
+    }
+
+    public void RequestBuildHousingMedicalTerminal(string structureId, int tileIndex)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId)
+            && tileIndex >= 0 && tileIndex < HousingStructure.FloorGridSize * HousingStructure.FloorGridSize)
+            RequestBuildHousingMedicalTerminalServerRpc(new FixedString64Bytes(structureId), tileIndex);
+    }
+
+    public void RequestHousingFloorLock(string structureId, bool locked)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId))
+            RequestHousingFloorLockServerRpc(new FixedString64Bytes(structureId), locked);
+    }
+
+    public void RequestHousingWallLight(string structureId, int index, int brightness)
+    {
+        if (IsOwner && IsSpawned && IsReady && IsValidHousingId(structureId)
+            && index >= 0 && index < HousingStructure.WallLightCount
+            && brightness >= 0 && brightness <= HousingStructure.MaximumWallLightBrightness)
+            RequestHousingWallLightServerRpc(new FixedString64Bytes(structureId), index, brightness);
+    }
+
+    private static bool IsValidHousingId(string structureId)
+    {
+        return !string.IsNullOrWhiteSpace(structureId)
+            && System.Text.Encoding.UTF8.GetByteCount(structureId) <= 61;
     }
 
     public void RequestDeliveryMission()
@@ -516,6 +597,12 @@ public sealed class PlayerInventory : NetworkBehaviour
     private void Update()
     {
         if (!IsSpawned) return;
+        if (IsServer) RunHousingMaintenance();
+        if (IsServer && IsReady && Time.unscaledTime >= nextHousingDoorCheck)
+        {
+            nextHousingDoorCheck = Time.unscaledTime + 0.2f;
+            UpdateHousingDoors(false);
+        }
         if (IsOwner) UpdateDeliveryTiles();
         if (IsServer && inventoryReady.Value && Time.unscaledTime >= nextLocationSave)
         {
@@ -588,6 +675,63 @@ public sealed class PlayerInventory : NetworkBehaviour
             TryLoadDelivery(barge);
         else
             TryUnloadDelivery(barge);
+    }
+
+    private void RunHousingMaintenance()
+    {
+        if (Time.unscaledTime < nextHousingMaintenanceCheck) return;
+        nextHousingMaintenanceCheck = Time.unscaledTime + HousingMaintenanceCheckInterval;
+
+        try
+        {
+            HostInventoryStore.ProcessHousingMaintenance(
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                out List<HostInventoryStore.SavedHousingStructure> changedStructures,
+                out List<string> destroyedIds);
+            foreach (HostInventoryStore.SavedHousingStructure structure in changedStructures)
+                SyncHousingStructure(structure);
+            foreach (string structureId in destroyedIds)
+                DestroyHousingStructureClientRpc(ToNetworkHousingStructureId(structureId));
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    private static FixedString64Bytes ToNetworkHousingStructureId(string structureId)
+    {
+        if (string.IsNullOrWhiteSpace(structureId)
+            || System.Text.Encoding.UTF8.GetByteCount(structureId) > 61)
+            throw new InvalidDataException("A housing structure ID cannot be synchronized.");
+        return new FixedString64Bytes(structureId);
+    }
+
+    private void SynchronizeHousingSnapshotToOwner()
+    {
+        try
+        {
+            HostInventoryStore.ProcessHousingMaintenance(
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                out List<HostInventoryStore.SavedHousingStructure> changedHousing,
+                out List<string> destroyedHousing);
+            foreach (HostInventoryStore.SavedHousingStructure structure in changedHousing)
+                SyncHousingStructure(structure);
+            foreach (string structureId in destroyedHousing)
+                DestroyHousingStructureClientRpc(ToNetworkHousingStructureId(structureId));
+
+            ClientRpcParams housingSnapshotTarget = new ClientRpcParams
+            {
+                Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } }
+            };
+            foreach (HostInventoryStore.SavedHousingStructure structure in HostInventoryStore.LoadHousingStructures())
+                SyncHousingStructure(structure, housingSnapshotTarget);
+            nextHousingMaintenanceCheck = Time.unscaledTime + HousingMaintenanceCheckInterval;
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
     }
 
     private static bool IsOnDeliveryTile(Vector3 position, Vector3 center)
@@ -918,6 +1062,443 @@ public sealed class PlayerInventory : NetworkBehaviour
         PlayerInteraction interaction = GetComponent<PlayerInteraction>();
         if (interaction != null) interaction.ReceivePadShips(garageId, padIndex, ids, success);
         else Debug.LogError("Cannot display stored starships: player interaction is missing.", this);
+    }
+
+    [ServerRpc]
+    private void RequestHousingDeedServerRpc(int size, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (size < 0 || size > 2)
+        {
+            Debug.LogError($"Invalid housing size request: {size}.", this);
+            ShowOwnerStatus("That housing deed is unavailable.");
+            return;
+        }
+
+        HousingTerminal terminal = null;
+        foreach (HousingTerminal candidate in FindObjectsByType<HousingTerminal>())
+        {
+            if (candidate.isActiveAndEnabled && candidate.IsWithinRange(transform.position))
+            {
+                terminal = candidate;
+                break;
+            }
+        }
+        if (terminal == null)
+        {
+            ShowOwnerStatus("Move closer to a Housing Terminal.");
+            return;
+        }
+
+        List<HostInventoryStore.SavedItem> updatedItems = CreateSavedItems();
+        string deedId = HousingTerminal.GetDeedId(size);
+        string deedName = $"{HousingTerminal.GetSizeName(size)} House Deed";
+        if (!TryAddItem(updatedItems, deedId, deedName, 1))
+        {
+            ShowOwnerStatus("Your inventory is full.");
+            return;
+        }
+
+        try
+        {
+            if (!HostInventoryStore.TryPurchaseHousingDeed(playerId, HousingTerminal.GetDeedPrice(size),
+                updatedItems, out int balance))
+            {
+                ShowOwnerStatus($"Not enough credits. This deed costs {HousingTerminal.GetDeedPrice(size)}.");
+                return;
+            }
+            credits.Value = balance;
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); return; }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); return; }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); return; }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); return; }
+
+        ApplySavedItems(updatedItems);
+        ShowOwnerStatus($"{deedName} purchased. Use it from your inventory to place your house.");
+    }
+
+    [ServerRpc]
+    private void RequestPlaceHousingDeedServerRpc(int slotIndex, Vector3 requestedPosition,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (slotIndex < 0 || slotIndex >= slots.Count)
+        {
+            ShowOwnerStatus("That housing deed is no longer in your inventory.");
+            return;
+        }
+
+        InventorySlot selectedItem = slots[slotIndex];
+        if (!HousingTerminal.TryGetSizeForDeedId(selectedItem.ItemId.ToString(), out int size))
+        {
+            ShowOwnerStatus("That inventory item is not a housing deed.");
+            return;
+        }
+        if (!HousingStructure.TryGetPlacementPosition(requestedPosition, size, transform,
+            out Vector3 placementPosition))
+        {
+            ShowOwnerStatus("Choose clear, level ground within 25 meters.");
+            return;
+        }
+
+        HostInventoryStore.SavedHousingStructure structure = new HostInventoryStore.SavedHousingStructure
+        {
+            structureId = Guid.NewGuid().ToString("N"),
+            ownerPlayerId = playerId,
+            ownerName = GetComponent<PlayerIdentity>() != null
+                ? GetComponent<PlayerIdentity>().PlayerName.Value.ToString() : "Player",
+            houseName = $"{HousingTerminal.GetSizeName(size)} House",
+            size = size,
+            x = placementPosition.x,
+            y = placementPosition.y,
+            z = placementPosition.z,
+            credits = 0,
+            damagePercent = 0f,
+            lastMaintenanceUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+        List<HostInventoryStore.SavedItem> updatedItems = CreateSavedItems();
+        try
+        {
+            HostInventoryStore.TryPlaceHousingStructure(playerId, updatedItems, slotIndex, structure);
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); return; }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); return; }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); return; }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); return; }
+
+        ApplySavedItems(updatedItems);
+        SyncHousingStructure(structure);
+        ShowOwnerStatus($"{HousingTerminal.GetSizeName(size)} house placed. Add credits to its account for maintenance.");
+    }
+
+    [ServerRpc]
+    private void RequestDepositHousingCreditsServerRpc(
+        FixedString64Bytes requestedStructureId, int amount, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (amount <= 0)
+        {
+            ShowOwnerStatus("Enter a positive amount of credits to deposit.");
+            return;
+        }
+
+        string structureId = requestedStructureId.ToString();
+        HousingStructure structure = HousingStructure.GetById(structureId);
+        if (structure == null || !structure.IsWithinRange(transform.position))
+        {
+            ShowOwnerStatus("Move closer to your house to manage its account.");
+            return;
+        }
+
+        try
+        {
+            if (!HostInventoryStore.TryDepositHousingCredits(playerId, structureId, amount,
+                out int balance, out HostInventoryStore.SavedHousingStructure updatedStructure))
+            {
+                ShowOwnerStatus("Only the owner can fund this house, and your wallet must cover the deposit.");
+                return;
+            }
+
+            credits.Value = balance;
+            SyncHousingStructure(updatedStructure);
+            ShowOwnerStatus($"Deposited {amount} credits. Wallet balance: {balance}.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    private HousingStructure GetManageableHousing(string structureId)
+    {
+        HousingStructure structure = HousingStructure.GetById(structureId);
+        if (structure == null || !structure.IsWithinRange(transform.position))
+        {
+            ShowOwnerStatus("Move closer to the house.");
+            return null;
+        }
+        if (structure.OwnerPlayerId != playerId)
+        {
+            ShowOwnerStatus("Only the owner can manage this house.");
+            return null;
+        }
+        return structure;
+    }
+
+    [ServerRpc]
+    private void RequestHousingFloorLockServerRpc(FixedString64Bytes requestedStructureId, bool locked,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        HousingStructure structure = GetManageableHousing(structureId);
+        if (structure == null) return;
+        if (structure.Size != 0 || !structure.ContainsPlayer(transform.position))
+        {
+            ShowOwnerStatus("Enter your small house to lock or unlock its floor tiles.");
+            return;
+        }
+        try
+        {
+            if (!HostInventoryStore.TrySetHousingFloorLocked(playerId, structureId, locked, out var updated))
+            {
+                ShowOwnerStatus("That house is no longer available.");
+                return;
+            }
+            SyncHousingStructure(updated);
+            ShowOwnerStatus(locked ? "Floor tiles locked." : "Floor tiles unlocked.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    [ServerRpc]
+    private void RequestHousingWallLightServerRpc(FixedString64Bytes requestedStructureId, int index,
+        int brightness, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (index < 0 || index >= HousingStructure.WallLightCount
+            || brightness < 0 || brightness > HousingStructure.MaximumWallLightBrightness)
+        {
+            ShowOwnerStatus("Invalid wall light brightness.");
+            return;
+        }
+        string structureId = requestedStructureId.ToString();
+        HousingStructure structure = HousingStructure.GetById(structureId);
+        if (structure == null || !structure.ContainsPlayer(transform.position))
+        {
+            ShowOwnerStatus("Enter the house to adjust its wall lights.");
+            return;
+        }
+        try
+        {
+            if (!HostInventoryStore.TrySetHousingWallLight(structureId, index, brightness, out var updated))
+            {
+                ShowOwnerStatus("That house is no longer available.");
+                return;
+            }
+            SyncHousingStructure(updated);
+            ShowOwnerStatus($"Wall light brightness: {brightness} / {HousingStructure.MaximumWallLightBrightness}.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    [ServerRpc]
+    private void RequestBuildHousingMedicalTerminalServerRpc(FixedString64Bytes requestedStructureId,
+        int tileIndex, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        HousingStructure structure = GetManageableHousing(structureId);
+        if (structure == null) return;
+        if (!structure.ContainsPlayer(transform.position))
+        {
+            ShowOwnerStatus("Enter the house to build on its floor.");
+            return;
+        }
+        if (structure.FloorTilesLocked)
+        {
+            ShowOwnerStatus("Unlock the floor tiles before building.");
+            return;
+        }
+        if (!structure.CanBuildMedicalTerminal(tileIndex))
+        {
+            ShowOwnerStatus("That floor tile is occupied or obstructed.");
+            return;
+        }
+        try
+        {
+            if (!HostInventoryStore.TryBuildHousingMedicalTerminal(playerId, structureId, tileIndex,
+                out int balance, out HostInventoryStore.SavedHousingStructure updatedStructure))
+            {
+                ShowOwnerStatus("Unable to build: the tile may be occupied or you need 1,000 credits.");
+                return;
+            }
+            credits.Value = balance;
+            SyncHousingStructure(updatedStructure);
+            ShowOwnerStatus($"MT-01 Medical Terminal built. Wallet balance: {balance}.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    [ServerRpc]
+    private void RequestWithdrawHousingCreditsServerRpc(
+        FixedString64Bytes requestedStructureId, int amount, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        if (amount <= 0) { ShowOwnerStatus("Enter a positive amount to withdraw."); return; }
+        string structureId = requestedStructureId.ToString();
+        if (GetManageableHousing(structureId) == null) return;
+        try
+        {
+            if (!HostInventoryStore.TryWithdrawHousingCredits(playerId, structureId, amount,
+                out int balance, out HostInventoryStore.SavedHousingStructure updatedStructure))
+            {
+                ShowOwnerStatus("The house does not have enough maintenance credits.");
+                return;
+            }
+            credits.Value = balance;
+            SyncHousingStructure(updatedStructure);
+            ShowOwnerStatus($"Withdrew {amount} credits. Wallet balance: {balance}.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    [ServerRpc]
+    private void RequestUpdateHousingServerRpc(FixedString64Bytes requestedStructureId,
+        FixedString64Bytes requestedName, bool rotate, ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        HousingStructure structure = GetManageableHousing(structureId);
+        if (structure == null) return;
+        int rotation = rotate ? (structure.RotationQuarterTurns + 1) % 4 : structure.RotationQuarterTurns;
+        string name = rotate ? structure.HouseName : requestedName.ToString().Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            ShowOwnerStatus("Enter a house name.");
+            return;
+        }
+        if (rotate && !structure.CanRotate(rotation, transform))
+        {
+            ShowOwnerStatus("The house cannot rotate: the new space is obstructed.");
+            return;
+        }
+        try
+        {
+            if (!HostInventoryStore.TryUpdateHousing(playerId, structureId, name, rotation,
+                out HostInventoryStore.SavedHousingStructure updatedStructure))
+            {
+                ShowOwnerStatus("That house is no longer available.");
+                return;
+            }
+            SyncHousingStructure(updatedStructure);
+            ShowOwnerStatus(rotate ? "House rotated 90 degrees." : "House renamed.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    [ServerRpc]
+    private void RequestRemoveHousingServerRpc(FixedString64Bytes requestedStructureId,
+        ServerRpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId || !IsReady) return;
+        string structureId = requestedStructureId.ToString();
+        HousingStructure structure = GetManageableHousing(structureId);
+        if (structure == null) return;
+        List<HostInventoryStore.SavedItem> items = CreateSavedItems();
+        string deedId = HousingTerminal.GetDeedId(structure.Size);
+        if (!TryAddItem(items, deedId, $"{HousingTerminal.GetSizeName(structure.Size)} House Deed", 1))
+        {
+            ShowOwnerStatus("Free an inventory slot before removing the house.");
+            return;
+        }
+        try
+        {
+            if (!HostInventoryStore.TryRemoveHousing(playerId, structureId, items, out int balance))
+            {
+                ShowOwnerStatus("That house is no longer available.");
+                return;
+            }
+            credits.Value = balance;
+            ApplySavedItems(items);
+            DestroyHousingStructureClientRpc(requestedStructureId);
+            ShowOwnerStatus("House removed. Its deed and maintenance balance were returned.");
+        }
+        catch (IOException exception) { ReportHousingSaveError(exception.Message); }
+        catch (UnauthorizedAccessException exception) { ReportHousingSaveError(exception.Message); }
+        catch (InvalidDataException exception) { ReportHousingSaveError(exception.Message); }
+        catch (ArgumentException exception) { ReportHousingSaveError(exception.Message); }
+    }
+
+    private void SyncHousingStructure(HostInventoryStore.SavedHousingStructure structure,
+        ClientRpcParams clientRpcParams = default)
+    {
+        HousingStructure existing = HousingStructure.GetById(structure.structureId);
+        string ownerName = structure.ownerName ?? string.Empty;
+        string houseName = structure.houseName ?? string.Empty;
+        if (System.Text.Encoding.UTF8.GetByteCount(ownerName) > 61
+            || System.Text.Encoding.UTF8.GetByteCount(houseName) > 61
+            || structure.rotationQuarterTurns < 0 || structure.rotationQuarterTurns > 3)
+            throw new InvalidDataException("A housing name or rotation cannot be synchronized.");
+        SyncHousingStructureClientRpc(ToNetworkHousingStructureId(structure.structureId),
+            new FixedString64Bytes(structure.ownerPlayerId), new FixedString64Bytes(ownerName),
+            new FixedString64Bytes(houseName), structure.size, new Vector3(structure.x, structure.y, structure.z),
+            structure.rotationQuarterTurns, structure.credits, structure.damagePercent,
+            existing != null && existing.IsDoorOpen, structure.medicalTerminalTiles, structure.floorTilesLocked,
+            HostInventoryStore.GetHousingLightBrightness(structure), clientRpcParams);
+        if (existing != null && existing.OwnerInside)
+            SetHousingOccupiedClientRpc(ToNetworkHousingStructureId(structure.structureId), true, clientRpcParams);
+    }
+
+    [ClientRpc]
+    private void SyncHousingStructureClientRpc(FixedString64Bytes structureId, FixedString64Bytes ownerPlayerId,
+        FixedString64Bytes ownerName, FixedString64Bytes houseName, int size, Vector3 position,
+        int rotationQuarterTurns, int houseCredits, float damagePercent, bool doorOpen, ulong medicalTerminalTiles,
+        bool floorTilesLocked, int[] wallLightBrightness,
+        ClientRpcParams clientRpcParams = default)
+    {
+        HousingStructure structure = HousingStructure.CreateOrUpdate(structureId.ToString(), ownerPlayerId.ToString(),
+            ownerName.ToString(), houseName.ToString(), size, position, rotationQuarterTurns,
+            houseCredits, damagePercent, doorOpen);
+        structure.SetMedicalTerminalTiles(medicalTerminalTiles);
+        structure.SetInteriorSettings(floorTilesLocked, wallLightBrightness);
+    }
+
+    [ClientRpc]
+    private void SetHousingOccupiedClientRpc(FixedString64Bytes structureId, bool occupied,
+        ClientRpcParams clientRpcParams = default)
+    {
+        HousingStructure structure = HousingStructure.GetById(structureId.ToString());
+        if (structure != null) structure.SetOwnerInside(occupied);
+    }
+
+    private void UpdateHousingDoors(bool close)
+    {
+        foreach (HousingStructure structure in FindObjectsByType<HousingStructure>())
+        {
+            if (structure.OwnerPlayerId != playerId) continue;
+            bool occupied = !close && structure.ContainsPlayer(transform.position);
+            if (occupied != structure.OwnerInside)
+            {
+                structure.SetOwnerInside(occupied);
+                SetHousingOccupiedClientRpc(ToNetworkHousingStructureId(structure.StructureId), occupied);
+            }
+            bool open = !close && structure.IsNearDoor(transform.position);
+            if (open == structure.IsDoorOpen) continue;
+            structure.SetDoorOpen(open, true);
+            SetHousingDoorClientRpc(ToNetworkHousingStructureId(structure.StructureId), open);
+        }
+    }
+
+    [ClientRpc]
+    private void SetHousingDoorClientRpc(FixedString64Bytes structureId, bool open)
+    {
+        HousingStructure structure = HousingStructure.GetById(structureId.ToString());
+        if (structure != null) structure.SetDoorOpen(open, true);
+    }
+
+    [ClientRpc]
+    private void DestroyHousingStructureClientRpc(
+        FixedString64Bytes structureId, ClientRpcParams clientRpcParams = default)
+    {
+        HousingStructure structure = HousingStructure.GetById(structureId.ToString());
+        if (structure != null) Destroy(structure.gameObject);
     }
 
     [ServerRpc]
@@ -1535,6 +2116,9 @@ public sealed class PlayerInventory : NetworkBehaviour
                     pickup.experimentPoints, pickup.conductivity, pickup.energyUsed, pickup.potentialEnergy,
                     pickup.coldResistance, pickup.decayResistance, pickup.entangleResistance);
             }
+
+            SynchronizeHousingSnapshotToOwner();
+
             if (location == null)
             {
                 nextLocationSave = Time.unscaledTime + LocationSaveInterval;
@@ -1858,6 +2442,11 @@ public sealed class PlayerInventory : NetworkBehaviour
         if (slotIndex < 0 || slotIndex >= slots.Count) return;
 
         InventorySlot selectedItem = slots[slotIndex];
+        if (HousingTerminal.TryGetSizeForDeedId(selectedItem.ItemId.ToString(), out _))
+        {
+            ShowStatusClientRpc(new FixedString128Bytes("Select Place on a housing deed to choose a site."));
+            return;
+        }
         if (selectedItem.ItemId.ToString() == "surveying_tool")
         {
             surveyingToolActive.Value = !surveyingToolActive.Value;
@@ -1895,6 +2484,11 @@ public sealed class PlayerInventory : NetworkBehaviour
 
         InventorySlot selectedItem = slots[slotIndex];
         if (selectedItem.Count <= 0) return;
+        if (HousingTerminal.TryGetSizeForDeedId(selectedItem.ItemId.ToString(), out _))
+        {
+            ShowStatusClientRpc(new FixedString128Bytes("Housing deeds must be placed, not dropped."));
+            return;
+        }
         if (IsShuttleTicket(selectedItem.ItemId.ToString()))
         {
             ShowStatusClientRpc(new FixedString128Bytes("Shuttle tickets cannot be dropped."));
@@ -2287,6 +2881,12 @@ public sealed class PlayerInventory : NetworkBehaviour
     {
         Debug.LogError($"Could not save host inventory for player {playerId}: {details}", this);
         ShowStatusClientRpc(new FixedString128Bytes("Inventory could not be saved. Check the host log."));
+    }
+
+    private void ReportHousingSaveError(string details)
+    {
+        Debug.LogError($"Could not update housing for player {playerId}: {details}", this);
+        ShowOwnerStatus("Housing data could not be saved. Check the host log.");
     }
 
     private void SetLocalStatus(string message)

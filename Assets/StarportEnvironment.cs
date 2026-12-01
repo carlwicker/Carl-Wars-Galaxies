@@ -144,7 +144,7 @@ public sealed class StarportEnvironment : MonoBehaviour
         text.fontSize = 32;
         text.alignment = TextAlignmentOptions.Center;
         text.rectTransform.sizeDelta = new Vector2(20, 3);
-        text.text = "Ship Storage";
+        text.text = "Starship Storage Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
         return true;

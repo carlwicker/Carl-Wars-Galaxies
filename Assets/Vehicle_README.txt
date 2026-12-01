@@ -26,7 +26,7 @@ blocked. A newly spawned ship receives clearance for its pad, whose corner
 lights flash yellow while it remains landed. A starship's rechargeable cubes
 charge only while it is stationary, landed and fits within its own currently
 authorized starport pad.
-Each pad has a Ship Storage terminal with a light cube and nameplate above it.
+Each pad has a Starship Storage Terminal with a light cube and nameplate above it.
 To store your landed, unoccupied starship, switch off its power, headlights,
 and navigation lights, then select and click the terminal within the action circle. Newly
 spawned starships belong to the spawning player; the first player to store an
@@ -96,7 +96,7 @@ Choose Rechargeable at the same machine for a rechargeable power cube.
 Blue 15 x 25 m vehicle recharge tiles are southeast of the starting area and at
 the starport. Delivery missions also provide 15 x 25 m recharge tiles; each has
 5 m clearance on every side of an aligned HM-77. Select and click the adjacent
-Vehicle Garage terminal to spawn a shared vehicle; clear the center of the tile
+Vehicle Garage Terminal to spawn a shared vehicle; clear the center of the tile
 first. New powered vehicles start with an engine cube and a
 fully charged rechargeable power cube in every power slot. The unpowered HM-77
 has no accessible engine or power slots and receives no cubes.

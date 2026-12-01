@@ -8,6 +8,37 @@ using Object = UnityEngine.Object;
 
 public class SelectionOutlineTests
 {
+    [UnityTest]
+    public IEnumerator OutlineFollowsSelectedRendererVisibility()
+    {
+        GameObject target = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        GameObject selection = new GameObject("Outline visibility test");
+        Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
+        Component outline = selection.AddComponent(outlineType);
+        try
+        {
+            MethodInfo setTarget = outlineType.GetMethod("SetTarget");
+            setTarget.Invoke(outline, new object[] { target.transform });
+            Renderer original = target.GetComponent<Renderer>();
+            Renderer border = target.transform.Find("Selection Outline").GetComponent<Renderer>();
+            Assert.That(border.enabled, Is.True);
+            original.enabled = false;
+            yield return null;
+            Assert.That(border.enabled, Is.False);
+            original.enabled = true;
+            yield return null;
+            Assert.That(border.enabled, Is.True);
+            setTarget.Invoke(outline, new object[] { null });
+            yield return null;
+            Assert.That(target.transform.Find("Selection Outline"), Is.Null);
+        }
+        finally
+        {
+            Object.Destroy(target);
+            Object.Destroy(selection);
+        }
+    }
+
     [Test]
     public void DroppedPickupRestoresWithoutTemplateAndReusesExistingReplica()
     {

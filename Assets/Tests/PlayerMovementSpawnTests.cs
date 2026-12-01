@@ -14,6 +14,828 @@ public class PlayerMovementSpawnTests
     private Component manager;
     private Scene testScene;
 
+    [Test]
+    public void NewPlayerStartsWithOneHundredThousandCredits()
+    {
+        Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        Type dataType = Type.GetType("HostInventoryStore+SaveData, Assembly-CSharp");
+        object data = JsonUtility.FromJson("{\"players\":[]}", dataType);
+        MethodInfo getOrCreate = store.GetMethod(
+            "GetOrCreatePlayer", BindingFlags.Static | BindingFlags.NonPublic);
+
+        object player = getOrCreate.Invoke(null, new[] { data, "new-player" });
+        FieldInfo credits = player.GetType().GetField("credits");
+        Assert.That(credits.GetValue(player), Is.EqualTo(100000));
+
+        credits.SetValue(player, 250);
+        object existingPlayer = getOrCreate.Invoke(null, new[] { data, "new-player" });
+        Assert.That(credits.GetValue(existingPlayer), Is.EqualTo(250));
+    }
+
+    [Test]
+    public void HousingManagementIsOwnerOnlyAndPersistsChangesAndRefunds()
+    {
+        Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        Type dataType = Type.GetType("HostInventoryStore+SaveData, Assembly-CSharp");
+        BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        MethodInfo update = store.GetMethod("UpdateHousing", flags);
+        MethodInfo withdraw = store.GetMethod("WithdrawHousingCredits", flags);
+        MethodInfo remove = store.GetMethod("RemoveHousing", flags);
+        object data = JsonUtility.FromJson(
+            "{\"players\":[{\"playerId\":\"owner\",\"credits\":50,\"items\":[{\"itemId\":\"house_deed\",\"count\":1}]}],"
+            + "\"housingStructures\":[{\"structureId\":\"house\",\"ownerPlayerId\":\"owner\","
+            + "\"ownerName\":\"Karl Amo\",\"size\":0,\"credits\":300}]}", dataType);
+
+        object[] unauthorizedUpdate = { data, "visitor", "house", "Renamed", 1, null };
+        Assert.That(update.Invoke(null, unauthorizedUpdate), Is.False);
+        object[] updateArgs = { data, "owner", "house", "Renamed", 1, null };
+        Assert.That(update.Invoke(null, updateArgs), Is.True);
+
+        object[] unauthorizedWithdrawal = { data, "visitor", "house", 100, 0, null };
+        Assert.That(withdraw.Invoke(null, unauthorizedWithdrawal), Is.False);
+        object[] excessiveWithdrawal = { data, "owner", "house", 301, 0, null };
+        Assert.That(withdraw.Invoke(null, excessiveWithdrawal), Is.False);
+        object[] withdrawal = { data, "owner", "house", 100, 0, null };
+        Assert.That(withdraw.Invoke(null, withdrawal), Is.True);
+        Assert.That(withdrawal[4], Is.EqualTo(150));
+
+        object loaded = JsonUtility.FromJson(JsonUtility.ToJson(data), dataType);
+        IList houses = (IList)dataType.GetField("housingStructures").GetValue(loaded);
+        object house = houses[0];
+        Assert.That(house.GetType().GetField("houseName").GetValue(house), Is.EqualTo("Renamed"));
+        Assert.That(house.GetType().GetField("ownerName").GetValue(house), Is.EqualTo("Karl Amo"));
+        Assert.That(house.GetType().GetField("rotationQuarterTurns").GetValue(house), Is.EqualTo(1));
+        Assert.That(house.GetType().GetField("credits").GetValue(house), Is.EqualTo(200));
+
+        IList players = (IList)dataType.GetField("players").GetValue(loaded);
+        object items = players[0].GetType().GetField("items").GetValue(players[0]);
+        object[] unauthorizedRemoval = { loaded, "visitor", "house", items, 0 };
+        Assert.That(remove.Invoke(null, unauthorizedRemoval), Is.False);
+        Assert.That(houses.Count, Is.EqualTo(1));
+        object[] removal = { loaded, "owner", "house", items, 0 };
+        Assert.That(remove.Invoke(null, removal), Is.True);
+        Assert.That(removal[4], Is.EqualTo(350));
+        Assert.That(houses.Count, Is.Zero);
+        object finalData = JsonUtility.FromJson(JsonUtility.ToJson(loaded), dataType);
+        IList finalPlayers = (IList)dataType.GetField("players").GetValue(finalData);
+        object finalPlayer = finalPlayers[0];
+        Assert.That(finalPlayer.GetType().GetField("credits").GetValue(finalPlayer), Is.EqualTo(350));
+        Assert.That(((IList)finalPlayer.GetType().GetField("items").GetValue(finalPlayer)).Count, Is.EqualTo(1));
+        Assert.That(((IList)dataType.GetField("housingStructures").GetValue(finalData)).Count, Is.Zero);
+    }
+
+    [Test]
+    public void MedicalTerminalPurchaseIsOwnerOnlyAtomicAndPersistsAllTileBits()
+    {
+        Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        Type dataType = Type.GetType("HostInventoryStore+SaveData, Assembly-CSharp");
+        MethodInfo build = store.GetMethod("BuildHousingMedicalTerminal",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        object data = JsonUtility.FromJson(
+            "{\"players\":[{\"playerId\":\"owner\",\"credits\":2000}],"
+            + "\"housingStructures\":[{\"structureId\":\"house\",\"ownerPlayerId\":\"owner\",\"size\":0}]}",
+            dataType);
+
+        object[] visitor = { data, "visitor", "house", 0, 0, null };
+        Assert.That(build.Invoke(null, visitor), Is.False);
+        object[] first = { data, "owner", "house", 0, 0, null };
+        Assert.That(build.Invoke(null, first), Is.True);
+        Assert.That(first[4], Is.EqualTo(1000));
+        object[] duplicate = { data, "owner", "house", 0, 0, null };
+        Assert.That(build.Invoke(null, duplicate), Is.False);
+        object[] last = { data, "owner", "house", 63, 0, null };
+        Assert.That(build.Invoke(null, last), Is.True);
+        Assert.That(last[4], Is.EqualTo(0));
+        object[] insufficient = { data, "owner", "house", 1, 0, null };
+        Assert.That(build.Invoke(null, insufficient), Is.False);
+        object loaded = JsonUtility.FromJson(JsonUtility.ToJson(data), dataType);
+        IList houses = (IList)dataType.GetField("housingStructures").GetValue(loaded);
+        Assert.That(houses[0].GetType().GetField("medicalTerminalTiles").GetValue(houses[0]),
+            Is.EqualTo((1UL << 63) | 1UL));
+        IList players = (IList)dataType.GetField("players").GetValue(loaded);
+        Assert.That(players[0].GetType().GetField("credits").GetValue(players[0]), Is.EqualTo(0));
+    }
+
+    [Test]
+    public void HousingInteriorSettingsPreserveLegacyDefaultsAndPersistIndependently()
+    {
+        Type store = Type.GetType("HostInventoryStore, Assembly-CSharp");
+        Type dataType = Type.GetType("HostInventoryStore+SaveData, Assembly-CSharp");
+        BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        MethodInfo setLock = store.GetMethod("SetHousingFloorLocked", flags);
+        MethodInfo setLight = store.GetMethod("SetHousingWallLight", flags);
+        MethodInfo build = store.GetMethod("BuildHousingMedicalTerminal", flags);
+        MethodInfo clone = store.GetMethod("CloneHousingStructure", flags);
+        object data = JsonUtility.FromJson(
+            "{\"players\":[{\"playerId\":\"owner\",\"credits\":2000}],"
+            + "\"housingStructures\":[{\"structureId\":\"house\",\"ownerPlayerId\":\"owner\",\"size\":0}]}",
+            dataType);
+        IList houses = (IList)dataType.GetField("housingStructures").GetValue(data);
+        object legacyClone = clone.Invoke(null, new[] { houses[0] });
+        Assert.That(legacyClone.GetType().GetField("wallLightBrightness").GetValue(legacyClone),
+            Is.EqualTo(new[] { 1, 1, 1, 1 }));
+
+        object[] visitorLock = { data, "visitor", "house", true, null };
+        Assert.That(setLock.Invoke(null, visitorLock), Is.False);
+        object[] ownerLock = { data, "owner", "house", true, null };
+        Assert.That(setLock.Invoke(null, ownerLock), Is.True);
+        object[] lockedBuild = { data, "owner", "house", 0, 0, null };
+        Assert.That(build.Invoke(null, lockedBuild), Is.False);
+        object[] light = { data, "house", 2, 8, null };
+        Assert.That(setLight.Invoke(null, light), Is.True);
+        object[] off = { data, "house", 0, 0, null };
+        Assert.That(setLight.Invoke(null, off), Is.True);
+
+        object loaded = JsonUtility.FromJson(JsonUtility.ToJson(data), dataType);
+        IList loadedHouses = (IList)dataType.GetField("housingStructures").GetValue(loaded);
+        object saved = clone.Invoke(null, new[] { loadedHouses[0] });
+        Assert.That(saved.GetType().GetField("floorTilesLocked").GetValue(saved), Is.True);
+        Assert.That(saved.GetType().GetField("wallLightBrightness").GetValue(saved), Is.EqualTo(new[] { 0, 1, 8, 1 }));
+        object[] unlock = { loaded, "owner", "house", false, null };
+        Assert.That(setLock.Invoke(null, unlock), Is.True);
+        object[] unlockedBuild = { loaded, "owner", "house", 0, 0, null };
+        Assert.That(build.Invoke(null, unlockedBuild), Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator HouseLockBlocksFloorSelectionAndWallLightsRemainClickableThroughCutaway()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        Type interactionType = Type.GetType("PlayerInteraction, Assembly-CSharp");
+        Vector3 position = new Vector3(10000f, 1000f, 10000f);
+        Component house = (Component)housingType.GetMethod("CreateOrUpdate").Invoke(null, new object[]
+        {
+            "interior-settings-test", "owner", "Owner", "Home", 0, position, 0, 0, 0f, false
+        });
+        GameObject playerObject = new GameObject("Interior visitor");
+        Component interaction = playerObject.AddComponent(interactionType);
+        GameObject cameraObject = new GameObject("Interior camera", typeof(Camera));
+        Camera camera = cameraObject.GetComponent<Camera>();
+        try
+        {
+            playerObject.transform.position = position + Vector3.up * 1.4f;
+            MethodInfo ownedInterior = housingType.GetMethod("FindOwnedInterior");
+            Assert.That(ownedInterior.Invoke(null, new object[] { "owner", playerObject.transform.position }), Is.EqualTo(house));
+            Assert.That(ownedInterior.Invoke(null, new object[] { "visitor", playerObject.transform.position }), Is.Null);
+            Assert.That(ownedInterior.Invoke(null, new object[] { "owner", position + Vector3.right * 20f }), Is.Null);
+            camera.transform.position = position + Vector3.up * 15f;
+            camera.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            camera.orthographic = true;
+            camera.orthographicSize = 5f;
+            interactionType.GetField("mainCamera", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(interaction, camera);
+            house.transform.Find("Roof").GetComponent<Renderer>().enabled = false;
+            MethodInfo settings = housingType.GetMethod("SetInteriorSettings");
+            settings.Invoke(house, new object[] { true, new[] { 0, 1, 5, 10 } });
+            Physics.SyncTransforms();
+            MethodInfo select = interactionType.GetMethod("SelectWorldTarget", BindingFlags.Instance | BindingFlags.NonPublic);
+            Transform tile = house.transform.Find("Floor tile 2,2");
+            select.Invoke(interaction, new object[] { (Vector2)camera.WorldToScreenPoint(tile.position), Vector2.zero });
+            Assert.That(interactionType.GetField("housingTileOpen", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(interaction), Is.False);
+            Assert.That(housingType.GetMethod("CanBuildMedicalTerminal").Invoke(house, new object[] { 9 }), Is.False);
+
+            for (int i = 0; i < 4; i++)
+            {
+                Transform cube = house.transform.Find($"Wall light cube {i + 1}");
+                Assert.That(cube, Is.Not.Null);
+                Assert.That(cube.GetComponent<Light>().intensity, Is.EqualTo(new[] { 0, 1, 5, 10 }[i]));
+                select.Invoke(interaction, new object[] { (Vector2)camera.WorldToScreenPoint(cube.position), Vector2.zero });
+                Assert.That(interactionType.GetField("selectedWallLight", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(interaction), Is.EqualTo(i));
+                Assert.That(interactionType.GetField("housingLightOpen", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(interaction), Is.True);
+            }
+            settings.Invoke(house, new object[] { false, new[] { 0, 1, 5, 10 } });
+            select.Invoke(interaction, new object[] { (Vector2)camera.WorldToScreenPoint(tile.position), Vector2.zero });
+            Assert.That(interactionType.GetField("housingTileOpen", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(interaction), Is.True);
+            house.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            Assert.That(house.transform.Find("Wall light cube 3").GetComponent<Light>().intensity, Is.EqualTo(5f));
+            yield return null;
+        }
+        finally
+        {
+            Object.Destroy(house.gameObject);
+            Object.Destroy(playerObject);
+            Object.Destroy(cameraObject);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator EveryHouseSizeHasFourDimWallLights()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        for (int size = 0; size < 3; size++)
+        {
+            Component house = (Component)housingType.GetMethod("CreateOrUpdate").Invoke(null, new object[]
+            {
+                $"light-size-test-{size}", "owner", "Owner", "Home", size,
+                new Vector3(10000f + size * 100f, 1000f, 10000f), 0, 0, 0f, false
+            });
+            try
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    Transform cube = house.transform.Find($"Wall light cube {i + 1}");
+                    Assert.That(cube, Is.Not.Null, $"Size {size} wall {i}");
+                    Assert.That(cube.GetComponent<Collider>().enabled, Is.True);
+                    Assert.That(cube.GetComponent<Light>().intensity, Is.EqualTo(1f));
+                }
+            }
+            finally
+            {
+                Object.Destroy(house.gameObject);
+            }
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator HousingInteriorSettingsSynchronizeThroughHostRpc()
+    {
+        Type services = Type.GetType("Unity.Services.Core.UnityServices, Unity.Services.Core");
+        var initialize = (System.Threading.Tasks.Task)services.GetMethod("InitializeAsync", Type.EmptyTypes)
+            .Invoke(null, null);
+        yield return new WaitUntil(() => initialize.IsCompleted);
+        Assert.That(initialize.IsFaulted, Is.False);
+        Type authType = Type.GetType("Unity.Services.Authentication.AuthenticationService, Unity.Services.Authentication");
+        object auth = authType.GetProperty("Instance").GetValue(null);
+        if ((bool)auth.GetType().GetProperty("IsSignedIn").GetValue(auth))
+            Assert.Ignore("The test requires an unsigned session.");
+
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type transportType = Type.GetType("Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        Type savedType = Type.GetType("HostInventoryStore+SavedHousingStructure, Assembly-CSharp");
+        Type rpcParamsType = Type.GetType("Unity.Netcode.ClientRpcParams, Unity.Netcode.Runtime");
+        GameObject managerObject = new GameObject("Interior synchronization host");
+        Component networkManager = managerObject.AddComponent(managerType);
+        object config = managerType.GetField("NetworkConfig").GetValue(networkManager);
+        if (config == null)
+        {
+            config = Activator.CreateInstance(managerType.GetField("NetworkConfig").FieldType);
+            managerType.GetField("NetworkConfig").SetValue(networkManager, config);
+        }
+        config.GetType().GetField("NetworkTransport").SetValue(config, managerObject.AddComponent(transportType));
+        config.GetType().GetField("EnableSceneManagement").SetValue(config, false);
+        GameObject playerObject = new GameObject("Interior synchronization player");
+        Component house = null;
+        try
+        {
+            Assert.That((bool)managerType.GetMethod("StartHost").Invoke(networkManager, null), Is.True);
+            Component networkObject = playerObject.AddComponent(networkObjectType);
+            networkObjectType.GetField("GlobalObjectIdHash", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(networkObject, 63421u);
+            Component inventory = playerObject.AddComponent(inventoryType);
+            LogAssert.Expect(LogType.Error, "Cannot load inventory because the player is not signed in.");
+            networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(networkObject, new object[] { 0UL, true });
+
+            object saved = Activator.CreateInstance(savedType);
+            savedType.GetField("structureId").SetValue(saved, "interior-rpc-test");
+            savedType.GetField("ownerPlayerId").SetValue(saved, "owner");
+            savedType.GetField("floorTilesLocked").SetValue(saved, true);
+            savedType.GetField("wallLightBrightness").SetValue(saved, new[] { 0, 3, 5, 10 });
+            inventoryType.GetMethod("SyncHousingStructure", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(inventory, new[] { saved, Activator.CreateInstance(rpcParamsType) });
+            yield return null;
+            house = (Component)housingType.GetMethod("GetById").Invoke(null, new object[] { "interior-rpc-test" });
+            Assert.That(house, Is.Not.Null);
+            Assert.That(housingType.GetProperty("FloorTilesLocked").GetValue(house), Is.True);
+            for (int i = 0; i < 4; i++)
+                Assert.That(house.transform.Find($"Wall light cube {i + 1}").GetComponent<Light>().intensity,
+                    Is.EqualTo(new[] { 0f, 3f, 5f, 10f }[i]));
+        }
+        finally
+        {
+            managerType.GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(networkManager, new object[] { false });
+            if (house != null) Object.Destroy(house.gameObject);
+            Object.Destroy(playerObject);
+            Object.Destroy(managerObject);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator SmallHouseTilesAreClickableThroughCutawayAndTerminalsFollowRotation()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        Type interactionType = Type.GetType("PlayerInteraction, Assembly-CSharp");
+        Vector3 position = new Vector3(10000f, 1000f, 10000f);
+        Component house = (Component)housingType.GetMethod("CreateOrUpdate").Invoke(null, new object[]
+        {
+            "floor-test", "owner", "Owner", "Home", 0, position, 0, 0, 0f, false
+        });
+        GameObject playerObject = new GameObject("Floor selection player");
+        Component interaction = playerObject.AddComponent(interactionType);
+        GameObject cameraObject = new GameObject("Floor selection camera", typeof(Camera));
+        GameObject obstacle = null;
+        Camera camera = cameraObject.GetComponent<Camera>();
+        try
+        {
+            playerObject.transform.position = position + Vector3.up * 1.4f;
+            cameraObject.transform.position = position + Vector3.up * 15f;
+            cameraObject.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            camera.orthographic = true;
+            camera.orthographicSize = 5f;
+            interactionType.GetField("mainCamera", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(interaction, camera);
+            house.transform.Find("Roof").GetComponent<Renderer>().enabled = false;
+            Physics.SyncTransforms();
+            MethodInfo select = interactionType.GetMethod("SelectWorldTarget", BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo selectedTile = interactionType.GetField("selectedHouseTile", BindingFlags.Instance | BindingFlags.NonPublic);
+            for (int i = 0; i < 64; i++)
+            {
+                Transform tile = house.transform.Find($"Floor tile {i % 8 + 1},{i / 8 + 1}");
+                Assert.That(tile, Is.Not.Null);
+                Vector3 screenPoint = camera.WorldToScreenPoint(tile.position);
+                select.Invoke(interaction, new object[] { (Vector2)screenPoint, Vector2.zero });
+                Assert.That(selectedTile.GetValue(interaction), Is.EqualTo(i), $"Tile {i} was not selectable.");
+            }
+            Assert.That((bool)interactionType.GetField("housingTileOpen", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(interaction), Is.True);
+
+            MethodInfo canBuild = housingType.GetMethod("CanBuildMedicalTerminal");
+            Assert.That(canBuild.Invoke(house, new object[] { 63 }), Is.True);
+            obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            obstacle.transform.position = house.transform.Find("Floor tile 8,8").position + Vector3.up * 0.5f;
+            Physics.SyncTransforms();
+            Assert.That(canBuild.Invoke(house, new object[] { 63 }), Is.False);
+            Object.DestroyImmediate(obstacle);
+            obstacle = null;
+            housingType.GetMethod("SetMedicalTerminalTiles").Invoke(house, new object[] { 1UL << 63 });
+            Assert.That(canBuild.Invoke(house, new object[] { 63 }), Is.False);
+            Transform terminal = house.transform.Find("MT-01 Medical Terminal 63");
+            Assert.That(terminal, Is.Not.Null);
+            Assert.That(terminal.Find("Glowing red screen"), Is.Not.Null);
+            Assert.That(terminal.Find("Medical terminal nameplate").GetComponent("TextMeshPro")
+                .GetType().GetProperty("text").GetValue(terminal.Find("Medical terminal nameplate").GetComponent("TextMeshPro")),
+                Is.EqualTo("MT-01 Medical Terminal"));
+            MethodInfo inRange = housingType.GetMethod("IsMedicalTerminalInRange");
+            Vector3 nearby = terminal.position + Vector3.up;
+            Assert.That(inRange.Invoke(null, new object[] { nearby }), Is.True);
+            Assert.That(inRange.Invoke(null, new object[] { position + Vector3.up }), Is.False);
+            house.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            Assert.That(inRange.Invoke(null, new object[] { terminal.position + Vector3.up }), Is.True);
+            yield return null;
+        }
+        finally
+        {
+            Object.Destroy(house.gameObject);
+            Object.Destroy(playerObject);
+            Object.Destroy(cameraObject);
+            if (obstacle != null) Object.Destroy(obstacle);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator MedicalTerminalRestoresNearbyPlayersHealthAndActionWithoutReviving()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type transportType = Type.GetType("Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        Type hamType = Type.GetType("PlayerHAM, Assembly-CSharp");
+        GameObject managerObject = new GameObject("Medical terminal test host");
+        Component networkManager = managerObject.AddComponent(managerType);
+        object config = managerType.GetField("NetworkConfig").GetValue(networkManager);
+        if (config == null)
+        {
+            config = Activator.CreateInstance(managerType.GetField("NetworkConfig").FieldType);
+            managerType.GetField("NetworkConfig").SetValue(networkManager, config);
+        }
+        config.GetType().GetField("NetworkTransport").SetValue(config, managerObject.AddComponent(transportType));
+        config.GetType().GetField("EnableSceneManagement").SetValue(config, false);
+        Vector3 position = new Vector3(10000f, 1000f, 10000f);
+        Component house = (Component)housingType.GetMethod("CreateOrUpdate").Invoke(null, new object[]
+        {
+            "healing-test", "someone-else", "Owner", "Home", 0, position, 0, 0, 0f, false
+        });
+        GameObject playerObject = new GameObject("Medical terminal visitor");
+        try
+        {
+            Assert.That((bool)managerType.GetMethod("StartHost").Invoke(networkManager, null), Is.True);
+            Component networkObject = playerObject.AddComponent(networkObjectType);
+            networkObjectType.GetField("GlobalObjectIdHash", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(networkObject, 54321u);
+            Component ham = playerObject.AddComponent(hamType);
+            networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(networkObject, new object[] { 0UL, true });
+            hamType.GetField("profileHamLoaded", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(ham, true);
+            MethodInfo damage = hamType.GetMethod("ApplyDamage");
+            damage.Invoke(ham, new object[] { 30f, 30f, 0f });
+            housingType.GetMethod("SetMedicalTerminalTiles").Invoke(house, new object[] { 1UL });
+            playerObject.transform.position = position + new Vector3(-3.5f, 1.4f, -2.5f);
+            yield return new WaitForSeconds(0.3f);
+            float health = (float)hamType.GetProperty("Health").GetValue(ham);
+            float action = (float)hamType.GetProperty("Action").GetValue(ham);
+            Assert.That(health, Is.GreaterThan(70.5f));
+            Assert.That(action, Is.GreaterThan(health));
+            Assert.That(hamType.GetProperty("Mind").GetValue(ham), Is.EqualTo(100f));
+            playerObject.transform.position = position + new Vector3(0f, 1.4f, 0f);
+            yield return new WaitForSeconds(0.2f);
+            Assert.That(hamType.GetProperty("Health").GetValue(ham), Is.EqualTo(health));
+            playerObject.transform.position = position + new Vector3(-3.5f, 1.4f, -2.5f);
+            damage.Invoke(ham, new object[] { 0f, 100f, 0f });
+            yield return new WaitForSeconds(0.2f);
+            Assert.That(hamType.GetProperty("Action").GetValue(ham), Is.EqualTo(0f));
+        }
+        finally
+        {
+            managerType.GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(networkManager, new object[] { false });
+            Object.Destroy(playerObject);
+            Object.Destroy(house.gameObject);
+            Object.Destroy(managerObject);
+        }
+    }
+
+    [Test]
+    public void HousingDoorProximityFollowsHouseRotation()
+    {
+        GameObject house = new GameObject("Housing door proximity test");
+        try
+        {
+            Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+            Component structure = house.AddComponent(housingType);
+            MethodInfo nearDoor = housingType.GetMethod("IsNearDoor");
+            Assert.That(nearDoor.Invoke(structure, new object[] { new Vector3(0f, 0f, 5f) }), Is.True);
+            Assert.That(nearDoor.Invoke(structure, new object[] { new Vector3(5f, 0f, 0f) }), Is.False);
+            house.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            Assert.That(nearDoor.Invoke(structure, new object[] { new Vector3(5f, 0f, 0f) }), Is.True);
+            Assert.That(nearDoor.Invoke(structure, new object[] { new Vector3(0f, 0f, 5f) }), Is.False);
+        }
+        finally
+        {
+            Object.DestroyImmediate(house);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HouseDoorSlidesAndRotationRejectsObstacles()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        MethodInfo create = housingType.GetMethod("CreateOrUpdate");
+        Vector3 position = new Vector3(10000f, 1000f, 10000f);
+        Component structure = (Component)create.Invoke(null, new object[]
+        {
+            "housing-door-test", "owner", "Karl Amo", "Home", 2, position, 0, 0, 0f, false
+        });
+        GameObject playerObject = new GameObject("Housing rotation player");
+        GameObject obstacle = null;
+        try
+        {
+            Transform door = structure.transform.Find("Sliding door");
+            Assert.That(door, Is.Not.Null);
+            Assert.That(door.GetComponent<Collider>(), Is.Not.Null);
+            Assert.That(structure.GetComponent<Collider>(), Is.Null);
+            Assert.That(structure.transform.Find("House door light cube"), Is.Not.Null);
+            Assert.That(structure.transform.Find("Engine Steam Audio 1").GetComponent<AudioSource>().clip, Is.Not.Null);
+            Component label = structure.transform.Find("House nameplate").GetComponent("TextMeshPro");
+            Assert.That(label.GetType().GetProperty("text").GetValue(label), Does.Contain("Owner: Karl Amo"));
+
+            housingType.GetMethod("SetDoorOpen").Invoke(structure, new object[] { true, true });
+            yield return new WaitForSeconds(1f);
+            Assert.That(door.localPosition.x, Is.GreaterThan(1.9f));
+
+            MethodInfo canRotate = housingType.GetMethod("CanRotate");
+            Physics.SyncTransforms();
+            Assert.That(canRotate.Invoke(structure, new object[] { 1, playerObject.transform }), Is.True);
+            obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            obstacle.transform.position = position + new Vector3(0f, 1f, 9f);
+            Physics.SyncTransforms();
+            Assert.That(canRotate.Invoke(structure, new object[] { 1, playerObject.transform }), Is.False);
+        }
+        finally
+        {
+            if (obstacle != null) Object.Destroy(obstacle);
+            Object.Destroy(playerObject);
+            Object.Destroy(structure.gameObject);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator SmallHouseHasEightByEightByFourClearInterior()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        MethodInfo create = housingType.GetMethod("CreateOrUpdate");
+        Vector3 position = new Vector3(10000f, 1000f, 10000f);
+        Component structure = (Component)create.Invoke(null, new object[]
+        {
+            "small-house-dimensions-test", "owner", "Karl Amo", "Home", 0, position, 0, 0, 0f, false
+        });
+        GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        GameObject obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        GameObject placementPlayer = new GameObject("House placement player");
+        try
+        {
+            Physics.SyncTransforms();
+            Bounds left = structure.transform.Find("Left wall").GetComponent<Collider>().bounds;
+            Bounds right = structure.transform.Find("Right wall").GetComponent<Collider>().bounds;
+            Bounds rear = structure.transform.Find("Rear wall").GetComponent<Collider>().bounds;
+            Bounds front = structure.transform.Find("Front left wall").GetComponent<Collider>().bounds;
+            Bounds floor = structure.transform.Find("Foundation").GetComponent<Collider>().bounds;
+            Bounds roof = structure.transform.Find("Roof").GetComponent<Collider>().bounds;
+            Assert.That(right.min.x - left.max.x, Is.EqualTo(8f).Within(0.001f));
+            Assert.That(front.min.z - rear.max.z, Is.EqualTo(8f).Within(0.001f));
+            Assert.That(roof.min.y - floor.max.y, Is.EqualTo(4f).Within(0.001f));
+
+            Vector3 placement = position + Vector3.right * 30f;
+            ground.transform.position = placement + Vector3.down * 0.5f;
+            ground.transform.localScale = new Vector3(20f, 1f, 20f);
+            obstacle.transform.position = placement + new Vector3(4.65f, 1f, 0f);
+            obstacle.transform.localScale = Vector3.one * 0.1f;
+            placementPlayer.transform.position = placement + Vector3.back * 6f;
+            Physics.SyncTransforms();
+            MethodInfo validate = housingType.GetMethod("TryGetPlacementPosition");
+            object[] args = { placement, 0, placementPlayer.transform, Vector3.zero };
+            Assert.That(validate.Invoke(null, args), Is.False);
+            obstacle.SetActive(false);
+            Physics.SyncTransforms();
+            Assert.That(validate.Invoke(null, args), Is.True);
+            yield return null;
+        }
+        finally
+        {
+            Object.Destroy(structure.gameObject);
+            Object.Destroy(ground);
+            Object.Destroy(obstacle);
+            Object.Destroy(placementPlayer);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HouseCutawayFollowsLocalPlayerAndCameraWithoutChangingCollisions()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        Type managerType = Type.GetType("Unity.Netcode.NetworkManager, Unity.Netcode.Runtime");
+        Type networkObjectType = Type.GetType("Unity.Netcode.NetworkObject, Unity.Netcode.Runtime");
+        Type transportType = Type.GetType(
+            "Unity.Netcode.Transports.SinglePlayer.SinglePlayerTransport, Unity.Netcode.Runtime");
+        GameObject managerObject = new GameObject("House cutaway network manager");
+        Component networkManager = managerObject.AddComponent(managerType);
+        FieldInfo configField = managerType.GetField("NetworkConfig");
+        object config = configField.GetValue(networkManager);
+        if (config == null)
+        {
+            config = Activator.CreateInstance(configField.FieldType);
+            configField.SetValue(networkManager, config);
+        }
+        config.GetType().GetField("NetworkTransport").SetValue(config, managerObject.AddComponent(transportType));
+        config.GetType().GetField("EnableSceneManagement").SetValue(config, false);
+        GameObject localPlayer = new GameObject("House cutaway local player");
+        GameObject cameraObject = new GameObject("House cutaway camera", typeof(Camera));
+        cameraObject.tag = "MainCamera";
+        GameObject outlineObject = new GameObject("House cutaway selection");
+        Type outlineType = Type.GetType("SelectionOutline, Assembly-CSharp");
+        Component outline = outlineObject.AddComponent(outlineType);
+        Vector3 position = new Vector3(10000f, 1000f, 10000f);
+        Component structure = (Component)housingType.GetMethod("CreateOrUpdate").Invoke(null, new object[]
+        {
+            "housing-cutaway-test", "someone-else", "Owner", "Home", 0, position, 0, 0, 0f, false
+        });
+        try
+        {
+            Assert.That((bool)managerType.GetMethod("StartHost").Invoke(networkManager, null), Is.True);
+            Component playerNetworkObject = localPlayer.AddComponent(networkObjectType);
+            networkObjectType.GetField("GlobalObjectIdHash", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(playerNetworkObject, 12345u);
+            networkObjectType.GetMethod("SpawnAsPlayerObject")
+                .Invoke(playerNetworkObject, new object[] { 0UL, true });
+            localPlayer.transform.position = position + new Vector3(0f, 1.4f, 10f);
+            cameraObject.transform.position = position + new Vector3(12f, 12f, 12f);
+            yield return null;
+
+            Transform roof = structure.transform.Find("Roof");
+            Transform left = structure.transform.Find("Left wall");
+            Transform right = structure.transform.Find("Right wall");
+            Transform rear = structure.transform.Find("Rear wall");
+            Transform front = structure.transform.Find("Front left wall");
+            Transform door = structure.transform.Find("Sliding door");
+            Assert.That(roof.GetComponent<Renderer>().enabled, Is.True);
+
+            localPlayer.transform.position = position + Vector3.up * 1.4f;
+            yield return null;
+            Assert.That(roof.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(right.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(front.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(door.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(left.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(rear.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(roof.GetComponent<Collider>().enabled, Is.True);
+            Assert.That(right.GetComponent<Collider>().enabled, Is.True);
+            Assert.That(front.GetComponent<Collider>().enabled, Is.True);
+            Assert.That(door.GetComponent<Collider>().enabled, Is.True);
+
+            outlineType.GetMethod("SetTarget").Invoke(outline, new object[] { structure.transform });
+            yield return null;
+            Assert.That(roof.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(front.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.False);
+            cameraObject.transform.position = position + new Vector3(-12f, 12f, -12f);
+            yield return null;
+            yield return null;
+            Assert.That(left.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(rear.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(right.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(front.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(front.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(rear.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.False);
+
+            structure.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            cameraObject.transform.position = structure.transform.TransformPoint(new Vector3(12f, 12f, 12f));
+            yield return null;
+            Assert.That(right.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(front.GetComponent<Renderer>().enabled, Is.False);
+            localPlayer.transform.position = structure.transform.TransformPoint(new Vector3(10f, 1.4f, 0f));
+            yield return null;
+            yield return null;
+            Assert.That(roof.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(left.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(right.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(rear.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(front.GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(roof.Find("Selection Outline").GetComponent<Renderer>().enabled, Is.True);
+
+            localPlayer.transform.position = position + Vector3.up * 1.4f;
+            yield return null;
+            Assert.That(roof.GetComponent<Renderer>().enabled, Is.False);
+            ((Behaviour)structure).enabled = false;
+            Assert.That(roof.GetComponent<Renderer>().enabled, Is.True);
+            ((Behaviour)structure).enabled = true;
+            yield return null;
+            Assert.That(roof.GetComponent<Renderer>().enabled, Is.False);
+            networkObjectType.GetMethod("Despawn", new[] { typeof(bool) })
+                .Invoke(playerNetworkObject, new object[] { true });
+            yield return null;
+            yield return null;
+            Assert.That(roof.GetComponent<Renderer>().enabled, Is.True);
+        }
+        finally
+        {
+            managerType.GetMethod("Shutdown", new[] { typeof(bool) }).Invoke(networkManager, new object[] { false });
+            Object.Destroy(structure.gameObject);
+            Object.Destroy(localPlayer);
+            Object.Destroy(cameraObject);
+            Object.Destroy(outlineObject);
+            Object.Destroy(managerObject);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HouseNameplateKeepsItsBlackBackgroundWhenRenamed()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        MethodInfo create = housingType.GetMethod("CreateOrUpdate");
+        object[] state = { "housing-nameplate-test", "owner", "Karl Amo", "Home", 0,
+            new Vector3(10000f, 1000f, 10000f), 0, 0, 0f, false };
+        Component structure = (Component)create.Invoke(null, state);
+        try
+        {
+            Transform label = structure.transform.Find("House nameplate");
+            Component text = label.GetComponent("TextMeshPro");
+            Transform background = label.Find("Nameplate Background");
+            Renderer backgroundRenderer = background.GetComponent<Renderer>();
+            Assert.That(text.GetType().GetProperty("color").GetValue(text), Is.EqualTo(Color.white));
+            Assert.That(backgroundRenderer.enabled, Is.True);
+            Assert.That(backgroundRenderer.sharedMaterial.color, Is.EqualTo(Color.black));
+
+            state[3] = "A renamed house";
+            create.Invoke(null, state);
+            Bounds bounds = (Bounds)text.GetType().GetProperty("textBounds").GetValue(text);
+            Assert.That(text.GetType().GetProperty("text").GetValue(text), Does.Contain("A renamed house"));
+            Assert.That(backgroundRenderer.enabled, Is.True);
+            Assert.That(bounds.size.x, Is.GreaterThan(0f));
+            Assert.That(background.localScale.x, Is.EqualTo(bounds.size.x + 0.5f).Within(0.001f));
+            Assert.That(background.localScale.y, Is.EqualTo(bounds.size.y + 0.3f).Within(0.001f));
+            yield return null;
+        }
+        finally
+        {
+            Object.Destroy(structure.gameObject);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HouseDoorPlaysSteamOnEveryOpening()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        MethodInfo create = housingType.GetMethod("CreateOrUpdate");
+        object[] state = { "housing-audio-test", "owner", "Karl Amo", "Home", 0,
+            new Vector3(10000f, 1000f, 10000f), 0, 0, 0f, false };
+        Component structure = (Component)create.Invoke(null, state);
+        GameObject localPlayer = new GameObject("Local housing audio player");
+        Type inventoryType = Type.GetType("PlayerInventory, Assembly-CSharp");
+        Component localInventory = localPlayer.AddComponent(inventoryType);
+        PropertyInfo isOwner = inventoryType.GetProperty("IsOwner");
+        PropertyInfo isSpawned = inventoryType.GetProperty("IsSpawned");
+        try
+        {
+            isOwner.SetValue(localInventory, true);
+            isSpawned.SetValue(localInventory, true);
+            localPlayer.transform.position = (Vector3)state[5] + new Vector3(0f, 0f, 4f);
+            AudioSource audio = structure.transform.Find("Engine Steam Audio 1").GetComponent<AudioSource>();
+            MethodInfo setOpen = housingType.GetMethod("SetDoorOpen");
+            Assert.That(audio.isPlaying, Is.False);
+            setOpen.Invoke(structure, new object[] { true, true });
+            yield return null;
+            Assert.That(audio.isPlaying, Is.True);
+            Assert.That(audio.spatialBlend, Is.Zero);
+
+            audio.Stop();
+            setOpen.Invoke(structure, new object[] { true, true });
+            Assert.That(audio.isPlaying, Is.False);
+            setOpen.Invoke(structure, new object[] { false, true });
+            localPlayer.transform.position += Vector3.forward * 100f;
+            setOpen.Invoke(structure, new object[] { true, true });
+            yield return null;
+            Assert.That(audio.isPlaying, Is.True);
+            Assert.That(audio.spatialBlend, Is.EqualTo(1f));
+
+            audio.Stop();
+            setOpen.Invoke(structure, new object[] { false, true });
+            state[9] = true;
+            create.Invoke(null, state);
+            yield return null;
+            Assert.That(audio.isPlaying, Is.True);
+
+            state[0] = "housing-open-snapshot-test";
+            Component snapshot = (Component)create.Invoke(null, state);
+            Assert.That(snapshot.transform.Find("Sliding door").localPosition.x, Is.GreaterThan(1.9f));
+            Assert.That(snapshot.transform.Find("Engine Steam Audio 1").GetComponent<AudioSource>().isPlaying,
+                Is.False);
+            Object.Destroy(snapshot.gameObject);
+        }
+        finally
+        {
+            isSpawned.SetValue(localInventory, false);
+            isOwner.SetValue(localInventory, false);
+            Object.Destroy(localPlayer);
+            Object.Destroy(structure.gameObject);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HouseDoorSlidesWhileMovingAndLocksOnlyAfterClosing()
+    {
+        Type housingType = Type.GetType("HousingStructure, Assembly-CSharp");
+        MethodInfo create = housingType.GetMethod("CreateOrUpdate");
+        Component structure = (Component)create.Invoke(null, new object[]
+        {
+            "housing-motion-audio-test", "owner", "Karl Amo", "Home", 0,
+            new Vector3(10000f, 1000f, 10000f), 0, 0, 0f, false
+        });
+        try
+        {
+            Transform door = structure.transform.Find("Sliding door");
+            AudioSource sliding = (AudioSource)housingType.GetField("slideSource",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(structure);
+            AudioSource locking = (AudioSource)housingType.GetField("lockSource",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(structure);
+            MethodInfo setOpen = housingType.GetMethod("SetDoorOpen");
+            Assert.That(sliding.isPlaying, Is.False);
+            Assert.That(locking.isPlaying, Is.False);
+
+            setOpen.Invoke(structure, new object[] { true, true });
+            yield return new WaitForSeconds(0.1f);
+            Assert.That(sliding.isPlaying, Is.True);
+            Assert.That(locking.isPlaying, Is.False);
+
+            setOpen.Invoke(structure, new object[] { false, true });
+            yield return null;
+            Assert.That(sliding.isPlaying, Is.True);
+            Assert.That(locking.isPlaying, Is.False);
+            setOpen.Invoke(structure, new object[] { true, true });
+            yield return new WaitForSeconds(1f);
+            Assert.That(door.localPosition.x, Is.GreaterThan(1.9f));
+            Assert.That(sliding.isPlaying, Is.False);
+            Assert.That(locking.isPlaying, Is.False);
+
+            setOpen.Invoke(structure, new object[] { false, true });
+            yield return new WaitForSeconds(0.1f);
+            Assert.That(sliding.isPlaying, Is.True);
+            Assert.That(locking.isPlaying, Is.False);
+            float deadline = Time.time + 2f;
+            while (door.localPosition.x > 0f && Time.time < deadline) yield return null;
+            Assert.That(door.localPosition.x, Is.EqualTo(0f));
+            Assert.That(sliding.isPlaying, Is.False);
+            Assert.That(locking.isPlaying, Is.True);
+            locking.Stop();
+            yield return null;
+            Assert.That(locking.isPlaying, Is.False);
+
+            setOpen.Invoke(structure, new object[] { true, true });
+            yield return new WaitForSeconds(1f);
+            setOpen.Invoke(structure, new object[] { false, true });
+            deadline = Time.time + 2f;
+            while (door.localPosition.x > 0f && Time.time < deadline) yield return null;
+            Assert.That(door.localPosition.x, Is.EqualTo(0f));
+            Assert.That(locking.isPlaying, Is.True);
+        }
+        finally
+        {
+            Object.Destroy(structure.gameObject);
+        }
+    }
+
     [TestCase("", "")]
     [TestCase("vehicle", "stable-vehicle-id")]
     [TestCase("shuttle", "")]

@@ -54,6 +54,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private bool missionTerminalOpen;
     private bool shuttleTerminalOpen;
     private bool padTerminalOpen;
+    private bool housingTerminalOpen;
+    private bool housingManagementOpen;
+    private bool housingTileOpen;
+    private bool housingLightOpen;
     private GarageTerminal selectedGarage;
     private string[] garageSpawnNames;
     private Vector2 garageScroll;
@@ -64,6 +68,19 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private Vector2 padScroll;
     private ShuttlePort selectedShuttlePort;
     private CraftingTerminal selectedTerminal;
+    private HousingTerminal selectedHousingTerminal;
+    private HousingStructure selectedHousingStructure;
+    private HousingStructure selectedTileHouse;
+    private int selectedHouseTile = -1;
+    private HousingStructure selectedLightHouse;
+    private HousingStructure ownedInterior;
+    private HousingStructure ownedHouse;
+    private int selectedWallLight = -1;
+    private string housingDepositAmount = "1000";
+    private string housingName = string.Empty;
+    private bool confirmHousingRemoval;
+    private string housingPanelMessage = string.Empty;
+    private int placingHousingDeedSlot = -1;
     private CraftingSchematic selectedSchematic;
     private int selectedMetal = -1;
     private int selectedPetrochemicals = -1;
@@ -87,7 +104,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
     internal double LightingTimeOffset => lightingTimeOffset.Value;
     internal float SunBrightness => sunBrightness.Value;
     public bool IsCombatInputBlocked => inventoryOpen || characterSheetOpen || craftingOpen || garageOpen || missionTerminalOpen
-        || shuttleTerminalOpen || padTerminalOpen || radialMenuOpen
+        || shuttleTerminalOpen || padTerminalOpen || housingTerminalOpen || housingManagementOpen
+        || housingTileOpen || housingLightOpen || placingHousingDeedSlot >= 0 || radialMenuOpen
         || (vehicleInteraction != null && vehicleInteraction.IsVehicleMenuOpen);
     internal bool IsPlayerInventoryOpen => inventoryOpen;
 
@@ -304,6 +322,10 @@ public sealed class PlayerInteraction : NetworkBehaviour
             return;
         }
 
+        ownedInterior = inventory != null && inventory.IsReady
+            ? HousingStructure.FindOwnedInterior(inventory.LocalPlayerId, transform.position) : null;
+        ownedHouse = inventory != null && inventory.IsReady
+            ? HousingStructure.FindOwnedHouse(inventory.LocalPlayerId, transform.position) : null;
         if (craftingOpen && (selectedTerminal == null || !selectedTerminal.isActiveAndEnabled
             || !IsWithinItemInteractionRange(transform.position, selectedTerminal.transform.position)
             || !selectedTerminal.IsWithinRange(transform.position)))
@@ -319,6 +341,24 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (padTerminalOpen && (selectedPadTerminal == null || selectedPadTerminal.Garage == null
             || !selectedPadTerminal.Garage.CanInteractWithPadTerminal(selectedPadTerminal.PadIndex, transform.position)))
             padTerminalOpen = false;
+        if (housingTerminalOpen && (selectedHousingTerminal == null
+            || !selectedHousingTerminal.IsWithinRange(transform.position)))
+            housingTerminalOpen = false;
+        if (housingManagementOpen && (selectedHousingStructure == null
+            || !selectedHousingStructure.IsWithinRange(transform.position)))
+            housingManagementOpen = false;
+        if (housingTileOpen && (selectedTileHouse == null || selectedTileHouse.FloorTilesLocked
+            || !selectedTileHouse.ContainsPlayer(transform.position)))
+        {
+            housingTileOpen = false;
+            if (selectedTileHouse != null && selectionOutline != null
+                && selectedTileHouse.TryGetFloorTile(selectionOutline.Target, out _))
+                selectionOutline.SetTarget(null);
+        }
+        if (housingLightOpen && (selectedLightHouse == null
+            || !selectedLightHouse.ContainsPlayer(transform.position)))
+            housingLightOpen = false;
+        UpdateFloorTileHighlight();
 
         if (radialMenuOpen && menuContext != MenuContext.UseItem && !IsWorldMenuTargetValid())
             CloseRadialMenu();
@@ -344,7 +384,27 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             if (keyboard.escapeKey.wasPressedThisFrame)
             {
-                if (characterSheetOpen)
+                if (placingHousingDeedSlot >= 0)
+                {
+                    placingHousingDeedSlot = -1;
+                }
+                else if (housingLightOpen)
+                {
+                    housingLightOpen = false;
+                }
+                else if (housingTileOpen)
+                {
+                    housingTileOpen = false;
+                }
+                else if (housingManagementOpen)
+                {
+                    housingManagementOpen = false;
+                }
+                else if (housingTerminalOpen)
+                {
+                    housingTerminalOpen = false;
+                }
+                else if (characterSheetOpen)
                 {
                     characterSheetOpen = false;
                 }
@@ -396,6 +456,38 @@ public sealed class PlayerInteraction : NetworkBehaviour
         Mouse mouse = Mouse.current;
         if (mouse == null) return;
 
+        if (placingHousingDeedSlot >= 0 && mouse.leftButton.wasPressedThisFrame)
+        {
+            Vector2 mousePosition = mouse.position.ReadValue();
+            Vector2 guiPosition = new Vector2(mousePosition.x, Screen.height - mousePosition.y);
+            if (CreditsHudPanel.Contains(guiPosition)) return;
+            if (mainCamera == null || !mainCamera.isActiveAndEnabled) mainCamera = Camera.main;
+            if (mainCamera == null) return;
+            Ray placementRay = mainCamera.ScreenPointToRay(mousePosition);
+            int placementHitCount = Physics.RaycastNonAlloc(placementRay, raycastHits, 200f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            int closestPlacementHit = -1;
+            float closestPlacementDistance = float.MaxValue;
+            for (int i = 0; i < placementHitCount; i++)
+            {
+                Transform hitTransform = raycastHits[i].collider.transform;
+                if (hitTransform == transform || hitTransform.IsChildOf(transform)) continue;
+                if (raycastHits[i].distance < closestPlacementDistance)
+                {
+                    closestPlacementHit = i;
+                    closestPlacementDistance = raycastHits[i].distance;
+                }
+            }
+            if (closestPlacementHit >= 0)
+            {
+                if (inventory != null)
+                    inventory.RequestPlaceHousingDeed(
+                        placingHousingDeedSlot, raycastHits[closestPlacementHit].point);
+                placingHousingDeedSlot = -1;
+            }
+            return;
+        }
+
         if (mouse.leftButton.wasPressedThisFrame)
         {
             Vector2 mousePosition = mouse.position.ReadValue();
@@ -421,6 +513,16 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 && !(shuttleTerminalOpen
                     && UIDragManager.GetRect("shuttle-terminal", ShuttlePanel).Contains(guiPosition))
                 && !(padTerminalOpen && UIDragManager.GetRect("pad-terminal", PadPanel).Contains(guiPosition))
+                && !(housingTerminalOpen
+                    && UIDragManager.GetRect("housing-terminal", HousingTerminalPanel).Contains(guiPosition))
+                && !(housingManagementOpen
+                    && UIDragManager.GetRect("housing-management", HousingManagementPanel).Contains(guiPosition))
+                && !(housingTileOpen
+                    && UIDragManager.GetRect("housing-floor-tile", HousingFloorTilePanel).Contains(guiPosition))
+                && !(housingLightOpen
+                    && UIDragManager.GetRect("housing-wall-light", HousingWallLightPanel).Contains(guiPosition))
+                && !(ownedInterior != null && HousingFloorLockButton.Contains(guiPosition))
+                && !(ownedHouse != null && HousingManagementButton.Contains(guiPosition))
                 && !(inventory != null && inventory.IsSurveyingToolActive
                     && UIDragManager.GetRect("survey-panel", SurveyPanel,
                         new Rect(0f, 0f, 22f, SurveyPanel.height)).Contains(guiPosition))
@@ -465,6 +567,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
 
         Collider closestCollider = null;
         float closestDistance = float.MaxValue;
+        Collider closestVisibleCollider = null;
+        float closestVisibleDistance = float.MaxValue;
         for (int i = 0; i < hitCount; i++)
         {
             Collider hitCollider = raycastHits[i].collider;
@@ -477,6 +581,23 @@ public sealed class PlayerInteraction : NetworkBehaviour
                 closestCollider = hitCollider;
                 closestDistance = raycastHits[i].distance;
             }
+            HousingStructure hitHouse = hitCollider.GetComponentInParent<HousingStructure>();
+            if ((hitHouse == null || !hitHouse.IsHiddenCutawayCollider(hitCollider))
+                && raycastHits[i].distance < closestVisibleDistance)
+            {
+                closestVisibleCollider = hitCollider;
+                closestVisibleDistance = raycastHits[i].distance;
+            }
+        }
+        if (closestCollider != null && closestVisibleCollider != null)
+        {
+            HousingStructure hiddenHouse = closestCollider.GetComponentInParent<HousingStructure>();
+            if (hiddenHouse != null && hiddenHouse.IsHiddenCutawayCollider(closestCollider)
+                && hiddenHouse.ContainsPlayer(transform.position)
+                && closestVisibleCollider.GetComponentInParent<HousingStructure>() == hiddenHouse
+                && (hiddenHouse.TryGetFloorTile(closestVisibleCollider.transform, out _)
+                    || hiddenHouse.TryGetWallLight(closestVisibleCollider.transform, out _)))
+                closestCollider = closestVisibleCollider;
         }
 
         Transform target = null;
@@ -489,6 +610,8 @@ public sealed class PlayerInteraction : NetworkBehaviour
             PowerCubeVendor vendor = closestCollider.GetComponentInParent<PowerCubeVendor>();
             ShuttlePort shuttlePort = closestCollider.GetComponentInParent<ShuttlePort>();
             GarageTerminal garage = closestCollider.GetComponentInParent<GarageTerminal>();
+            HousingTerminal housingTerminal = closestCollider.GetComponentInParent<HousingTerminal>();
+            HousingStructure housingStructure = closestCollider.GetComponentInParent<HousingStructure>();
             MissionTerminalMarker mission = closestCollider.GetComponentInParent<MissionTerminalMarker>();
             PadTerminalMarker padTerminal = closestCollider.GetComponentInParent<PadTerminalMarker>();
             CombatDummy dummy = closestCollider.GetComponentInParent<CombatDummy>();
@@ -507,6 +630,42 @@ public sealed class PlayerInteraction : NetworkBehaviour
             else if (terminal != null && terminal.isActiveAndEnabled)
             {
                 target = terminal.transform;
+            }
+            else if (housingTerminal != null && housingTerminal.isActiveAndEnabled)
+            {
+                target = housingTerminal.transform;
+            }
+            else if (housingStructure != null && housingStructure.isActiveAndEnabled)
+            {
+                if (housingStructure.ContainsPlayer(transform.position)
+                    && housingStructure.TryGetWallLight(closestCollider.transform, out int lightIndex))
+                {
+                    SelectHousingInteriorTarget(closestCollider.transform);
+                    selectedLightHouse = housingStructure;
+                    selectedWallLight = lightIndex;
+                    housingLightOpen = true;
+                    housingTileOpen = false;
+                    return;
+                }
+                if (housingStructure.ContainsPlayer(transform.position)
+                    && housingStructure.TryGetFloorTile(closestCollider.transform, out int tileIndex))
+                {
+                    housingLightOpen = false;
+                    if (housingStructure.FloorTilesLocked)
+                    {
+                        housingTileOpen = false;
+                        if (selectionOutline != null) selectionOutline.SetTarget(null);
+                        return;
+                    }
+                    SelectHousingInteriorTarget(closestCollider.transform);
+                    selectedTileHouse = housingStructure;
+                    selectedHouseTile = tileIndex;
+                    housingTileOpen = true;
+                    return;
+                }
+                // Walls, roof and other structure parts can't be selected from inside.
+                if (!housingStructure.ContainsPlayer(transform.position))
+                    target = housingStructure.transform;
             }
             else if (vendor != null && vendor.CanInteract(transform.position))
             {
@@ -536,7 +695,20 @@ public sealed class PlayerInteraction : NetworkBehaviour
             }
         }
 
+        housingTileOpen = false;
+        housingLightOpen = false;
         HandleWorldTargetClick(target, guiPosition);
+    }
+
+    private void SelectHousingInteriorTarget(Transform target)
+    {
+        CloseRadialMenu();
+        if (selectionOutline == null)
+        {
+            selectionOutline = GetComponent<SelectionOutline>();
+            if (selectionOutline == null) selectionOutline = gameObject.AddComponent<SelectionOutline>();
+        }
+        selectionOutline.SetTarget(target);
     }
 
     private void HandleWorldTargetClick(Transform target, Vector2 guiPosition)
@@ -578,6 +750,22 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (missionTerminalOpen) DrawMissionTerminal();
         if (shuttleTerminalOpen) DrawShuttleTerminal();
         if (padTerminalOpen) DrawPadTerminal();
+        if (housingTerminalOpen) DrawHousingTerminal();
+        if (housingManagementOpen) DrawHousingManagement();
+        if (housingTileOpen) DrawHousingFloorTile();
+        if (housingLightOpen) DrawHousingWallLight();
+        if (ownedInterior != null && inventory != null
+            && GUI.Button(HousingFloorLockButton, ownedInterior.FloorTilesLocked ? "Unlock floor tiles" : "Lock floor tiles"))
+            inventory.RequestHousingFloorLock(ownedInterior.StructureId, !ownedInterior.FloorTilesLocked);
+        if (ownedHouse != null && GUI.Button(HousingManagementButton,
+            housingManagementOpen ? "Close house management" : "Open house management"))
+        {
+            if (housingManagementOpen) housingManagementOpen = false;
+            else OpenHousingManagement(ownedHouse);
+        }
+        if (placingHousingDeedSlot >= 0)
+            GUI.Box(new Rect((Screen.width - 500f) * 0.5f, 18f, 500f, 34f),
+                "House placement: click clear, level ground within 25m. Esc cancels.");
         if (inventory != null && inventory.IsReady)
         {
             Rect creditsPanel = CreditsHudPanel;
@@ -609,6 +797,24 @@ public sealed class PlayerInteraction : NetworkBehaviour
     private static Rect MissionPanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 210f);
     private static Rect ShuttlePanel => new Rect((Screen.width - 360f) * 0.5f, 90f, 360f, 240f);
     private static Rect PadPanel => new Rect((Screen.width - 420f) * 0.5f, 90f, 420f, 300f);
+    private static Rect HousingTerminalPanel => new Rect((Screen.width - 400f) * 0.5f, 90f, 400f, 250f);
+    private static Rect HousingManagementPanel => new Rect((Screen.width - 400f) * 0.5f, 90f, 400f, 390f);
+    private static Rect HousingFloorTilePanel => new Rect((Screen.width - 320f) * 0.5f, 90f, 320f, 135f);
+    private static Rect HousingWallLightPanel => new Rect((Screen.width - 300f) * 0.5f, 90f, 300f, 110f);
+    private static Rect HousingFloorLockButton => new Rect(Mathf.Max(12f, Screen.width - 210f), 90f, 198f, 28f);
+    private Rect HousingManagementButton => new Rect(Mathf.Max(12f, Screen.width - 210f),
+        ownedInterior != null ? 122f : 90f, 198f, 28f);
+
+    private void OpenHousingManagement(HousingStructure structure)
+    {
+        CloseRadialMenu();
+        selectedHousingStructure = structure;
+        housingDepositAmount = "1000";
+        housingName = structure.HouseName;
+        confirmHousingRemoval = false;
+        housingPanelMessage = string.Empty;
+        housingManagementOpen = true;
+    }
     private static Rect CreditsHudPanel => UIDragManager.GetRect("credits-summary",
         new Rect(12f, 64f, PlayerHAM.CompactBarWidth, 24f), 24f);
     private static Rect DeliveryMissionSummaryPanel => UIDragManager.GetRect("delivery-summary",
@@ -625,6 +831,139 @@ public sealed class PlayerInteraction : NetworkBehaviour
         }
     }
 
+    private void DrawHousingTerminal()
+    {
+        Rect panel = UIDragManager.GetRect("housing-terminal", HousingTerminalPanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
+        GUILayout.Label("Housing Terminal - House Deeds");
+        GUILayout.Label("Deeds are added to your inventory. Use a deed to place it on clear, level ground.");
+        for (int size = 0; size < 3; size++)
+        {
+            string sizeName = HousingTerminal.GetSizeName(size);
+            int price = HousingTerminal.GetDeedPrice(size);
+            int upkeep = HousingTerminal.GetDailyMaintenance(size);
+            string priceLabel = price == 0 ? "Free" : $"{price:N0} credits";
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"{sizeName} house - {priceLabel} ({upkeep:N0}/day upkeep)");
+            if (inventory != null && GUILayout.Button("Buy", GUILayout.Width(70f)))
+                inventory.RequestHousingDeed(size);
+            GUILayout.EndHorizontal();
+        }
+        if (GUILayout.Button("Close")) housingTerminalOpen = false;
+        GUILayout.EndArea();
+    }
+
+    private HousingStructure highlightedTileHouse;
+
+    private void UpdateFloorTileHighlight()
+    {
+        HousingStructure desired = housingTileOpen ? selectedTileHouse : null;
+        if (highlightedTileHouse != null && highlightedTileHouse != desired)
+            highlightedTileHouse.SetHighlightedTile(-1);
+        highlightedTileHouse = desired;
+        if (desired != null) desired.SetHighlightedTile(selectedHouseTile);
+    }
+
+    private void DrawHousingFloorTile()
+    {
+        if (selectedTileHouse == null) return;
+        Rect panel = UIDragManager.GetRect("housing-floor-tile", HousingFloorTilePanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
+        GUILayout.Label($"Floor tile {selectedHouseTile % HousingStructure.FloorGridSize + 1},"
+            + $"{selectedHouseTile / HousingStructure.FloorGridSize + 1}");
+        if (selectedTileHouse.IsFloorTileOccupied(selectedHouseTile))
+            GUILayout.Label("MT-01 Medical Terminal installed.");
+        else
+        {
+            GUILayout.Label("Only the house owner can build.");
+            if (GUILayout.Button("Build MT-01 Medical Terminal - 1,000 credits") && inventory != null)
+                inventory.RequestBuildHousingMedicalTerminal(selectedTileHouse.StructureId, selectedHouseTile);
+        }
+        if (GUILayout.Button("Close")) housingTileOpen = false;
+        GUILayout.EndArea();
+    }
+
+    private void DrawHousingWallLight()
+    {
+        if (selectedLightHouse == null) return;
+        int brightness = selectedLightHouse.GetWallLightBrightness(selectedWallLight);
+        Rect panel = UIDragManager.GetRect("housing-wall-light", HousingWallLightPanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
+        GUILayout.Label($"Wall light {selectedWallLight + 1} brightness: {brightness} / {HousingStructure.MaximumWallLightBrightness}");
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("-") && brightness > 0 && inventory != null)
+            inventory.RequestHousingWallLight(selectedLightHouse.StructureId, selectedWallLight, brightness - 1);
+        if (GUILayout.Button("+") && brightness < HousingStructure.MaximumWallLightBrightness && inventory != null)
+            inventory.RequestHousingWallLight(selectedLightHouse.StructureId, selectedWallLight, brightness + 1);
+        GUILayout.EndHorizontal();
+        if (GUILayout.Button("Close")) housingLightOpen = false;
+        GUILayout.EndArea();
+    }
+
+    private void DrawHousingManagement()
+    {
+        if (selectedHousingStructure == null) return;
+        Rect panel = UIDragManager.GetRect("housing-management", HousingManagementPanel);
+        GUILayout.BeginArea(panel, GUI.skin.box);
+        GUILayout.Label(selectedHousingStructure.HouseName);
+        GUILayout.Label($"Owner: {selectedHousingStructure.OwnerName ?? "Unknown"}");
+        GUILayout.Label($"Maintenance account: {selectedHousingStructure.Credits:N0} credits");
+        GUILayout.Label($"Daily upkeep: {HousingTerminal.GetDailyMaintenance(selectedHousingStructure.Size):N0} credits");
+        GUILayout.Label($"Condition: {100f - selectedHousingStructure.DamagePercent:0}%");
+        GUILayout.Label("Only the owner can manage this house.");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Deposit:");
+        housingDepositAmount = GUILayout.TextField(housingDepositAmount, 10);
+        if (GUILayout.Button("Add credits", GUILayout.Width(110f)) && inventory != null)
+        {
+            if (int.TryParse(housingDepositAmount, out int amount) && amount > 0)
+            {
+                housingPanelMessage = string.Empty;
+                inventory.RequestDepositHousingCredits(selectedHousingStructure.StructureId, amount);
+            }
+            else
+            {
+                housingPanelMessage = "Enter a positive whole number.";
+            }
+        }
+        if (GUILayout.Button("Withdraw", GUILayout.Width(90f)) && inventory != null)
+        {
+            if (int.TryParse(housingDepositAmount, out int amount) && amount > 0)
+            {
+                housingPanelMessage = string.Empty;
+                inventory.RequestWithdrawHousingCredits(selectedHousingStructure.StructureId, amount);
+            }
+            else housingPanelMessage = "Enter a positive whole number.";
+        }
+        GUILayout.EndHorizontal();
+        GUILayout.BeginHorizontal();
+        housingName = GUILayout.TextField(housingName, 61);
+        if (GUILayout.Button("Rename", GUILayout.Width(90f)) && inventory != null)
+            inventory.RequestRenameHousing(selectedHousingStructure.StructureId, housingName);
+        GUILayout.EndHorizontal();
+        if (GUILayout.Button("Rotate 90 degrees") && inventory != null)
+            inventory.RequestRotateHousing(selectedHousingStructure.StructureId);
+        if (!confirmHousingRemoval)
+        {
+            if (GUILayout.Button("Remove house")) confirmHousingRemoval = true;
+        }
+        else
+        {
+            GUILayout.Label("Return the deed and maintenance balance?");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Confirm removal") && inventory != null)
+            {
+                inventory.RequestRemoveHousing(selectedHousingStructure.StructureId);
+                confirmHousingRemoval = false;
+            }
+            if (GUILayout.Button("Cancel")) confirmHousingRemoval = false;
+            GUILayout.EndHorizontal();
+        }
+        if (!string.IsNullOrEmpty(housingPanelMessage)) GUILayout.Label(housingPanelMessage);
+        if (GUILayout.Button("Close")) housingManagementOpen = false;
+        GUILayout.EndArea();
+    }
+
     private void DrawPadTerminal()
     {
         if (selectedPadTerminal == null || selectedPadTerminal.Garage == null) return;
@@ -633,7 +972,7 @@ public sealed class PlayerInteraction : NetworkBehaviour
         string shipTypeName = GarageTerminal.GetAssetName(garage.PadAssetId(pad));
         Rect panel = UIDragManager.GetRect("pad-terminal", PadPanel);
         GUILayout.BeginArea(panel, GUI.skin.box);
-        GUILayout.Label($"Ship Storage - {shipTypeName}");
+        GUILayout.Label($"Starship Storage Terminal - {shipTypeName}");
         GUILayout.Label("Store your landed, unoccupied ship or recall one to this empty pad.");
         if (inventory != null && GUILayout.Button("Store landed starship"))
         {
@@ -1060,6 +1399,15 @@ public sealed class PlayerInteraction : NetworkBehaviour
             shuttleTerminalOpen = true;
             return;
         }
+        HousingTerminal housingTerminal = target.GetComponent<HousingTerminal>();
+        if (housingTerminal != null && housingTerminal.isActiveAndEnabled
+            && housingTerminal.IsWithinRange(transform.position))
+        {
+            CloseRadialMenu();
+            selectedHousingTerminal = housingTerminal;
+            housingTerminalOpen = true;
+            return;
+        }
         GarageTerminal garage = target.GetComponent<GarageTerminal>();
         if (garage != null && garage.CanInteract(transform.position))
         {
@@ -1212,10 +1560,12 @@ public sealed class PlayerInteraction : NetworkBehaviour
         if (index == 0)
         {
             if (menuContext == MenuContext.UseItem && inventory != null
-                && selectedSlot >= 0 && selectedSlot < inventory.Slots.Count
-                && inventory.GetSlot(selectedSlot).ItemId.ToString() == "surveying_tool")
+                && selectedSlot >= 0 && selectedSlot < inventory.Slots.Count)
             {
-                return inventory.IsSurveyingToolActive ? "Deactivate" : "Activate";
+                string itemId = inventory.GetSlot(selectedSlot).ItemId.ToString();
+                if (HousingTerminal.TryGetSizeForDeedId(itemId, out _)) return "Place house";
+                if (itemId == "surveying_tool")
+                    return inventory.IsSurveyingToolActive ? "Deactivate" : "Activate";
             }
             return "Use";
         }
@@ -1289,7 +1639,24 @@ public sealed class PlayerInteraction : NetworkBehaviour
         {
             if (inventory != null)
             {
-                inventory.RequestUse(selectedSlot);
+                if (selectedSlot >= 0 && selectedSlot < inventory.Slots.Count
+                    && HousingTerminal.TryGetSizeForDeedId(
+                        inventory.GetSlot(selectedSlot).ItemId.ToString(), out _))
+                {
+                    placingHousingDeedSlot = selectedSlot;
+                    inventoryOpen = false;
+                    housingTerminalOpen = false;
+                    housingManagementOpen = false;
+                    craftingOpen = false;
+                    garageOpen = false;
+                    missionTerminalOpen = false;
+                    shuttleTerminalOpen = false;
+                    padTerminalOpen = false;
+                }
+                else
+                {
+                    inventory.RequestUse(selectedSlot);
+                }
             }
         }
         else if (menuContext == MenuContext.GlowCube && selectedGlowCube != null)

@@ -1,0 +1,48 @@
+# Player Housing Prototype
+
+The Coronet Housing Terminal provides small, medium, and large house deeds for
+free. Use a deed from the inventory, then click
+clear, level ground within 25 meters to place the house.
+The small house has an 8 x 8 x 4 unit interior; its exterior walls measure
+9 x 9 units, plus the roof overhang. Existing small houses expand in place when
+reloaded, so nearby objects may overlap the enlarged structure.
+
+Each house starts with an empty maintenance account. While inside their house,
+the owner uses the "Open house management" HUD button (below the floor lock
+button) to deposit or withdraw credits, rename it, rotate it 90 degrees,
+or remove it. Removal returns the deed and remaining maintenance balance;
+the owner needs room in their inventory for the deed. Rotation requires clear
+space. The house displays its name and owner above a glowing door marker. Its
+sliding door makes a sliding sound while moving, a steam sound when it opens,
+and a locking sound once it closes. It opens when the owner approaches and
+closes when they leave.
+While a player is inside, the roof and the two camera-facing walls are hidden
+only for that player; their colliders remain in place.
+
+Small houses have an 8 x 8 floor grid. Click a tile from inside the house to
+select it and open its build panel. While inside, the owner can lock or unlock
+all floor tiles using the on-screen button. Locked tiles cannot be selected
+or used for building; the lock state is saved with the house.
+The owner can build one MT-01 Medical
+Terminal per unoccupied, unobstructed tile for 1,000 wallet credits. The
+terminal has a glowing red screen and a nameplate. It restores 4 Health and
+4 Action per second to any non-incapacitated player inside the house within
+the 2-meter action-ring radius; multiple terminals do not stack. Normal Action
+and Mind regeneration still applies, but the terminal does not restore Mind.
+Built terminals persist with the house, rotate with it, and are lost without a
+refund when the house is removed or destroyed.
+
+Every house has a light cube on each interior wall, initially set to dim.
+Anyone inside can click a cube to adjust its brightness independently from 0
+(off) to 10. Wall-light settings persist with the house and rotate with it.
+The cubes remain visible when the local wall cutaway is active.
+
+Maintenance is charged once per 24 hours of real time, including while the host
+is offline: 100 credits per day for a small house, 250 for a medium house, and
+500 for a large house. When the account cannot cover a daily charge, the house
+takes 10% damage. At 100% damage, it is destroyed.
+
+Placed houses, names, rotation, account balances, condition, ownership, and upkeep timestamps
+are saved in the host's existing local JSON save. The host restores and
+synchronizes houses when players join; this prototype does not yet provide
+central MMO-scale persistence.
