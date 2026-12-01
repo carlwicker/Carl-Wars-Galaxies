@@ -439,13 +439,26 @@ public class CombatTests
         Assert.That((bool)damage.Invoke(vehicle, new object[] { 1f }), Is.True);
         yield return null;
         Assert.That((bool)interactionType.GetProperty("IsRidingVehicle").GetValue(rider), Is.False);
-        Assert.That(vehicle == null || !(bool)vehicleType.GetProperty("IsSpawned").GetValue(vehicle), Is.True);
+        Assert.That(vehicle, Is.Not.Null, "An in-scene vehicle must not be destroyed on despawn.");
+        Component sceneNetworkObject = vehicle.GetComponent(networkObjectType);
+        Assert.That((bool)networkObjectType.GetProperty("InScenePlaced").GetValue(sceneNetworkObject), Is.True);
+        Assert.That((bool)vehicleType.GetProperty("IsSpawned").GetValue(vehicle), Is.False);
+        Transform sceneGeometry = vehicle.transform.Find("Vehicle Geometry");
+        Assert.That(sceneGeometry.gameObject.activeSelf, Is.False, "A destroyed vehicle must not remain visible or collidable.");
         saved = storeType.GetMethod("LoadVehicle").Invoke(null, new object[] { id });
         Assert.That((bool)saved.GetType().GetField("destroyed").GetValue(saved), Is.True);
         Assert.That((bool)saved.GetType().GetField("engineInstalled").GetValue(saved), Is.False);
         Assert.That((bool)saved.GetType().GetField("powerInstalled").GetValue(saved), Is.False);
         Assert.That(((IList)saved.GetType().GetField("cargo").GetValue(saved)).Count, Is.Zero);
         Assert.That(GameObject.Find("Vehicle explosion"), Is.Not.Null);
+
+        networkObjectType.GetMethod("Spawn", new[] { typeof(bool) }).Invoke(sceneNetworkObject, new object[] { true });
+        Assert.That(sceneGeometry.gameObject.activeSelf, Is.True, "A spawned scene vehicle must restore its geometry.");
+        yield return null;
+        yield return null;
+        Assert.That((bool)vehicleType.GetProperty("IsSpawned").GetValue(vehicle), Is.False);
+        Assert.That(sceneGeometry.gameObject.activeSelf, Is.False,
+            "A scene vehicle saved as destroyed must disappear again after loading.");
 
         saved.GetType().GetField("assetId").SetValue(saved, "big_droid");
         storeType.GetMethod("SaveVehicle").Invoke(null, new[] { saved });
@@ -463,8 +476,8 @@ public class CombatTests
             .Invoke(restored.GetComponent(networkObjectType), new object[] { true });
         yield return null;
         yield return null;
-        Assert.That(restored == null || !(bool)vehicleType.GetProperty("IsSpawned").GetValue(restoredVehicle), Is.True,
-            "A destroyed vehicle must not return after loading its save.");
+        Assert.That(restored == null, Is.True,
+            "A dynamically spawned vehicle saved as destroyed must be despawned and destroyed.");
     }
 
     [Test]

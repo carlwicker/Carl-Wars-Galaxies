@@ -487,6 +487,11 @@ public sealed class Vehicle : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        destroyed = false;
+        despawnDestroyedOnUpdate = false;
+        if (geometry != null) geometry.gameObject.SetActive(true);
+        if (IsServer) ready.Value = false;
+
         if (!spawnedAssetId.Value.IsEmpty)
         {
             string assetId = spawnedAssetId.Value.ToString();
@@ -762,6 +767,8 @@ public sealed class Vehicle : NetworkBehaviour
         lastDescentTime = float.NegativeInfinity;
         hoverEffectAmount = 0f;
         if (visuals != null) visuals.localPosition = Vector3.zero;
+        if (NetworkObject.InScenePlaced && geometry != null)
+            geometry.gameObject.SetActive(false);
     }
 
     private void LateUpdate()
@@ -769,7 +776,7 @@ public sealed class Vehicle : NetworkBehaviour
         if (IsServer && despawnDestroyedOnUpdate)
         {
             despawnDestroyedOnUpdate = false;
-            NetworkObject.Despawn();
+            DespawnVehicle();
             return;
         }
         if (!IsSpawned || !ready.Value || geometry == null) return;
@@ -1315,7 +1322,7 @@ public sealed class Vehicle : NetworkBehaviour
             destroyed = true;
             if (riderInteraction != null) riderInteraction.DismountForDestroyedVehicle(this, exitPosition);
             PlayExplosionClientRpc(geometry.position + Vector3.up * (dimensions.y * 0.5f));
-            NetworkObject.Despawn();
+            DespawnVehicle();
         }
         return true;
     }
@@ -2110,8 +2117,13 @@ public sealed class Vehicle : NetworkBehaviour
         if (!TrySave(state)) return false;
         ownerPlayerId = playerId;
         vehicleStateSavePending = false;
-        NetworkObject.Despawn();
+        DespawnVehicle();
         return true;
+    }
+
+    private void DespawnVehicle()
+    {
+        NetworkObject.Despawn(!NetworkObject.InScenePlaced);
     }
 
     internal bool TryRestoreMount(PlayerInteraction player)
