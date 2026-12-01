@@ -20,11 +20,6 @@ internal static class TerminalLightCube
         return Create(parent, position, name, out cube, false);
     }
 
-    internal static Material Create(Transform parent, Vector3 position, string name, bool combatTarget)
-    {
-        return Create(parent, position, name, out _, combatTarget);
-    }
-
     internal static Material Create(Transform parent, Vector3 position, string name, out GameObject cube,
         bool combatTarget)
     {
@@ -53,7 +48,7 @@ internal static class TerminalLightCube
         light.intensity = 5f;
         light.range = 10f;
         cube.AddComponent<TerminalLightFlicker>();
-        if (combatTarget) TerminalCombatTarget.Create(cube, name, null, true);
+        if (combatTarget) TerminalCombatTarget.CreateLight(cube, name);
         return material;
     }
 }

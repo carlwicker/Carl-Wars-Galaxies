@@ -176,7 +176,8 @@ public sealed class ShuttlePort : NetworkBehaviour
         terminal.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         TerminalScreen.ApplyBodyMaterial(terminal.GetComponent<Renderer>());
         terminalScreenMaterial = TerminalScreen.Create(terminal.transform);
-        terminalLightMaterial = TerminalLightCube.Create(transform, terminal.transform.position, "Shuttle terminal light cube", true);
+        terminalLightMaterial = TerminalLightCube.Create(transform, terminal.transform.position,
+            "Shuttle terminal light cube", out GameObject light, true);
 
         GameObject label = new GameObject("Shuttle Ticket Terminal Nameplate");
         label.transform.SetParent(terminal.transform, false);
@@ -190,7 +191,7 @@ public sealed class ShuttlePort : NetworkBehaviour
         text.text = $"{portName} Tickets";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
-        terminalCombatTarget = TerminalCombatTarget.Create(terminal, $"{portName} Tickets");
+        terminalCombatTarget = TerminalCombatTarget.Create(terminal, $"{portName} Tickets", light);
     }
 
     private void CreateLandingStrobes()

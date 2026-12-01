@@ -152,7 +152,7 @@ public sealed class StarportEnvironment : MonoBehaviour
         text.text = "Starship Storage Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
-        TerminalCombatTarget.Create(body, "Starship Storage Terminal");
+        TerminalCombatTarget.Create(body, "Starship Storage Terminal", pad.TerminalLight);
         return true;
     }
 

@@ -2,6 +2,8 @@
 
 A player-driven 3D sandbox MMO prototype inspired by Star Wars Galaxies (Pre-NGE), built in Unity with **primitive cube geometry** instead of high-poly models. Players, vehicles, droids, structures and items are all assembled from scaled cubes, which keeps rendering light and the world modular.
 
+[Download the multiplayer server test](./CWG-MPServerTest-v4.zip)
+
 ## Design pillars
 
 - **Player-driven economy** – weapons, armor, vehicles, droids and buildings are meant to be crafted by players from shifting resource spawns.
@@ -28,7 +30,7 @@ The prototype supports roughly 1–8 players per session. The long-term target i
 - **Inventory** – 24-slot grid with stacking, pick up, drop, split, combine and use.
 - **Selection** – a yellow glowing orb appears above the selected world object.
 - **Waypoints** – select an object and enter `/way` in chat to save a waypoint. Its translucent beam, rings and rising ground particles surround the object's footprint with one meter of clearance. The inventory's Waypoints tab shows each waypoint's scene and coordinates and lets you select or delete it. Older waypoints without a recorded scene show "Unknown".
-- **Combat** – Health/Action/Mind (HAM) pools, five pistol actions on keys `1`–`5`, targetable NPCs, training dummies, vehicles and world terminals, range and line-of-sight checks, cooldowns, muzzle flash, laser bolt and laser sound. Terminal bodies and their light cubes have independent integrity, damage smoke and explosions; destroyed parts return after 60 seconds with a three-second fade-in. Destroyed terminal bodies cannot be used until they return.
+- **Combat** – Health/Action/Mind (HAM) pools, five pistol actions on keys `1`–`5`, targetable NPCs, training dummies, vehicles and world terminals, range and line-of-sight checks, cooldowns, muzzle flash, laser bolt and laser sound. Each terminal and its light cube share integrity, damage smoke and random sparks. When destroyed, they explode for 25 Health or integrity damage within a 10-meter sphere, including through walls, and can trigger other terminals. They return after 60 seconds with a three-second fade-in; the terminal cannot be used until it returns.
 - **NPCs** – the red cube enemy spawns southeast of the central area at (200, -200), glows red and slowly follows players within 50 meters, and loses aggro outside that range. NPCs display names, can be targeted and damaged by any player, and respawn after defeat. The enemy's HAM bars appear when selected; it does not attack yet.
 - **Vehicles** – cube-built vehicles with Engine and Power cube slots, cargo, hover physics, collision and damage.
 - **Crafting** – crafting terminal and schematics for engine and power cubes; power cube vendor.

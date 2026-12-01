@@ -21,7 +21,8 @@ public sealed class PowerCubeVendor : MonoBehaviour
         body.transform.localPosition = Vector3.up;
         body.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
-        terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position, "Power cube terminal light cube", true);
+        terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
+            "Power cube terminal light cube", out GameObject light, true);
 
         screenMaterial = TerminalScreen.Create(body.transform, "Power cube display");
 
@@ -37,7 +38,7 @@ public sealed class PowerCubeVendor : MonoBehaviour
         text.text = "Power Cube Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
-        combatTarget = TerminalCombatTarget.Create(body, "Power Cube Terminal", label);
+        combatTarget = TerminalCombatTarget.Create(body, "Power Cube Terminal", light, label);
     }
 
     private void OnDestroy()

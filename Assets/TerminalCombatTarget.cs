@@ -19,24 +19,48 @@ public sealed class TerminalCombatTarget : MonoBehaviour
     private Material[][] originalMaterials;
     private Material[][] fadeMaterials;
     private ParticleSystem smoke;
+    private ParticleSystem sparks;
     private Material smokeMaterial;
+    private Material sparkMaterial;
     private bool smokeMaterialMissing;
+    private bool sparkMaterialMissing;
     private bool initialized;
     private string displayName;
     private float integrity = TerminalCombatManager.MaximumIntegrity;
     private double respawnTime;
+    private float nextSparkTime;
+    private TerminalCombatTarget linkedTarget;
 
     public FixedString128Bytes Id { get; private set; }
+    internal FixedString128Bytes IntegrityId => IsLightCube && linkedTarget != null ? linkedTarget.Id : Id;
     public bool IsAvailable => initialized && integrity > 0f && gameObject.activeInHierarchy;
     public float Integrity => integrity;
     public string DisplayName => displayName;
     public bool IsLightCube { get; private set; }
+    internal Vector3 ExplosionPosition => IsLightCube && linkedTarget != null
+        ? linkedTarget.transform.position : transform.position;
 
-    internal static TerminalCombatTarget Create(GameObject target, string name, GameObject extraVisual = null,
-        bool isLightCube = false)
+    internal static TerminalCombatTarget Create(GameObject target, string name, GameObject lightCube,
+        GameObject extraVisual = null)
     {
         TerminalCombatTarget component = target.AddComponent<TerminalCombatTarget>();
-        component.Initialize(name, extraVisual, isLightCube);
+        component.Initialize(name, extraVisual, false);
+        TerminalCombatTarget light = lightCube != null ? lightCube.GetComponent<TerminalCombatTarget>() : null;
+        if (light == null || !light.initialized || !component.initialized)
+        {
+            Debug.LogError($"Cannot link the light cube to terminal '{name}'.", target);
+            return component;
+        }
+        component.linkedTarget = light;
+        light.linkedTarget = component;
+        component.RefreshState();
+        return component;
+    }
+
+    internal static TerminalCombatTarget CreateLight(GameObject target, string name)
+    {
+        TerminalCombatTarget component = target.AddComponent<TerminalCombatTarget>();
+        component.Initialize(name, null, true);
         return component;
     }
 
@@ -91,7 +115,13 @@ public sealed class TerminalCombatTarget : MonoBehaviour
     {
         TerminalCombatManager manager = TerminalCombatManager.Instance;
         if (!initialized || manager == null || !manager.IsSpawned) return;
-        TerminalIntegrityState state = manager.GetState(Id);
+        TerminalIntegrityState state = manager.GetState(IntegrityId);
+        ApplyState(state);
+        if (linkedTarget != null && linkedTarget.initialized) linkedTarget.ApplyState(state);
+    }
+
+    private void ApplyState(TerminalIntegrityState state)
+    {
         integrity = state.Integrity;
         respawnTime = state.RespawnTime;
         ApplyVisualState();
@@ -101,6 +131,12 @@ public sealed class TerminalCombatTarget : MonoBehaviour
     {
         if (initialized && integrity > 0f && respawnTime > 0)
             ApplyVisualState();
+        if (!IsLightCube && IsAvailable && integrity < TerminalCombatManager.MaximumIntegrity
+            && nextSparkTime > 0f && Time.time >= nextSparkTime)
+        {
+            sparks.Emit(Random.Range(3, 9));
+            nextSparkTime = Time.time + Random.Range(1.5f, 4f);
+        }
     }
 
     private void ApplyVisualState()
@@ -139,6 +175,7 @@ public sealed class TerminalCombatTarget : MonoBehaviour
                 lights[i].intensity = lightIntensities[i] * fade;
         }
         UpdateSmoke(alive ? 1f - integrity / TerminalCombatManager.MaximumIntegrity : 0f);
+        if (!IsLightCube) UpdateSparks(alive && integrity < TerminalCombatManager.MaximumIntegrity);
         if (alive && fade >= 1f) respawnTime = 0;
     }
 
@@ -243,6 +280,66 @@ public sealed class TerminalCombatTarget : MonoBehaviour
         if (!smoke.isPlaying) smoke.Play();
     }
 
+    private void UpdateSparks(bool damaged)
+    {
+        if (!damaged)
+        {
+            nextSparkTime = 0f;
+            if (sparks != null) sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            return;
+        }
+        if (sparks == null)
+        {
+            if (sparkMaterialMissing) return;
+            Shader shader = Resources.Load<Shader>("WaypointEffect");
+            if (shader == null)
+            {
+                sparkMaterialMissing = true;
+                Debug.LogError("Could not load the particle shader for terminal sparks.", this);
+                return;
+            }
+            sparkMaterial = new Material(shader);
+            sparkMaterial.SetColor("_Color", new Color(3f, 3f, 3f, 1f));
+            sparkMaterial.SetFloat("_SoftParticle", 1f);
+            GameObject sparkObject = new GameObject("Terminal damage sparks");
+            sparkObject.transform.SetParent(transform, false);
+            sparks = sparkObject.AddComponent<ParticleSystem>();
+            sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            ParticleSystem.MainModule main = sparks.main;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.25f, 0.6f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1f, 3f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.04f, 0.1f);
+            main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.4f, 0.05f), Color.yellow);
+            main.gravityModifier = 1.5f;
+            ParticleSystem.EmissionModule emission = sparks.emission;
+            emission.rateOverTime = 0f;
+            ParticleSystem.ShapeModule shape = sparks.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = Vector3.one;
+            shape.randomDirectionAmount = 1f;
+            ParticleSystem.ColorOverLifetimeModule color = sparks.colorOverLifetime;
+            color.enabled = true;
+            Gradient fade = new Gradient();
+            fade.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+            color.color = new ParticleSystem.MinMaxGradient(fade);
+            ParticleSystemRenderer renderer = sparks.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = sparkMaterial;
+            renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+            {
+                ParticleSystemVertexStream.Position,
+                ParticleSystemVertexStream.Color,
+                ParticleSystemVertexStream.UV
+            });
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+        }
+        if (!sparks.isPlaying) sparks.Play();
+        if (nextSparkTime <= 0f) nextSparkTime = Time.time + Random.Range(1.5f, 4f);
+    }
+
     internal static void PlayExplosion(Vector3 position)
     {
         GameObject effect = new GameObject("Terminal explosion");
@@ -287,6 +384,7 @@ public sealed class TerminalCombatTarget : MonoBehaviour
             lights[i].intensity = lightIntensities[i];
         }
         UpdateSmoke(0f);
+        UpdateSparks(false);
     }
 
     private void OnGUI()
@@ -308,5 +406,6 @@ public sealed class TerminalCombatTarget : MonoBehaviour
             Targets.Remove(Id);
         RestoreMaterials();
         if (smokeMaterial != null) Destroy(smokeMaterial);
+        if (sparkMaterial != null) Destroy(sparkMaterial);
     }
 }

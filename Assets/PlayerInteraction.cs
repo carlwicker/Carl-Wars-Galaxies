@@ -1461,7 +1461,9 @@ public sealed class PlayerInteraction : NetworkBehaviour
         foreach (GUIStyleState state in states)
         {
             state.background = playerInventoryBackground;
+#if UNITY_EDITOR
             state.scaledBackgrounds = System.Array.Empty<Texture2D>();
+#endif
             state.textColor = Color.white;
         }
         return style;

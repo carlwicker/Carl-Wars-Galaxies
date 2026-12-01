@@ -168,7 +168,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         terminalScreenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
-            starport ? "Starport terminal light cube" : "Vehicle terminal light cube", true);
+            starport ? "Starport terminal light cube" : "Vehicle terminal light cube", out GameObject light, true);
         GameObject label = new GameObject("Garage terminal nameplate");
         label.transform.SetParent(body.transform, false);
         TerminalLightCube.PositionNameplate(label.transform, body.transform.position);
@@ -182,7 +182,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
         terminalCombatTarget = TerminalCombatTarget.Create(body,
-            starport ? "Starport Terminal" : "Vehicle Garage Terminal");
+            starport ? "Starport Terminal" : "Vehicle Garage Terminal", light);
 
         if (starport || !offersDeliveryMissions) return;
 
@@ -196,7 +196,8 @@ public sealed class GarageTerminal : NetworkBehaviour
         mission.transform.localScale = new Vector3(1.2f, 2f, 0.8f);
         TerminalScreen.ApplyBodyMaterial(mission.GetComponent<Renderer>());
         missionScreenMaterial = TerminalScreen.Create(mission.transform);
-        missionLightMaterial = TerminalLightCube.Create(transform, mission.transform.position, "Mission terminal light cube", true);
+        missionLightMaterial = TerminalLightCube.Create(transform, mission.transform.position,
+            "Mission terminal light cube", out GameObject missionLight, true);
         mission.AddComponent<MissionTerminalMarker>().Garage = this;
         GameObject missionLabel = new GameObject("Mission terminal nameplate");
         missionLabel.transform.SetParent(mission.transform, false);
@@ -210,7 +211,7 @@ public sealed class GarageTerminal : NetworkBehaviour
         missionText.text = "Delivery Missions";
         missionLabel.AddComponent<UnifiedNameplate>();
         missionLabel.AddComponent<LookAtCamera>();
-        missionCombatTarget = TerminalCombatTarget.Create(mission, "Delivery Missions");
+        missionCombatTarget = TerminalCombatTarget.Create(mission, "Delivery Missions", missionLight);
     }
 
     public override void OnNetworkSpawn()

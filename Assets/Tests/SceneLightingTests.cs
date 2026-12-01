@@ -228,6 +228,7 @@ public class SceneLightingTests
                 Assert.That(terminalLight.GetComponent<Collider>().isTrigger, Is.True);
                 Assert.That(terminalLight.GetComponent("TerminalCombatTarget"), Is.Not.Null);
                 Assert.That(terminal.GetComponent("TerminalCombatTarget"), Is.Not.Null);
+                AssertSharedTerminalIntegrity(terminal, terminalLight);
                 Light lightCube = terminalLight.GetComponent<Light>();
                 Assert.That(lightCube, Is.Not.Null);
                 Assert.That(lightCube.enabled, Is.True);
@@ -922,6 +923,7 @@ public class SceneLightingTests
                 Assert.That(cube.GetComponent<Collider>().isTrigger, Is.True);
                 Assert.That(cube.GetComponent("TerminalCombatTarget"), Is.Not.Null);
                 Assert.That(body.GetComponent("TerminalCombatTarget"), Is.Not.Null);
+                AssertSharedTerminalIntegrity(body, cube);
                 Assert.That(cube.GetComponent<Light>().enabled, Is.True);
                 Assert.That(cube.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent,
                     Is.GreaterThan(1f));
@@ -950,6 +952,15 @@ public class SceneLightingTests
         {
             SceneManager.UnloadSceneAsync(scene);
         }
+    }
+
+    private static void AssertSharedTerminalIntegrity(Transform body, Transform light)
+    {
+        Component bodyTarget = body.GetComponent("TerminalCombatTarget");
+        Component lightTarget = light.GetComponent("TerminalCombatTarget");
+        PropertyInfo integrityId = bodyTarget.GetType().GetProperty("IntegrityId",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That(integrityId.GetValue(lightTarget), Is.EqualTo(integrityId.GetValue(bodyTarget)));
     }
 
     private static void AssertScreenMatches(Transform body, Transform screen, Transform referenceScreen)

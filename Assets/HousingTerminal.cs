@@ -78,7 +78,7 @@ public sealed class HousingTerminal : MonoBehaviour
         TerminalScreen.ApplyBodyMaterial(body.GetComponent<Renderer>());
         screenMaterial = TerminalScreen.Create(body.transform);
         terminalLightMaterial = TerminalLightCube.Create(transform, body.transform.position,
-            "Housing terminal light cube", true);
+            "Housing terminal light cube", out GameObject light, true);
 
         GameObject label = new GameObject("Housing terminal nameplate");
         label.transform.SetParent(transform, false);
@@ -92,7 +92,7 @@ public sealed class HousingTerminal : MonoBehaviour
         text.text = "Housing Terminal";
         label.AddComponent<UnifiedNameplate>();
         label.AddComponent<LookAtCamera>();
-        combatTarget = TerminalCombatTarget.Create(body, "Housing Terminal", label);
+        combatTarget = TerminalCombatTarget.Create(body, "Housing Terminal", light, label);
     }
 
     public bool IsWithinRange(Vector3 position)
