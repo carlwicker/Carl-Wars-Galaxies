@@ -149,7 +149,7 @@ public sealed class PlayerInventory : NetworkBehaviour
     private const float DeliveryTileHalfSize = 12f;
     private const float DeliveryRechargeOffsetX = DeliveryTileHalfSize + GarageTerminal.RechargePadWidth * 0.5f;
     private const float DeliveryRechargeOffsetZ = DeliveryTileHalfSize + GarageTerminal.RechargePadLength * 0.5f;
-    private const float LocationSaveInterval = 5f;
+    private const float LocationSaveInterval = 15f;
     private const float HousingMaintenanceCheckInterval = 60f;
     private const float TransportRestoreWait = 3f;
     private static readonly string[] DeliveryDirections = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };

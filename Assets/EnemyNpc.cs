@@ -118,8 +118,15 @@ public sealed class EnemyNpc : NetworkBehaviour
         }
 
         controller.Move(movement);
-        networkPosition.Value = transform.position;
+        if (Time.time >= nextPositionSync
+            && (transform.position - networkPosition.Value).sqrMagnitude > 0.0025f)
+        {
+            nextPositionSync = Time.time + 0.1f;
+            networkPosition.Value = transform.position;
+        }
     }
+
+    private float nextPositionSync;
 
     internal void ApplyDamage(float health, float action, float mind)
     {

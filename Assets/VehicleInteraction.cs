@@ -752,6 +752,17 @@ public sealed class VehicleInteraction : NetworkBehaviour
         transform.position = position;
         transform.rotation = Quaternion.Euler(0f, rotation.eulerAngles.y, 0f);
         controller.enabled = wasEnabled;
+        SnapNetworkTransform();
+    }
+
+    // Without this, remote peers interpolate across the jump or keep a stale position.
+    internal void SnapNetworkTransform()
+    {
+        if (!IsSpawned || !IsOwner || transform.parent != null) return;
+        Unity.Netcode.Components.NetworkTransform networkTransform =
+            GetComponent<Unity.Netcode.Components.NetworkTransform>();
+        if (networkTransform != null && networkTransform.CanCommitToTransform)
+            networkTransform.Teleport(transform.position, transform.rotation, transform.localScale);
     }
 
     [ClientRpc]

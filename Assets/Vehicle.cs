@@ -21,6 +21,9 @@ public sealed class Vehicle : NetworkBehaviour
     private const float IdleEnergyPerSecond = 0.00625f;
     private const float EnergyPerMeter = 0.000625f;
     private const float EnergySaveInterval = 5f;
+    private const float EnergyApplyInterval = 0.5f;
+    private float pendingEnergyElapsed, pendingEnergyDistance, pendingRechargeElapsed, pendingRepairElapsed;
+    private float nextEnergyApply;
     private const double RechargeStationaryDelay = 0.25;
     private const float HitchExtension = 2.5f;
     private const float ReferenceTurnFootprint = 2f;
@@ -894,12 +897,23 @@ public sealed class Vehicle : NetworkBehaviour
                     }
                 }
             }
+            // Energy and repair change every frame; batch them so replicated values update a few times per second.
             if (poweredOn.Value)
             {
-                ConsumeEnergy(Time.deltaTime, distanceTravelled, charging);
+                pendingEnergyElapsed += Time.deltaTime;
+                pendingEnergyDistance += distanceTravelled;
             }
-            if (charging) RechargePower(Time.deltaTime);
-            if (repairing) RepairChassis(Time.deltaTime);
+            if (charging) pendingRechargeElapsed += Time.deltaTime;
+            if (repairing) pendingRepairElapsed += Time.deltaTime;
+            if (Time.time >= nextEnergyApply)
+            {
+                nextEnergyApply = Time.time + EnergyApplyInterval;
+                if (pendingEnergyElapsed > 0f || pendingEnergyDistance > 0f)
+                    ConsumeEnergy(pendingEnergyElapsed, pendingEnergyDistance, charging);
+                if (pendingRechargeElapsed > 0f) RechargePower(pendingRechargeElapsed);
+                if (pendingRepairElapsed > 0f) RepairChassis(pendingRepairElapsed);
+                pendingEnergyElapsed = pendingEnergyDistance = pendingRechargeElapsed = pendingRepairElapsed = 0f;
+            }
             if (vehicleStateSavePending && Time.time >= nextVehicleStateSave)
             {
                 nextVehicleStateSave = Time.time + EnergySaveInterval;

@@ -151,6 +151,7 @@ public class PlayerMovement : NetworkBehaviour
         transform.position = spawnPosition;
         controller.enabled = true;
         velocity = Vector3.zero;
+        if (vehicleInteraction != null) vehicleInteraction.SnapNetworkTransform();
     }
 
     private void Update()

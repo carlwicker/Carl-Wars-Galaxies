@@ -92,14 +92,22 @@ public sealed class PlayerHAM : NetworkBehaviour
         {
             LoadProfileHam();
         }
+        // Regeneration is applied in half-second batches so the pools don't replicate every frame.
+        regenTimer += Time.deltaTime;
+        if (regenTimer < RegenApplyInterval) return;
+        float regenElapsed = regenTimer;
+        regenTimer = 0f;
         if (health.Value > 0f && action.Value > 0f && mind.Value > 0f
             && (action.Value < MaximumPool || mind.Value < MaximumPool))
-            Restore(0f, 4f * Time.deltaTime, 4f * Time.deltaTime);
+            Restore(0f, 4f * regenElapsed, 4f * regenElapsed);
         if (profileHamLoaded && health.Value > 0f && action.Value > 0f && mind.Value > 0f
             && (health.Value < MaximumPool || action.Value < MaximumPool)
             && HousingStructure.IsMedicalTerminalInRange(transform.position))
-            Restore(4f * Time.deltaTime, 4f * Time.deltaTime, 0f);
+            Restore(4f * regenElapsed, 4f * regenElapsed, 0f);
     }
+
+    private const float RegenApplyInterval = 0.5f;
+    private float regenTimer;
 
     public override void OnNetworkDespawn()
     {
