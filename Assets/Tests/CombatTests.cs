@@ -317,6 +317,13 @@ public class CombatTests
         networkObjectType.GetMethod("SpawnAsPlayerObject").Invoke(netObject, new object[] { 0UL, true });
         Physics.SyncTransforms();
         yield return null;
+        MethodInfo applyPlayerDamage = hamType.GetMethod("ApplyDamage");
+        applyPlayerDamage.Invoke(ham, new object[] { 20f, 0f, 0f });
+        hamType.GetMethod("Restore").Invoke(ham, new object[] { 10f, 0f, 0f });
+        Assert.That((float)hamType.GetProperty("Health").GetValue(ham), Is.EqualTo(89.5f).Within(0.01f));
+        Assert.That((float)hamType.GetProperty("MaximumHealth").GetValue(ham), Is.EqualTo(98f));
+        Assert.That((float)hamType.GetProperty("HealthWounds").GetValue(ham), Is.EqualTo(2f));
+        Assert.That((float)hamType.GetProperty("BattleFatigue").GetValue(ham), Is.EqualTo(10f));
         PropertyInfo isInCombat = hamType.GetProperty("IsInCombat", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.That((bool)isInCombat.GetValue(ham), Is.False);
 

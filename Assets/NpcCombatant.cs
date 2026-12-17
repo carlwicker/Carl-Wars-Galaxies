@@ -75,7 +75,9 @@ public sealed class NpcCombatant : MonoBehaviour
         Vector3 screenPosition = Camera.main.WorldToScreenPoint(transform.position + Vector3.up * 3.7f);
         if (screenPosition.z <= 0f) return;
         NpcHam ham = Ham;
-        PlayerHAM.DrawHamBars(screenPosition, ham.Health, ham.Action, ham.Mind);
+        PlayerHAM.DrawHamBars(screenPosition, ham.Health, ham.Action, ham.Mind,
+            ham.MaximumHealth, ham.MaximumAction, ham.MaximumMind,
+            $"W {ham.HealthWounds + ham.ActionWounds + ham.MindWounds:0}   BF {ham.BattleFatigue:0}");
     }
 
     internal void ApplyDamage(float health, float action, float mind)

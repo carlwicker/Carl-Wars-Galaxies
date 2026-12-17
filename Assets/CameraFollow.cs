@@ -53,6 +53,7 @@ public class CameraFollow : MonoBehaviour
     private VehicleInteraction targetVehicleInteraction;
 
     public bool IsFirstPerson => isFirstPerson;
+    public Transform Target => target;
 
     public void SetTarget(Transform newTarget)
     {

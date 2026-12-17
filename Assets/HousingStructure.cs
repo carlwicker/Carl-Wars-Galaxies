@@ -14,10 +14,22 @@ public sealed class HousingStructure : MonoBehaviour
     public const int MaximumWallLightBrightness = 10;
     private static readonly Color WallLightColor = new Color(0.85f, 0.9f, 1f);
     private static readonly Color WindowColor = new Color(0.18f, 0.52f, 0.66f);
+    private static readonly Color CityBeaconColor = new Color(1f, 0.35f, 0.02f);
+    private static readonly Color DefaultHouseColor = new Color(0.68f, 0.68f, 0.62f);
     private static readonly HashSet<HousingStructure> activeStructures = new HashSet<HousingStructure>();
     private Material houseMaterial;
+    private Color exteriorColor = DefaultHouseColor;
+    private float customWidth;
+    private float customDepth;
+    private float customHeight;
+    private ulong floorTileMask = ulong.MaxValue;
     private Material tileHighlightMaterial;
     private Material windowMaterial;
+    private Material cityDarkWindowMaterial;
+    private Material cityLitWindowMaterial;
+    private Material cityBeaconMaterial;
+    private Material cityTrimMaterial;
+    private Light cityBeaconLight;
     private Material lightMaterial;
     private Transform door;
     private Vector3 closedDoorPosition;
@@ -35,6 +47,10 @@ public sealed class HousingStructure : MonoBehaviour
     private Renderer rightWallRenderer;
     private Renderer rearWallRenderer;
     private Renderer[] frontWallRenderers;
+    private readonly List<Renderer> cityFrontWindows = new List<Renderer>();
+    private readonly List<Renderer> cityBackWindows = new List<Renderer>();
+    private readonly List<Renderer> cityLeftWindows = new List<Renderer>();
+    private readonly List<Renderer> cityRightWindows = new List<Renderer>();
     private Material medicalScreenMaterial;
     private Material storageScreenMaterial;
     private readonly Transform[] floorTiles = new Transform[FloorGridSize * FloorGridSize];
@@ -187,6 +203,15 @@ public sealed class HousingStructure : MonoBehaviour
         }
     }
 
+    internal void SetExteriorColor(Color color)
+    {
+        exteriorColor = color;
+        if (houseMaterial != null)
+            houseMaterial.color = Color.Lerp(exteriorColor, new Color(0.18f, 0.14f, 0.12f), DamagePercent / 100f);
+        if (cityTrimMaterial != null)
+            cityTrimMaterial.color = Color.Lerp(exteriorColor, Color.white, 0.4f);
+    }
+
     public int HighlightedTile { get; private set; } = -1;
 
     // Glows the tile yellow; pass -1 (or lock the floor) to restore the normal look.
@@ -213,8 +238,10 @@ public sealed class HousingStructure : MonoBehaviour
     public bool CanBuildMedicalTerminal(int index)
     {
         if (Size != 0 || FloorTilesLocked || index < 0 || index >= floorTiles.Length || IsFloorTileOccupied(index)) return false;
+        Vector3 tileSize = GetTileSize();
         Vector3 center = transform.TransformPoint(GetTilePosition(index) + Vector3.up * 0.7f);
-        foreach (Collider overlap in Physics.OverlapBox(center, new Vector3(0.31f, 0.7f, 0.31f),
+        foreach (Collider overlap in Physics.OverlapBox(center,
+            new Vector3(tileSize.x * 0.35f, 0.7f, tileSize.z * 0.35f),
             transform.rotation, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
         {
             if (overlap.transform == transform || overlap.transform.IsChildOf(transform)) continue;
@@ -285,9 +312,23 @@ public sealed class HousingStructure : MonoBehaviour
         }
     }
 
-    private static Vector3 GetTilePosition(int index)
+    private Vector3 GetTilePosition(int index)
     {
-        return new Vector3(index % FloorGridSize - 3.5f, 0.4f, index / FloorGridSize - 3.5f);
+        if (customWidth <= 0f)
+            return new Vector3(index % FloorGridSize - 3.5f, 0.4f, index / FloorGridSize - 3.5f);
+
+        Vector3 tileSize = GetTileSize();
+        return new Vector3(
+            -customWidth * 0.5f + 0.5f + (index % FloorGridSize + 0.5f) * tileSize.x,
+            0.4f,
+            -customDepth * 0.5f + 0.5f + (index / FloorGridSize + 0.5f) * tileSize.z);
+    }
+
+    private Vector3 GetTileSize()
+    {
+        return customWidth > 0f
+            ? new Vector3((customWidth - 1f) / FloorGridSize, 0.01f, (customDepth - 1f) / FloorGridSize)
+            : new Vector3(1f, 0.01f, 1f);
     }
 
     private GameObject CreateMedicalTerminal(int index)
@@ -375,6 +416,26 @@ public sealed class HousingStructure : MonoBehaviour
         string structureId, string ownerPlayerId, string ownerName, string houseName, bool isPublic, int size,
         Vector3 position, int rotationQuarterTurns, int credits, float damagePercent, bool doorOpen)
     {
+        return CreateOrUpdateInternal(structureId, ownerPlayerId, ownerName, houseName, isPublic, size,
+            position, rotationQuarterTurns, credits, damagePercent, doorOpen, 0f, 0f, 0f, ulong.MaxValue);
+    }
+
+    internal static HousingStructure CreateCityBuilding(
+        string structureId, string ownerPlayerId, string ownerName, string houseName,
+        Vector3 position, int rotationQuarterTurns, float width, float depth, float height, ulong tileMask)
+    {
+        if (width <= 9f || depth <= 9f || height <= 8f || tileMask == 0)
+            throw new System.ArgumentOutOfRangeException(nameof(width), "City building dimensions and floor plan must be valid.");
+
+        return CreateOrUpdateInternal(structureId, ownerPlayerId, ownerName, houseName, true, 0,
+            position, rotationQuarterTurns, 0, 0f, false, width, depth, height, tileMask);
+    }
+
+    private static HousingStructure CreateOrUpdateInternal(
+        string structureId, string ownerPlayerId, string ownerName, string houseName, bool isPublic, int size,
+        Vector3 position, int rotationQuarterTurns, int credits, float damagePercent, bool doorOpen,
+        float width, float depth, float height, ulong tileMask)
+    {
         HousingStructure structure = GetById(structureId);
         bool created = structure == null;
         if (created)
@@ -384,6 +445,10 @@ public sealed class HousingStructure : MonoBehaviour
             structure = root.AddComponent<HousingStructure>();
             structure.StructureId = structureId;
             structure.Size = size;
+            structure.customWidth = width;
+            structure.customDepth = depth;
+            structure.customHeight = height;
+            structure.floorTileMask = tileMask;
             structure.Build();
         }
 
@@ -393,6 +458,19 @@ public sealed class HousingStructure : MonoBehaviour
         if (created && doorOpen && structure.door != null)
             structure.door.localPosition = structure.openDoorPosition;
         return structure;
+    }
+
+    private void GetDimensions(out float width, out float depth, out float height)
+    {
+        if (customWidth > 0f)
+        {
+            width = customWidth;
+            depth = customDepth;
+            height = customHeight;
+            return;
+        }
+
+        HousingTerminal.GetDimensions(Size, out width, out depth, out height);
     }
 
     public void ApplyState(string ownerPlayerId, string ownerName, string houseName, bool isPublic, int size,
@@ -417,9 +495,8 @@ public sealed class HousingStructure : MonoBehaviour
 
         if (houseMaterial != null)
         {
-            Color intactColor = new Color(0.68f, 0.68f, 0.62f);
             Color ruinedColor = new Color(0.18f, 0.14f, 0.12f);
-            houseMaterial.color = Color.Lerp(intactColor, ruinedColor, DamagePercent / 100f);
+            houseMaterial.color = Color.Lerp(exteriorColor, ruinedColor, DamagePercent / 100f);
         }
     }
 
@@ -430,13 +507,13 @@ public sealed class HousingStructure : MonoBehaviour
 
     private float GetHalfDepth()
     {
-        HousingTerminal.GetDimensions(Size, out float width, out float depth, out _);
+        GetDimensions(out float width, out float depth, out _);
         return Mathf.Max(width, depth) * 0.5f;
     }
 
     public bool IsNearDoor(Vector3 position)
     {
-        HousingTerminal.GetDimensions(Size, out _, out float depth, out _);
+        GetDimensions(out _, out float depth, out _);
         Vector3 local = transform.InverseTransformPoint(position);
         return Mathf.Abs(local.x) <= 2.5f && Mathf.Abs(local.z - depth * 0.5f) <= 3f
             && Mathf.Abs(local.y) <= 3f;
@@ -462,6 +539,7 @@ public sealed class HousingStructure : MonoBehaviour
     private void Update()
     {
         UpdateWindowGlow();
+        if (cityBeaconLight != null) UpdateCityBeacon(Time.time);
         if (door == null) return;
         Vector3 target = IsDoorOpen ? openDoorPosition : closedDoorPosition;
         Vector3 previousPosition = door.localPosition;
@@ -501,17 +579,31 @@ public sealed class HousingStructure : MonoBehaviour
         bool inside = localPlayer != null && camera != null && ContainsPlayer(localPlayer.position);
         Vector3 cameraLocal = inside ? transform.InverseTransformPoint(camera.transform.position) : Vector3.zero;
         SetVisible(roofRenderer, !inside);
-        SetVisible(leftWallRenderer, !inside || cameraLocal.x >= 0f);
-        SetVisible(rightWallRenderer, !inside || cameraLocal.x < 0f);
-        SetVisible(rearWallRenderer, !inside || cameraLocal.z >= 0f);
+        bool showLeft = !inside || cameraLocal.x >= 0f;
+        bool showRight = !inside || cameraLocal.x < 0f;
+        bool showRear = !inside || cameraLocal.z >= 0f;
+        bool showFront = !inside || cameraLocal.z < 0f;
+        SetVisible(leftWallRenderer, showLeft);
+        SetVisible(rightWallRenderer, showRight);
+        SetVisible(rearWallRenderer, showRear);
         if (frontWallRenderers != null)
             foreach (Renderer renderer in frontWallRenderers)
-                SetVisible(renderer, !inside || cameraLocal.z < 0f);
+                SetVisible(renderer, showFront);
+        SetVisible(cityFrontWindows, showFront);
+        SetVisible(cityBackWindows, showRear);
+        SetVisible(cityLeftWindows, showLeft);
+        SetVisible(cityRightWindows, showRight);
+    }
+
+    private static void SetVisible(List<Renderer> renderers, bool visible)
+    {
+        foreach (Renderer renderer in renderers)
+            SetVisible(renderer, visible);
     }
 
     public bool ContainsPlayer(Vector3 position)
     {
-        HousingTerminal.GetDimensions(Size, out float width, out float depth, out float height);
+        GetDimensions(out float width, out float depth, out float height);
         Vector3 local = transform.InverseTransformPoint(position);
         return Mathf.Abs(local.x) < width * 0.5f - 0.5f
             && Mathf.Abs(local.z) < depth * 0.5f - 0.5f
@@ -595,7 +687,7 @@ public sealed class HousingStructure : MonoBehaviour
 
     public bool CanRotate(int rotationQuarterTurns, Transform player)
     {
-        HousingTerminal.GetDimensions(Size, out float width, out float depth, out float height);
+        GetDimensions(out float width, out float depth, out float height);
         Vector3 center = transform.position + Vector3.up * ((height + 0.6f) * 0.5f + 0.02f);
         Vector3 halfExtents = new Vector3((width + 0.6f) * 0.5f, (height + 0.6f) * 0.5f, (depth + 0.6f) * 0.5f);
         foreach (Collider overlap in Physics.OverlapBox(center, halfExtents,
@@ -655,7 +747,8 @@ public sealed class HousingStructure : MonoBehaviour
 
     private void Build()
     {
-        HousingTerminal.GetDimensions(Size, out float width, out float depth, out float height);
+        GetDimensions(out float width, out float depth, out float height);
+        Vector3 floorTileSize = GetTileSize();
         Shader shader = Shader.Find("Universal Render Pipeline/Lit");
         if (shader == null) shader = Shader.Find("Standard");
         if (shader != null)
@@ -667,11 +760,27 @@ public sealed class HousingStructure : MonoBehaviour
             windowMaterial.SetColor("_EmissionColor", Color.black);
         }
 
-        AddBlock("Foundation", new Vector3(0f, 0.2f, 0f), new Vector3(width, 0.4f, depth));
+        if (customWidth > 0f)
+        {
+            for (int i = 0; i < floorTiles.Length; i++)
+            {
+                if (!HasFloorTile(i)) continue;
+                AddBlock($"Foundation tile {i + 1}", GetTilePosition(i) - Vector3.up * 0.2f,
+                    new Vector3(floorTileSize.x, 0.4f, floorTileSize.z));
+            }
+            BuildFloorPlanPartitions(floorTileSize);
+        }
+        else
+            AddBlock("Foundation", new Vector3(0f, 0.2f, 0f), new Vector3(width, 0.4f, depth));
+
         if (Size == 0)
             for (int i = 0; i < floorTiles.Length; i++)
+            {
+                if (!HasFloorTile(i)) continue;
                 floorTiles[i] = AddBlock($"Floor tile {i % FloorGridSize + 1},{i / FloorGridSize + 1}",
-                    GetTilePosition(i) + Vector3.up * 0.005f, new Vector3(1f, 0.01f, 1f));
+                    GetTilePosition(i) + Vector3.up * 0.005f, floorTileSize);
+            }
+
         rearWallRenderer = AddBlock("Rear wall", new Vector3(0f, height * 0.5f, -depth * 0.5f + 0.25f),
             new Vector3(width, height, 0.5f)).GetComponent<Renderer>();
         leftWallRenderer = AddBlock("Left wall", new Vector3(-width * 0.5f + 0.25f, height * 0.5f, 0f),
@@ -680,14 +789,14 @@ public sealed class HousingStructure : MonoBehaviour
             new Vector3(0.5f, height, depth)).GetComponent<Renderer>();
 
         float doorWidth = Mathf.Min(2f, width * 0.25f);
+        float doorHeight = customWidth > 0f ? Mathf.Min(3.4f, height - 1f) : height - 1f;
         float sideWidth = (width - doorWidth) * 0.5f;
         Renderer frontLeft = AddBlock("Front left wall", new Vector3(-width * 0.5f + sideWidth * 0.5f,
             height * 0.5f, depth * 0.5f - 0.25f), new Vector3(sideWidth, height, 0.5f)).GetComponent<Renderer>();
         Renderer frontRight = AddBlock("Front right wall", new Vector3(width * 0.5f - sideWidth * 0.5f,
             height * 0.5f, depth * 0.5f - 0.25f), new Vector3(sideWidth, height, 0.5f)).GetComponent<Renderer>();
-        Renderer lintel = AddBlock("Door lintel", new Vector3(0f, height - 0.5f, depth * 0.5f - 0.25f),
+        Renderer lintel = AddBlock("Door lintel", new Vector3(0f, doorHeight + 0.5f, depth * 0.5f - 0.25f),
             new Vector3(doorWidth, 1f, 0.5f)).GetComponent<Renderer>();
-        float doorHeight = height - 1f;
         closedDoorPosition = new Vector3(0f, doorHeight * 0.5f, depth * 0.5f + 0.05f);
         openDoorPosition = closedDoorPosition + Vector3.right * (doorWidth + 0.1f);
         door = AddBlock("Sliding door", closedDoorPosition, new Vector3(doorWidth, doorHeight, 0.2f));
@@ -696,13 +805,15 @@ public sealed class HousingStructure : MonoBehaviour
         roofRenderer = AddBlock("Roof", new Vector3(0f, height + 0.3f, 0f),
             new Vector3(width + 0.6f, 0.6f, depth + 0.6f)).GetComponent<Renderer>();
 
-        Renderer windowLeft = AddBlock("Front window left", new Vector3(-width * 0.28f, height * 0.58f, depth * 0.5f + 0.02f),
+        float groundWindowHeight = customWidth > 0f ? 2.35f : height * 0.58f;
+        Renderer windowLeft = AddBlock("Front window left", new Vector3(-width * 0.28f, groundWindowHeight, depth * 0.5f + 0.02f),
             new Vector3(1.4f, 1f, 0.12f), windowMaterial).GetComponent<Renderer>();
-        Renderer windowRight = AddBlock("Front window right", new Vector3(width * 0.28f, height * 0.58f, depth * 0.5f + 0.02f),
+        Renderer windowRight = AddBlock("Front window right", new Vector3(width * 0.28f, groundWindowHeight, depth * 0.5f + 0.02f),
             new Vector3(1.4f, 1f, 0.12f), windowMaterial).GetComponent<Renderer>();
         frontWallRenderers = new[] { frontLeft, frontRight, lintel, door.GetComponent<Renderer>(), windowLeft, windowRight };
+        if (customWidth > 0f) BuildCityFacade(width, depth, height);
 
-        float lightHeight = height - 0.8f;
+        float lightHeight = customWidth > 0f ? 3.6f : height - 0.8f;
         Vector3[] wallLightPositions =
         {
             new Vector3(-width * 0.5f + 0.75f, lightHeight, 0f),
@@ -726,17 +837,18 @@ public sealed class HousingStructure : MonoBehaviour
         }
 
         lightMaterial = TerminalLightCube.Create(transform,
-            transform.TransformPoint(new Vector3(0f, height - 1.2f, depth * 0.5f)),
+            transform.TransformPoint(new Vector3(0f, customWidth > 0f ? 3.2f : height - 1.2f, depth * 0.5f)),
             "House door light cube", out GameObject exteriorLightCube);
         if (exteriorLightCube != null)
         {
             exteriorLightCube.transform.localPosition =
-                new Vector3(0f, height + 0.3f, depth * 0.5f + 0.6f);
+                new Vector3(0f, customWidth > 0f ? 4.1f : height + 0.3f, depth * 0.5f + 0.6f);
         }
 
         GameObject label = new GameObject("House nameplate");
         label.transform.SetParent(transform, false);
-        label.transform.localPosition = new Vector3(0f, height + 1.8f, depth * 0.5f);
+        label.transform.localPosition = new Vector3(0f,
+            customWidth > 0f ? doorHeight + 1.2f : height + 1.8f, depth * 0.5f);
         label.transform.localScale = Vector3.one * 0.08f;
         nameplate = label.AddComponent<TextMeshPro>();
         nameplate.font = TMP_Settings.defaultFontAsset;
@@ -754,6 +866,113 @@ public sealed class HousingStructure : MonoBehaviour
         lockClip = CreateDoorSound(false);
         slideSource = CreateDoorAudioSource(slideClip, true);
         lockSource = CreateDoorAudioSource(lockClip, false);
+    }
+
+    private bool HasFloorTile(int index) => (floorTileMask & (1UL << index)) != 0;
+
+    private void BuildFloorPlanPartitions(Vector3 tileSize)
+    {
+        for (int i = 0; i < floorTiles.Length; i++)
+        {
+            if (!HasFloorTile(i)) continue;
+            int x = i % FloorGridSize;
+            int z = i / FloorGridSize;
+            Vector3 position = GetTilePosition(i);
+            if (x + 1 < FloorGridSize && !HasFloorTile(i + 1))
+                AddBlock($"Floor plan partition {i + 1} east",
+                    position + Vector3.right * (tileSize.x * 0.5f) + Vector3.up * 1.4f,
+                    new Vector3(0.16f, 2.8f, tileSize.z));
+            if (z + 1 < FloorGridSize && !HasFloorTile(i + FloorGridSize))
+                AddBlock($"Floor plan partition {i + 1} north",
+                    position + Vector3.forward * (tileSize.z * 0.5f) + Vector3.up * 1.4f,
+                    new Vector3(tileSize.x, 2.8f, 0.16f));
+        }
+    }
+
+    private void BuildCityFacade(float width, float depth, float height)
+    {
+        cityTrimMaterial = new Material(houseMaterial);
+        cityTrimMaterial.color = Color.Lerp(exteriorColor, Color.white, 0.4f);
+        cityDarkWindowMaterial = RuntimeGlowMaterial.Create(new Color(0.08f, 0.16f, 0.2f), Color.black);
+        cityLitWindowMaterial = RuntimeGlowMaterial.Create(new Color(1f, 0.75f, 0.38f),
+            new Color(3f, 1.8f, 0.65f));
+        AddCityTrim("Tower beacon pole", new Vector3(0f, height + 2.1f, 0f), new Vector3(0.3f, 3f, 0.3f));
+        cityBeaconMaterial = RuntimeGlowMaterial.Create(CityBeaconColor, CityBeaconColor * 8f);
+        if (cityBeaconMaterial != null)
+        {
+            Transform beacon = AddBlock("Tower flashing beacon", new Vector3(0f, height + 4f, 0f),
+                Vector3.one * 0.8f, cityBeaconMaterial);
+            Collider beaconCollider = beacon.GetComponent<Collider>();
+            beaconCollider.enabled = false;
+            Destroy(beaconCollider);
+            cityBeaconLight = beacon.gameObject.AddComponent<Light>();
+            cityBeaconLight.type = LightType.Point;
+            cityBeaconLight.color = CityBeaconColor;
+            cityBeaconLight.intensity = 8f;
+            cityBeaconLight.range = 12f;
+            cityBeaconLight.shadows = LightShadows.None;
+            UpdateCityBeacon(Time.time);
+        }
+        float bandThickness = 0.18f;
+        int level = 1;
+        for (float bandY = 4f; bandY + 2.8f < height; bandY += 4f)
+        {
+            AddCityTrim($"Tower floor band {level} front",
+                new Vector3(0f, bandY, depth * 0.5f + 0.03f), new Vector3(width + 0.25f, bandThickness, 0.18f));
+            AddCityTrim($"Tower floor band {level} rear",
+                new Vector3(0f, bandY, -depth * 0.5f - 0.03f), new Vector3(width + 0.25f, bandThickness, 0.18f));
+            AddCityTrim($"Tower floor band {level} left",
+                new Vector3(-width * 0.5f - 0.03f, bandY, 0f), new Vector3(0.18f, bandThickness, depth + 0.25f));
+            AddCityTrim($"Tower floor band {level} right",
+                new Vector3(width * 0.5f + 0.03f, bandY, 0f), new Vector3(0.18f, bandThickness, depth + 0.25f));
+
+            float windowY = bandY + 1.9f;
+            for (int column = 1; column <= 3; column++)
+            {
+                float x = -width * 0.5f + width * column * 0.25f;
+                AddCityWindow(cityFrontWindows, $"Tower front window {level}-{column}",
+                    new Vector3(x, windowY, depth * 0.5f + 0.04f), new Vector3(1.5f, 1.35f, 0.12f),
+                    (level + column) % 3 != 0);
+                AddCityWindow(cityBackWindows, $"Tower rear window {level}-{column}",
+                    new Vector3(x, windowY, -depth * 0.5f - 0.04f), new Vector3(1.5f, 1.35f, 0.12f),
+                    (level + column + 1) % 3 != 0);
+            }
+            for (int column = 1; column <= 2; column++)
+            {
+                float z = (column == 1 ? -0.25f : 0.25f) * depth;
+                AddCityWindow(cityLeftWindows, $"Tower left window {level}-{column}",
+                    new Vector3(-width * 0.5f - 0.04f, windowY, z), new Vector3(0.12f, 1.35f, 1.5f),
+                    (level + column + 1) % 3 != 0);
+                AddCityWindow(cityRightWindows, $"Tower right window {level}-{column}",
+                    new Vector3(width * 0.5f + 0.04f, windowY, z), new Vector3(0.12f, 1.35f, 1.5f),
+                    (level + column + 2) % 3 != 0);
+            }
+            level++;
+        }
+    }
+
+    private void UpdateCityBeacon(float time)
+    {
+        bool lit = Mathf.Repeat(time, 1f) < 0.35f;
+        cityBeaconLight.enabled = lit;
+        cityBeaconMaterial.SetColor("_EmissionColor", lit ? CityBeaconColor * 8f : Color.black);
+    }
+
+    private void AddCityTrim(string blockName, Vector3 position, Vector3 scale)
+    {
+        Transform block = AddBlock(blockName, position, scale, cityTrimMaterial);
+        Collider blockCollider = block.GetComponent<Collider>();
+        blockCollider.enabled = false;
+        Destroy(blockCollider);
+    }
+
+    private void AddCityWindow(List<Renderer> windows, string blockName, Vector3 position, Vector3 scale, bool lit)
+    {
+        Transform block = AddBlock(blockName, position, scale, lit ? cityLitWindowMaterial : cityDarkWindowMaterial);
+        Collider blockCollider = block.GetComponent<Collider>();
+        blockCollider.enabled = false;
+        Destroy(blockCollider);
+        windows.Add(block.GetComponent<Renderer>());
     }
 
     private Transform AddBlock(string blockName, Vector3 localPosition, Vector3 localScale, Material material = null)
@@ -778,6 +997,10 @@ public sealed class HousingStructure : MonoBehaviour
         if (tileHighlightMaterial != null) Destroy(tileHighlightMaterial);
         if (houseMaterial != null) Destroy(houseMaterial);
         if (windowMaterial != null) Destroy(windowMaterial);
+        if (cityDarkWindowMaterial != null) Destroy(cityDarkWindowMaterial);
+        if (cityLitWindowMaterial != null) Destroy(cityLitWindowMaterial);
+        if (cityBeaconMaterial != null) Destroy(cityBeaconMaterial);
+        if (cityTrimMaterial != null) Destroy(cityTrimMaterial);
         if (lightMaterial != null) Destroy(lightMaterial);
         if (steamClip != null) Destroy(steamClip);
         if (slideClip != null) Destroy(slideClip);

@@ -155,6 +155,10 @@ public static class HostInventoryStore
         public float health;
         public float action;
         public float mind;
+        public float healthWounds;
+        public float actionWounds;
+        public float mindWounds;
+        public float battleFatigue;
         public int skillPoints;
         public List<string> skillBoxes = new List<string>();
     }
@@ -173,6 +177,10 @@ public static class HostInventoryStore
         public float health = 100f;
         public float action = 100f;
         public float mind = 100f;
+        public float healthWounds;
+        public float actionWounds;
+        public float mindWounds;
+        public float battleFatigue;
         // Distinguishes legacy saves from a valid position at the origin.
         public bool hasLocation;
         public SavedPlayerLocation location;
@@ -293,6 +301,10 @@ public static class HostInventoryStore
             health = player != null ? player.health : 100f,
             action = player != null ? player.action : 100f,
             mind = player != null ? player.mind : 100f,
+            healthWounds = player != null ? player.healthWounds : 0f,
+            actionWounds = player != null ? player.actionWounds : 0f,
+            mindWounds = player != null ? player.mindWounds : 0f,
+            battleFatigue = player != null ? player.battleFatigue : 0f,
             skillPoints = player == null || isLegacyProfile ? 250 : Mathf.Clamp(player.skillPoints, 0, 250),
             skillBoxes = player != null && player.skillBoxes != null
                 ? new List<string>(player.skillBoxes) : new List<string>()
@@ -331,19 +343,29 @@ public static class HostInventoryStore
         WriteSaveData(data);
     }
 
-    public static void SaveCharacterHam(string playerId, float health, float action, float mind)
+    public static void SaveCharacterHam(
+        string playerId, float health, float action, float mind,
+        float healthWounds, float actionWounds, float mindWounds, float battleFatigue)
     {
         if (string.IsNullOrWhiteSpace(playerId))
             throw new InvalidDataException("Cannot save HAM without a player ID.");
         ValidateHamValue(health, nameof(health));
         ValidateHamValue(action, nameof(action));
         ValidateHamValue(mind, nameof(mind));
+        ValidateHamValue(healthWounds, nameof(healthWounds));
+        ValidateHamValue(actionWounds, nameof(actionWounds));
+        ValidateHamValue(mindWounds, nameof(mindWounds));
+        ValidateHamValue(battleFatigue, nameof(battleFatigue));
 
         SaveData data = ReadSaveData();
         PlayerSave player = GetOrCreatePlayer(data, playerId);
         player.health = health;
         player.action = action;
         player.mind = mind;
+        player.healthWounds = healthWounds;
+        player.actionWounds = actionWounds;
+        player.mindWounds = mindWounds;
+        player.battleFatigue = battleFatigue;
         WriteSaveData(data);
     }
 

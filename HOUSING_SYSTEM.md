@@ -55,3 +55,19 @@ Placed houses, names, rotation, account balances, condition, ownership, and upke
 are saved in the host's existing local JSON save. The host restores and
 synchronizes houses when players join; this prototype does not yet provide
 central MMO-scale persistence.
+
+## City buildings
+
+Coronet creates a public row of five city buildings north of the starting area:
+Cantina, Medical Center, Bank, Bazaar, and City Hall. They use the small-house
+interior layout, including the floor-tile grid, sliding entrance, and wall
+lights. Their doors open for any approaching player, and the Medical Center
+includes a medical terminal that treats wounds. These fixed city buildings are
+created from the scene at runtime; they are not player-owned or stored in the
+housing save. They have distinct exterior colors, repeated tower windows and
+floor bands, and heights from 18 to 38 units. Some tower windows glow warmly
+while others remain dark, suggesting rooms with their lights on. Each tower has
+a rooftop pole topped by a flashing orange beacon. Their ground-floor tile
+layouts differ by building: cross-shaped Cantina, T-shaped Medical Center,
+clipped-corner Bank, L-shaped Bazaar, and H-shaped City Hall. The upper tower
+levels are visual façades; only the tiled ground floor is currently enterable.

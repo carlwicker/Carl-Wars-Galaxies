@@ -8,8 +8,15 @@ public struct NpcHam : INetworkSerializable, IEquatable<NpcHam>
     public float Health;
     public float Action;
     public float Mind;
+    public float HealthWounds;
+    public float ActionWounds;
+    public float MindWounds;
+    public float BattleFatigue;
 
     public static NpcHam Full => new NpcHam { Health = Maximum, Action = Maximum, Mind = Maximum };
+    public float MaximumHealth => Maximum - HealthWounds;
+    public float MaximumAction => Maximum - ActionWounds;
+    public float MaximumMind => Maximum - MindWounds;
     public bool IsDefeated => Health <= 0f || Action <= 0f || Mind <= 0f;
 
     public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
@@ -17,19 +24,34 @@ public struct NpcHam : INetworkSerializable, IEquatable<NpcHam>
         serializer.SerializeValue(ref Health);
         serializer.SerializeValue(ref Action);
         serializer.SerializeValue(ref Mind);
+        serializer.SerializeValue(ref HealthWounds);
+        serializer.SerializeValue(ref ActionWounds);
+        serializer.SerializeValue(ref MindWounds);
+        serializer.SerializeValue(ref BattleFatigue);
     }
 
-    public bool Equals(NpcHam other) => Health == other.Health && Action == other.Action && Mind == other.Mind;
+    public bool Equals(NpcHam other) => Health == other.Health && Action == other.Action && Mind == other.Mind
+        && HealthWounds == other.HealthWounds && ActionWounds == other.ActionWounds
+        && MindWounds == other.MindWounds && BattleFatigue == other.BattleFatigue;
     public override bool Equals(object obj) => obj is NpcHam other && Equals(other);
-    public override int GetHashCode() => (Health.GetHashCode() * 397 ^ Action.GetHashCode()) * 397 ^ Mind.GetHashCode();
+    public override int GetHashCode() => (((Health.GetHashCode() * 397 ^ Action.GetHashCode()) * 397
+        ^ Mind.GetHashCode()) * 397 ^ HealthWounds.GetHashCode()) * 397 ^ ActionWounds.GetHashCode()
+        ^ MindWounds.GetHashCode() ^ BattleFatigue.GetHashCode();
 
     public NpcHam Damaged(float health, float action, float mind)
     {
+        float newHealthWounds = Mathf.Min(Maximum - 1f, HealthWounds + health * 0.1f);
+        float newActionWounds = Mathf.Min(Maximum - 1f, ActionWounds + action * 0.1f);
+        float newMindWounds = Mathf.Min(Maximum - 1f, MindWounds + mind * 0.1f);
         return new NpcHam
         {
-            Health = Mathf.Max(0f, Health - health),
-            Action = Mathf.Max(0f, Action - action),
-            Mind = Mathf.Max(0f, Mind - mind)
+            Health = Mathf.Min(Maximum - newHealthWounds, Mathf.Max(0f, Health - health)),
+            Action = Mathf.Min(Maximum - newActionWounds, Mathf.Max(0f, Action - action)),
+            Mind = Mathf.Min(Maximum - newMindWounds, Mathf.Max(0f, Mind - mind)),
+            HealthWounds = newHealthWounds,
+            ActionWounds = newActionWounds,
+            MindWounds = newMindWounds,
+            BattleFatigue = Mathf.Min(Maximum, BattleFatigue + (health + action + mind) * 0.5f)
         };
     }
 }

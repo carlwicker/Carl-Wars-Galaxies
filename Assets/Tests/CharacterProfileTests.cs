@@ -25,6 +25,10 @@ public class CharacterProfileTests
         playerType.GetField("health").SetValue(player, 82f);
         playerType.GetField("action").SetValue(player, 64f);
         playerType.GetField("mind").SetValue(player, 91f);
+        playerType.GetField("healthWounds").SetValue(player, 4f);
+        playerType.GetField("actionWounds").SetValue(player, 2f);
+        playerType.GetField("mindWounds").SetValue(player, 1f);
+        playerType.GetField("battleFatigue").SetValue(player, 15f);
 
         object roundTrip = JsonUtility.FromJson(JsonUtility.ToJson(data), dataType);
         object saved = getPlayer.Invoke(null, new[] { roundTrip, "profile-test" });
@@ -35,6 +39,10 @@ public class CharacterProfileTests
         Assert.That(playerType.GetField("health").GetValue(saved), Is.EqualTo(82f));
         Assert.That(playerType.GetField("action").GetValue(saved), Is.EqualTo(64f));
         Assert.That(playerType.GetField("mind").GetValue(saved), Is.EqualTo(91f));
+        Assert.That(playerType.GetField("healthWounds").GetValue(saved), Is.EqualTo(4f));
+        Assert.That(playerType.GetField("actionWounds").GetValue(saved), Is.EqualTo(2f));
+        Assert.That(playerType.GetField("mindWounds").GetValue(saved), Is.EqualTo(1f));
+        Assert.That(playerType.GetField("battleFatigue").GetValue(saved), Is.EqualTo(15f));
     }
 
     [Test]

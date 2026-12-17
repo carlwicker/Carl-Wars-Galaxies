@@ -8,14 +8,20 @@ public sealed class PlayerHAM : NetworkBehaviour
 {
     private const float MaximumPool = 100f;
     private const double CombatVisibilitySeconds = 10d;
+    private const float WoundPerDamage = 0.1f;
+    private const float FatiguePerDamage = 0.5f;
+    private const float MaximumWounds = MaximumPool - 1f;
+    private const float FatigueRecoveryPerSecond = 1f;
+    private const float MedicalWoundTreatmentPerSecond = 1f;
     private const float BarWidth = 144f;
     private const float BarHeight = 14f;
     private const float BarSpacing = 2f;
-    private const float BarGroupHeight = BarHeight * 3f + BarSpacing * 2f;
+    private const float BarStatusHeight = 14f;
+    private const float BarGroupHeight = BarHeight * 3f + BarSpacing * 2f + BarStatusHeight;
     internal const float CompactBarWidth = 120f;
     private const float CompactBarHeight = 12f;
     private const float CompactBarSpacing = 2f;
-    private const float CompactBarGroupHeight = CompactBarHeight * 3f + CompactBarSpacing * 2f;
+    private const float CompactBarGroupHeight = CompactBarHeight * 3f + CompactBarSpacing * 2f + BarStatusHeight;
 
     private static GUIStyle barValueStyle;
     private PlayerChat chat;
@@ -31,12 +37,27 @@ public sealed class PlayerHAM : NetworkBehaviour
         MaximumPool, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<float> mind = new NetworkVariable<float>(
         MaximumPool, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<float> healthWounds = new NetworkVariable<float>(
+        0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<float> actionWounds = new NetworkVariable<float>(
+        0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<float> mindWounds = new NetworkVariable<float>(
+        0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<float> battleFatigue = new NetworkVariable<float>(
+        0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<double> combatUntil = new NetworkVariable<double>(
         0d, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
     public float Health => health.Value;
     public float Action => action.Value;
     public float Mind => mind.Value;
+    public float HealthWounds => healthWounds.Value;
+    public float ActionWounds => actionWounds.Value;
+    public float MindWounds => mindWounds.Value;
+    public float BattleFatigue => battleFatigue.Value;
+    public float MaximumHealth => MaximumPool - healthWounds.Value;
+    public float MaximumAction => MaximumPool - actionWounds.Value;
+    public float MaximumMind => MaximumPool - mindWounds.Value;
     internal static Rect RespawnButton => new Rect(UIDragManager.LockButton.x,
         UIDragManager.LockButton.y - 26f, UIDragManager.LockButton.width, 22f);
     private static Rect CompactPanel => UIDragManager.GetRect("player-ham",
@@ -97,12 +118,17 @@ public sealed class PlayerHAM : NetworkBehaviour
         if (regenTimer < RegenApplyInterval) return;
         float regenElapsed = regenTimer;
         regenTimer = 0f;
+        if (!IsInCombat && battleFatigue.Value > 0f)
+            battleFatigue.Value = Mathf.Max(0f, battleFatigue.Value - FatigueRecoveryPerSecond * regenElapsed);
+        bool atMedicalTerminal = profileHamLoaded
+            && HousingStructure.IsMedicalTerminalInRange(transform.position);
+        if (atMedicalTerminal)
+            TreatWounds(MedicalWoundTreatmentPerSecond * regenElapsed);
         if (health.Value > 0f && action.Value > 0f && mind.Value > 0f
-            && (action.Value < MaximumPool || mind.Value < MaximumPool))
+            && (action.Value < MaximumAction || mind.Value < MaximumMind))
             Restore(0f, 4f * regenElapsed, 4f * regenElapsed);
-        if (profileHamLoaded && health.Value > 0f && action.Value > 0f && mind.Value > 0f
-            && (health.Value < MaximumPool || action.Value < MaximumPool)
-            && HousingStructure.IsMedicalTerminalInRange(transform.position))
+        if (atMedicalTerminal && health.Value > 0f && action.Value > 0f && mind.Value > 0f
+            && (health.Value < MaximumHealth || action.Value < MaximumAction))
             Restore(4f * regenElapsed, 4f * regenElapsed, 0f);
     }
 
@@ -117,7 +143,8 @@ public sealed class PlayerHAM : NetworkBehaviour
             try
             {
                 HostInventoryStore.SaveCharacterHam(
-                    inventory.AuthenticatedPlayerId, health.Value, action.Value, mind.Value);
+                    inventory.AuthenticatedPlayerId, health.Value, action.Value, mind.Value,
+                    healthWounds.Value, actionWounds.Value, mindWounds.Value, battleFatigue.Value);
             }
             catch (IOException exception) { Debug.LogError($"Could not save HAM profile: {exception.Message}", this); }
             catch (UnauthorizedAccessException exception) { Debug.LogError($"Could not save HAM profile: {exception.Message}", this); }
@@ -135,6 +162,13 @@ public sealed class PlayerHAM : NetworkBehaviour
             health.Value = profile.health <= 0f ? MaximumPool : profile.health;
             action.Value = profile.action <= 0f ? MaximumPool : profile.action;
             mind.Value = profile.mind <= 0f ? MaximumPool : profile.mind;
+            healthWounds.Value = Mathf.Clamp(profile.healthWounds, 0f, MaximumWounds);
+            actionWounds.Value = Mathf.Clamp(profile.actionWounds, 0f, MaximumWounds);
+            mindWounds.Value = Mathf.Clamp(profile.mindWounds, 0f, MaximumWounds);
+            battleFatigue.Value = Mathf.Clamp(profile.battleFatigue, 0f, MaximumPool);
+            health.Value = Mathf.Min(health.Value, MaximumHealth);
+            action.Value = Mathf.Min(action.Value, MaximumAction);
+            mind.Value = Mathf.Min(mind.Value, MaximumMind);
             profileHamLoaded = true;
         }
         catch (IOException exception) { Debug.LogError($"Could not load HAM profile: {exception.Message}", this); }
@@ -173,9 +207,14 @@ public sealed class PlayerHAM : NetworkBehaviour
             return false;
         }
 
-        health.Value = Mathf.Max(0f, health.Value - healthDamage);
-        action.Value = Mathf.Max(0f, action.Value - actionDamage);
-        mind.Value = Mathf.Max(0f, mind.Value - mindDamage);
+        healthWounds.Value = AddWounds(healthWounds.Value, healthDamage);
+        actionWounds.Value = AddWounds(actionWounds.Value, actionDamage);
+        mindWounds.Value = AddWounds(mindWounds.Value, mindDamage);
+        health.Value = Mathf.Min(MaximumHealth, Mathf.Max(0f, health.Value - healthDamage));
+        action.Value = Mathf.Min(MaximumAction, Mathf.Max(0f, action.Value - actionDamage));
+        mind.Value = Mathf.Min(MaximumMind, Mathf.Max(0f, mind.Value - mindDamage));
+        battleFatigue.Value = Mathf.Min(MaximumPool,
+            battleFatigue.Value + (healthDamage + actionDamage + mindDamage) * FatiguePerDamage);
         if (healthDamage > 0f || actionDamage > 0f || mindDamage > 0f)
             MarkCombatActivity();
         return true;
@@ -205,10 +244,23 @@ public sealed class PlayerHAM : NetworkBehaviour
             return false;
         }
 
-        health.Value = Mathf.Min(MaximumPool, health.Value + healthAmount);
-        action.Value = Mathf.Min(MaximumPool, action.Value + actionAmount);
-        mind.Value = Mathf.Min(MaximumPool, mind.Value + mindAmount);
+        float healingMultiplier = 1f - battleFatigue.Value / (MaximumPool * 2f);
+        health.Value = Mathf.Min(MaximumHealth, health.Value + healthAmount * healingMultiplier);
+        action.Value = Mathf.Min(MaximumAction, action.Value + actionAmount * healingMultiplier);
+        mind.Value = Mathf.Min(MaximumMind, mind.Value + mindAmount * healingMultiplier);
         return true;
+    }
+
+    private static float AddWounds(float current, float damage)
+    {
+        return Mathf.Min(MaximumWounds, current + damage * WoundPerDamage);
+    }
+
+    private void TreatWounds(float amount)
+    {
+        healthWounds.Value = Mathf.Max(0f, healthWounds.Value - amount);
+        actionWounds.Value = Mathf.Max(0f, actionWounds.Value - amount);
+        mindWounds.Value = Mathf.Max(0f, mindWounds.Value - amount);
     }
 
     private void OnGUI()
@@ -220,11 +272,17 @@ public sealed class PlayerHAM : NetworkBehaviour
             float left = panel.x;
             float top = panel.y;
             DrawPool(left, top, health.Value, new Color(0.82f, 0.16f, 0.14f),
-                $"H {health.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
+                $"H {health.Value:0} / {MaximumHealth:0}", maximum: MaximumHealth,
+                width: CompactBarWidth, height: CompactBarHeight);
             DrawPool(left, top + CompactBarHeight + CompactBarSpacing, action.Value, new Color(0.24f, 0.72f, 0.27f),
-                $"A {action.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
+                $"A {action.Value:0} / {MaximumAction:0}", maximum: MaximumAction,
+                width: CompactBarWidth, height: CompactBarHeight);
             DrawPool(left, top + 2f * (CompactBarHeight + CompactBarSpacing), mind.Value, new Color(0.2f, 0.48f, 0.9f),
-                $"M {mind.Value:0} / {MaximumPool:0}", width: CompactBarWidth, height: CompactBarHeight);
+                $"M {mind.Value:0} / {MaximumMind:0}", maximum: MaximumMind,
+                width: CompactBarWidth, height: CompactBarHeight);
+            GUI.Label(new Rect(left, top + CompactBarGroupHeight - BarStatusHeight, CompactBarWidth, BarStatusHeight),
+                $"W {healthWounds.Value + actionWounds.Value + mindWounds.Value:0}   BF {battleFatigue.Value:0}",
+                BarValueStyle);
             if (GUI.Button(RespawnButton, "Respawn"))
                 RequestRespawnServerRpc();
         }
@@ -238,7 +296,9 @@ public sealed class PlayerHAM : NetworkBehaviour
         Vector3 screenPosition = GetBarAnchorScreenPosition(hudCamera);
         if (screenPosition.z <= 0f) return;
 
-        DrawHamBars(screenPosition, health.Value, action.Value, mind.Value);
+        DrawHamBars(screenPosition, health.Value, action.Value, mind.Value,
+            MaximumHealth, MaximumAction, MaximumMind,
+            $"W {healthWounds.Value + actionWounds.Value + mindWounds.Value:0}   BF {battleFatigue.Value:0}");
     }
 
     internal bool IsPointerOverHud(Vector2 position)
@@ -263,9 +323,9 @@ public sealed class PlayerHAM : NetworkBehaviour
             return;
         }
 
-        health.Value = MaximumPool;
-        action.Value = MaximumPool;
-        mind.Value = MaximumPool;
+        health.Value = MaximumHealth;
+        action.Value = MaximumAction;
+        mind.Value = MaximumMind;
         RespawnClientRpc(new ClientRpcParams
         {
             Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } }
@@ -294,13 +354,21 @@ public sealed class PlayerHAM : NetworkBehaviour
         return screenPosition.y + BarGroupHeight;
     }
 
-    internal static void DrawHamBars(Vector3 screenPosition, float healthValue, float actionValue, float mindValue)
+    internal static void DrawHamBars(Vector3 screenPosition, float healthValue, float actionValue, float mindValue,
+        float healthMaximum = MaximumPool, float actionMaximum = MaximumPool, float mindMaximum = MaximumPool,
+        string status = null)
     {
         float left = screenPosition.x - BarWidth * 0.5f;
         float top = Screen.height - screenPosition.y - BarGroupHeight;
-        DrawPool(left, top, healthValue, new Color(0.82f, 0.16f, 0.14f));
-        DrawPool(left, top + BarHeight + BarSpacing, actionValue, new Color(0.24f, 0.72f, 0.27f));
-        DrawPool(left, top + (BarHeight + BarSpacing) * 2f, mindValue, new Color(0.2f, 0.48f, 0.9f));
+        DrawPool(left, top, healthValue, new Color(0.82f, 0.16f, 0.14f),
+            $"{healthValue:0}/{healthMaximum:0}", healthMaximum);
+        DrawPool(left, top + BarHeight + BarSpacing, actionValue, new Color(0.24f, 0.72f, 0.27f),
+            $"{actionValue:0}/{actionMaximum:0}", actionMaximum);
+        DrawPool(left, top + (BarHeight + BarSpacing) * 2f, mindValue, new Color(0.2f, 0.48f, 0.9f),
+            $"{mindValue:0}/{mindMaximum:0}", mindMaximum);
+        if (!string.IsNullOrEmpty(status))
+            GUI.Label(new Rect(left, top + BarGroupHeight - BarStatusHeight, BarWidth, BarStatusHeight),
+                status, BarValueStyle);
     }
 
     internal static void DrawPool(float left, float top, float value, Color fillColor, string label = null,

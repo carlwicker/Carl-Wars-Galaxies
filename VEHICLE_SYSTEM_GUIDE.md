@@ -13,7 +13,8 @@ interceptor, or destroyer. Ships use the normal vehicle inventory and power cont
 While powered, hold Shift to ascend and Ctrl to descend; release both to
 hover at the current altitude. Land before entering or exiting with F.
 While landed, starships cannot move forward or backward; use A and D to
-rotate slowly in place and ascend before traveling.
+rotate slowly in place and ascend before traveling. While airborne, A and D
+also rotate the ship in place when its forward speed is zero.
 An unpiloted starship descends toward the ground whether its power is on or off.
 The scout and interceptor have two engine slots and thrusters, the freighter
 has four, and the 20 x 10 x 80 destroyer has eight. All engine slots must be

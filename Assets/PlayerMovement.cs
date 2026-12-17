@@ -334,7 +334,8 @@ public class PlayerMovement : NetworkBehaviour
             vehicleSpeed = Mathf.MoveTowards(vehicleSpeed, 0f, vehicleCoastingDeceleration * Time.deltaTime);
         }
 
-        bool stationarySteering = vehicle.CanTowBarge && Mathf.Abs(vehicleSpeed) <= 0.01f;
+        bool stationarySteering = (vehicle.CanTowBarge || vehicle.IsStarship)
+            && Mathf.Abs(vehicleSpeed) <= 0.01f;
         if (steering != 0f && (Mathf.Abs(vehicleSpeed) > 0.01f || stationarySteering))
         {
             float travelDirection = stationarySteering ? 1f : Mathf.Sign(vehicleSpeed);

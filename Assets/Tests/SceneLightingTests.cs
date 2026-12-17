@@ -11,6 +11,77 @@ using Object = UnityEngine.Object;
 public class SceneLightingTests
 {
     [UnityTest]
+    public IEnumerator CoronetRainFollowsWindAndStopsIndoors()
+    {
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        GameObject target = null;
+        try
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            GameObject weatherObject = Array.Find(roots, item => item.name == "Coronet Weather");
+            Assert.That(weatherObject, Is.Not.Null);
+            Component weather = weatherObject.GetComponent("CoronetWeather");
+            Type weatherType = weather.GetType();
+            MethodInfo updateWeather = weatherType.GetMethod("UpdateWeather", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo isRaining = weatherType.GetMethod("IsRainingAtTime", BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo windAtTime = weatherType.GetMethod("WindAtTime", BindingFlags.Static | BindingFlags.NonPublic);
+            ParticleSystem rain = weatherObject.GetComponentInChildren<ParticleSystem>();
+            Assert.That(rain, Is.Not.Null);
+            Assert.That(rain.main.simulationSpace, Is.EqualTo(ParticleSystemSimulationSpace.World));
+            Assert.That(rain.collision.enabled, Is.True);
+            Assert.That(rain.collision.type, Is.EqualTo(ParticleSystemCollisionType.World));
+            Assert.That(rain.GetComponent<ParticleSystemRenderer>().renderMode, Is.EqualTo(ParticleSystemRenderMode.Stretch));
+
+            Assert.That(isRaining.Invoke(null, new object[] { 0d }), Is.EqualTo(true));
+            Assert.That(isRaining.Invoke(null, new object[] { 75d }), Is.EqualTo(false));
+            Assert.That(isRaining.Invoke(null, new object[] { 180d }), Is.EqualTo(true));
+            Assert.That(((Vector3)windAtTime.Invoke(null, new object[] { 0d })).magnitude, Is.EqualTo(0f));
+            Vector3 wind = (Vector3)windAtTime.Invoke(null, new object[] { 20d });
+            Assert.That(wind.magnitude, Is.GreaterThan(1f));
+            Assert.That(((Vector3)windAtTime.Invoke(null, new object[] { 70d })).magnitude, Is.EqualTo(0f));
+
+            GameObject rig = Array.Find(roots, item => item.name == "CameraRig");
+            Component cameraFollow = rig.GetComponent("CameraFollow");
+            MethodInfo setTarget = cameraFollow.GetType().GetMethod("SetTarget");
+            target = new GameObject("Weather test target");
+            target.transform.position = new Vector3(10000f, 10f, 10000f);
+            setTarget.Invoke(cameraFollow, new object[] { target.transform });
+            updateWeather.Invoke(weather, new object[] { 20d });
+            Assert.That(rain.emission.enabled, Is.True);
+            Assert.That(rain.transform.position, Is.EqualTo(target.transform.position + Vector3.up * 22f));
+            Assert.That(rain.velocityOverLifetime.x.constant, Is.EqualTo(wind.x).Within(0.001f));
+            Assert.That(rain.velocityOverLifetime.z.constant, Is.EqualTo(wind.z).Within(0.001f));
+            Assert.That(rain.velocityOverLifetime.y.constant, Is.LessThan(0f));
+            updateWeather.Invoke(weather, new object[] { 70d });
+            Assert.That(rain.emission.enabled, Is.True);
+            Assert.That(rain.velocityOverLifetime.x.constant, Is.Zero);
+            Assert.That(rain.velocityOverLifetime.z.constant, Is.Zero);
+            updateWeather.Invoke(weather, new object[] { 80d });
+            Assert.That(rain.emission.enabled, Is.False);
+
+            GameObject row = Array.Find(roots, item => item.name == "Northern Town City Buildings");
+            Assert.That(row, Is.Not.Null);
+            rain.Emit(1);
+            Assert.That(rain.particleCount, Is.GreaterThan(0));
+            target.transform.position = row.transform.GetChild(0).TransformPoint(new Vector3(0f, 1f, 0f));
+            updateWeather.Invoke(weather, new object[] { 20d });
+            Assert.That(rain.emission.enabled, Is.False, "Rain should not appear inside a building.");
+            Assert.That(rain.particleCount, Is.Zero);
+            target.transform.position = new Vector3(10000f, 10f, 10000f);
+            updateWeather.Invoke(weather, new object[] { 20d });
+            Assert.That(rain.emission.enabled, Is.True, "Rain should resume outside.");
+            setTarget.Invoke(cameraFollow, new object[] { null });
+        }
+        finally
+        {
+            if (target != null) Object.Destroy(target);
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator GroundIsFlatAcrossStarportAndShuttleportFootprints()
     {
         yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);

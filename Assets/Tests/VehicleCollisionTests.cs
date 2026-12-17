@@ -3036,7 +3036,7 @@ public class VehicleCollisionTests
     }
 
     [UnityTest]
-    public IEnumerator LandedStarshipOnlyTurnsUntilItTakesOff()
+    public IEnumerator StarshipCanTurnLandedAndWhileStationaryInAir()
     {
         obstacle = new GameObject("Test ground");
         obstacle.transform.position = origin;
@@ -3110,6 +3110,17 @@ public class VehicleCollisionTests
             for (int i = 0; i < 10; i++) handleMovement.Invoke(movement, new[] { vehicle });
             Assert.That((float)speed.GetValue(movement), Is.GreaterThan(0f));
             Assert.That(Vector3.Distance(riderObject.transform.position, airborne), Is.GreaterThan(0f));
+
+            speed.SetValue(movement, 0f);
+            Vector3 stationaryAirbornePosition = riderObject.transform.position;
+            Press("D");
+            float stationaryAirborneYaw = riderObject.transform.eulerAngles.y;
+            handleMovement.Invoke(movement, new[] { vehicle });
+            Assert.That(Mathf.DeltaAngle(stationaryAirborneYaw, riderObject.transform.eulerAngles.y),
+                Is.GreaterThan(0f), "D should steer a stationary starship while airborne.");
+            Assert.That(riderObject.transform.position, Is.EqualTo(stationaryAirbornePosition),
+                "Stationary airborne steering must not translate the starship.");
+
             Press("W", "D");
             float airborneYaw = riderObject.transform.eulerAngles.y;
             handleMovement.Invoke(movement, new[] { vehicle });

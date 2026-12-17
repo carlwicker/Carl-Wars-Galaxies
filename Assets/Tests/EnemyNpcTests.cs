@@ -13,6 +13,27 @@ public class EnemyNpcTests
     private GameObject testCamera;
     private Component manager;
 
+    [Test]
+    public void NpcHamTracksPoolWoundsAndBattleFatigueFromDamage()
+    {
+        Type hamType = Type.GetType("NpcHam, Assembly-CSharp");
+        object ham = Activator.CreateInstance(hamType);
+        hamType.GetField("Health").SetValue(ham, 100f);
+        hamType.GetField("Action").SetValue(ham, 100f);
+        hamType.GetField("Mind").SetValue(ham, 100f);
+
+        object damaged = hamType.GetMethod("Damaged").Invoke(ham, new object[] { 20f, 10f, 5f });
+
+        Assert.That(hamType.GetField("Health").GetValue(damaged), Is.EqualTo(80f));
+        Assert.That(hamType.GetField("Action").GetValue(damaged), Is.EqualTo(90f));
+        Assert.That(hamType.GetField("Mind").GetValue(damaged), Is.EqualTo(95f));
+        Assert.That(hamType.GetField("HealthWounds").GetValue(damaged), Is.EqualTo(2f));
+        Assert.That(hamType.GetField("ActionWounds").GetValue(damaged), Is.EqualTo(1f));
+        Assert.That(hamType.GetField("MindWounds").GetValue(damaged), Is.EqualTo(0.5f));
+        Assert.That(hamType.GetField("BattleFatigue").GetValue(damaged), Is.EqualTo(17.5f));
+        Assert.That(hamType.GetProperty("MaximumHealth").GetValue(damaged), Is.EqualTo(98f));
+    }
+
     [UnityTearDown]
     public IEnumerator TearDown()
     {
