@@ -678,6 +678,7 @@ public sealed class VehicleInteraction : NetworkBehaviour
         position = default;
         yaw = 0f;
         if (!IsServer || IsRidingVehicle || vehicle == null || !vehicle.isActiveAndEnabled
+            || !vehicle.HasGroundAtParkedPosition()
             || !vehicle.TryRestoreMount(playerInteraction)) return false;
         position = vehicle.GetMountPosition();
         yaw = vehicle.GetMountRotation().eulerAngles.y;

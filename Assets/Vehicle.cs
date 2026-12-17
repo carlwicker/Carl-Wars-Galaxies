@@ -2614,7 +2614,20 @@ public sealed class Vehicle : NetworkBehaviour
         return bodyCollider.ClosestPoint(position);
     }
 
+    internal bool HasGroundAtParkedPosition()
+    {
+        return isStarship || TryFindGroundHeight(parkedPosition.Value, out _);
+    }
+
     private bool TryGetGroundHeight(Vector3 position, out float height)
+    {
+        if (TryFindGroundHeight(position, out height)) return true;
+        height = position.y;
+        Debug.LogError($"Could not find ground beneath {vehicleName}.", this);
+        return false;
+    }
+
+    private static bool TryFindGroundHeight(Vector3 position, out float height)
     {
         RaycastHit[] hits = Physics.RaycastAll(position + Vector3.up * 100f, Vector3.down, 200f,
             Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
@@ -2632,10 +2645,7 @@ public sealed class Vehicle : NetworkBehaviour
                 found = true;
             }
         }
-        if (found) return true;
-        height = position.y;
-        Debug.LogError($"Could not find ground beneath {vehicleName}.", this);
-        return false;
+        return found;
     }
 
     private bool TrySave(HostInventoryStore.SavedVehicle state)

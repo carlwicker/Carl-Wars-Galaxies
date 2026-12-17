@@ -2,7 +2,9 @@
 
 The Coronet Housing Terminal provides small, medium, and large house deeds for
 free. Use a deed from the inventory, then click
-clear, level ground within 25 meters to place the house.
+clear, level ground within 25 meters to place the house. Garage, starport,
+shuttleport, and active delivery or recharge pad footprints must remain clear;
+houses cannot be placed or rotated over them.
 The small house has an 8 x 8 x 4 unit interior; its exterior walls measure
 9 x 9 units, plus the roof overhang. Existing small houses expand in place when
 reloaded, so nearby objects may overlap the enlarged structure.
@@ -71,3 +73,13 @@ a rooftop pole topped by a flashing orange beacon. Their ground-floor tile
 layouts differ by building: cross-shaped Cantina, T-shaped Medical Center,
 clipped-corner Bank, L-shaped Bazaar, and H-shaped City Hall. The upper tower
 levels are visual façades; only the tiled ground floor is currently enterable.
+Lightweight, solid exterior buildings form street blocks across the whole map,
+with space for roads and doors facing the roadside. Buildings thin out toward
+the map edge, some blocks are left empty, and nothing is built on garages,
+landing pads, existing structures or the spawn area. These
+decorative buildings do not have enterable interiors. They have front and rear
+windows; about a third are lit and glow warmly at night. Roads are about 32-36
+units (north-south) and 30 units (east-west) wide, with a row of floating glow
+cubes down the centre of each street. Seven empty plaza blocks hold extra
+vehicle and repair garages (placed in `Coronet.unity`) plus crafting, power cube
+and housing terminals.

@@ -31,6 +31,8 @@ public class NorthernTownTests
             MethodInfo setOwnerInside = structureType.GetMethod("SetOwnerInside");
             MethodInfo updateWindowGlow = structureType.GetMethod("UpdateWindowGlow", BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo updateCityBeacon = structureType.GetMethod("UpdateCityBeacon", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo overlapsPads = structureType.GetMethod("OverlapsProtectedPad", BindingFlags.Static | BindingFlags.NonPublic);
+            FieldInfo customWidth = structureType.GetField("customWidth", BindingFlags.Instance | BindingFlags.NonPublic);
             FieldInfo customDepth = structureType.GetField("customDepth", BindingFlags.Instance | BindingFlags.NonPublic);
             FieldInfo customHeight = structureType.GetField("customHeight", BindingFlags.Instance | BindingFlags.NonPublic);
             string[] expectedNames = { "Cantina", "Medical Center", "Bank", "Bazaar", "City Hall" };
@@ -38,6 +40,9 @@ public class NorthernTownTests
             for (int i = 0; i < buildings.Length; i++)
             {
                 Component building = buildings[i];
+                Assert.That(overlapsPads.Invoke(null, new object[] { building.transform.position, building.transform.rotation,
+                    new Vector2((float)customWidth.GetValue(building), (float)customDepth.GetValue(building)) * 0.5f }),
+                    Is.False, "Public buildings must not occupy garage or landing pads.");
                 Assert.That(houseName.GetValue(building), Is.EqualTo(expectedNames[i]));
                 Assert.That(isPublic.GetValue(building), Is.True);
                 Assert.That(size.GetValue(building), Is.EqualTo(0), "City buildings use the small tiled interior.");
@@ -115,6 +120,70 @@ public class NorthernTownTests
         }
         finally
         {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator StreetBlocksCoverTheMapWithRoadFacingBuildingsAndClearPads()
+    {
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        try
+        {
+            GameObject district = Array.Find(scene.GetRootGameObjects(), root => root.name == "Northern Town Street Blocks");
+            Assert.That(district, Is.Not.Null);
+            Assert.That(district.transform.childCount, Is.GreaterThan(500));
+            Type structureType = Type.GetType("HousingStructure, Assembly-CSharp");
+            MethodInfo overlapsPads = structureType.GetMethod("OverlapsProtectedPad", BindingFlags.Static | BindingFlags.NonPublic);
+            for (int i = 0; i < district.transform.childCount; i++)
+            {
+                Transform building = district.transform.GetChild(i);
+                Assert.That(building.Find("Roadside door"), Is.Not.Null);
+                Assert.That(building.GetComponent<Collider>(), Is.Not.Null);
+                Assert.That(overlapsPads.Invoke(null, new object[] { building.position, building.rotation, new Vector2(6f, 7f) }),
+                    Is.False);
+                Assert.That(Mathf.Abs(Vector3.Dot(building.forward, Vector3.forward)), Is.GreaterThan(0.99f),
+                    "Doors must face a road running east-west.");
+            }
+            Assert.That(Array.Exists(scene.GetRootGameObjects(), root => root.name == "Northern Town Terminals"), Is.True);
+        }
+        finally
+        {
+            SceneManager.UnloadSceneAsync(scene);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HousingPlacementRejectsFullAndPartialPadOverlaps()
+    {
+        yield return SceneManager.LoadSceneAsync("Coronet", LoadSceneMode.Additive);
+        Scene scene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+        yield return null;
+        GameObject player = new GameObject("Placement test player");
+        try
+        {
+            MethodInfo place = Type.GetType("HousingStructure, Assembly-CSharp").GetMethod("TryGetPlacementPosition");
+            Physics.SyncTransforms();
+            foreach (Vector3 position in new[]
+            {
+                new Vector3(40f, 0f, -25f), new Vector3(51f, 0f, -25f), new Vector3(-40f, 0f, -25f),
+                new Vector3(0f, 0f, 67f), new Vector3(0f, 0f, 320f)
+            })
+            {
+                player.transform.position = position + Vector3.back * 10f;
+                object[] args = { position, 0, player.transform, Vector3.zero };
+                Assert.That(place.Invoke(null, args), Is.False, $"Placement must reject the pad at {position}.");
+            }
+            Vector3 clear = new Vector3(120f, 0f, -100f);
+            player.transform.position = clear + Vector3.back * 10f;
+            Assert.That(place.Invoke(null, new object[] { clear, 0, player.transform, Vector3.zero }), Is.True,
+                "Unobstructed ground must remain buildable.");
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(player);
             SceneManager.UnloadSceneAsync(scene);
         }
     }

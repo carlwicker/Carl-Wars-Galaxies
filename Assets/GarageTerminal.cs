@@ -66,6 +66,12 @@ public sealed class GarageTerminal : NetworkBehaviour
     public Vector3 MissionTerminalPosition => transform.TransformPoint(4f, 0f, -Length * 0.5f - 2f);
     public bool IsRepairGarage => repairGarage;
     public bool IsStarport => starport;
+    internal bool OverlapsPad(Vector3 center, Quaternion rotation, Vector2 halfSize)
+    {
+        if (starport) return StarportEnvironment.OverlapsLandingPads(transform, center, rotation, halfSize);
+        Rect pad = new Rect(-Width * 0.5f, -Length * 0.5f, Width, Length);
+        return HousingStructure.OverlapsFootprint(transform, pad, center, rotation, halfSize);
+    }
     public bool CanInteract(Vector3 position) =>
         !repairGarage && isActiveAndEnabled && terminalCombatTarget != null && terminalCombatTarget.IsAvailable
         && PlayerInteraction.IsWithinItemInteractionRange(position, TerminalPosition);

@@ -10,6 +10,7 @@ public sealed class SceneLighting : MonoBehaviour
     private const double TransitionSeconds = DaySeconds / 10;
     internal const double DefaultTimeOffsetSeconds = DaySeconds / 2;
     private Light sunLight;
+    internal static float CurrentDaylight { get; private set; } = 1f;
     private float daytimeSunIntensity;
     private Color daytimeAmbient;
     private double sceneStartTime;
@@ -147,6 +148,7 @@ public sealed class SceneLighting : MonoBehaviour
 
     private void ApplyDaylight(float daylight, float brightness, float sunIntensity)
     {
+        CurrentDaylight = daylight;
         sunLight.intensity = daytimeSunIntensity * sunIntensity * brightness;
         RenderSettings.ambientLight = Color.Lerp(Color.black, daytimeAmbient, daylight);
     }

@@ -767,6 +767,29 @@ public sealed class PlayerInventory : NetworkBehaviour
         return IsVehicleOnDeliveryRechargeTile(vehicle, dimensions, deliveryUnloadRechargePosition.Value);
     }
 
+    internal bool OverlapsDeliveryPads(Vector3 center, Quaternion rotation, Vector2 halfSize)
+    {
+        if (!IsSpawned || deliveryStage.Value == 0) return false;
+        if (deliveryStage.Value == 1
+            && (OverlapsDeliveryPad(deliveryLoadPosition.Value, Vector2.one * DeliveryTileHalfSize, center, rotation, halfSize)
+                || OverlapsDeliveryPad(deliveryLoadRechargePosition.Value,
+                    new Vector2(GarageTerminal.RechargePadWidth, GarageTerminal.RechargePadLength) * 0.5f,
+                    center, rotation, halfSize)))
+            return true;
+        return OverlapsDeliveryPad(deliveryUnloadPosition.Value, Vector2.one * DeliveryTileHalfSize, center, rotation, halfSize)
+            || OverlapsDeliveryPad(deliveryUnloadRechargePosition.Value,
+                new Vector2(GarageTerminal.RechargePadWidth, GarageTerminal.RechargePadLength) * 0.5f,
+                center, rotation, halfSize);
+    }
+
+    private static bool OverlapsDeliveryPad(Vector3 padCenter, Vector2 padHalfSize,
+        Vector3 center, Quaternion rotation, Vector2 halfSize)
+    {
+        Rect pad = new Rect(padCenter.x - padHalfSize.x, padCenter.z - padHalfSize.y,
+            padHalfSize.x * 2f, padHalfSize.y * 2f);
+        return HousingStructure.OverlapsFootprint(null, pad, center, rotation, halfSize);
+    }
+
     internal static bool IsVehicleOnDeliveryRechargeTile(Transform vehicle, Vector3Int dimensions, Vector3 tileCenter)
     {
         for (int x = -1; x <= 1; x += 2)

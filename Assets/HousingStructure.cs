@@ -688,10 +688,13 @@ public sealed class HousingStructure : MonoBehaviour
     public bool CanRotate(int rotationQuarterTurns, Transform player)
     {
         GetDimensions(out float width, out float depth, out float height);
+        Quaternion rotation = Quaternion.Euler(0f, rotationQuarterTurns * 90f, 0f);
+        if (OverlapsProtectedPad(transform.position, rotation, new Vector2(width + 0.6f, depth + 0.6f) * 0.5f))
+            return false;
         Vector3 center = transform.position + Vector3.up * ((height + 0.6f) * 0.5f + 0.02f);
         Vector3 halfExtents = new Vector3((width + 0.6f) * 0.5f, (height + 0.6f) * 0.5f, (depth + 0.6f) * 0.5f);
         foreach (Collider overlap in Physics.OverlapBox(center, halfExtents,
-            Quaternion.Euler(0f, rotationQuarterTurns * 90f, 0f), Physics.DefaultRaycastLayers,
+            rotation, Physics.DefaultRaycastLayers,
             QueryTriggerInteraction.Ignore))
         {
             if (overlap.transform.IsChildOf(transform)
@@ -713,6 +716,9 @@ public sealed class HousingStructure : MonoBehaviour
             return false;
 
         HousingTerminal.GetDimensions(size, out float width, out float depth, out float height);
+        if (OverlapsProtectedPad(requestedPosition, Quaternion.identity,
+            new Vector2(width + 0.6f, depth + 0.6f) * 0.5f))
+            return false;
         Vector3 rayOrigin = requestedPosition + Vector3.up * 30f;
         if (!Physics.Raycast(rayOrigin, Vector3.down, out RaycastHit groundHit, 60f,
             Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
@@ -736,6 +742,36 @@ public sealed class HousingStructure : MonoBehaviour
 
         placementPosition = groundHit.point;
         return true;
+    }
+
+    internal static bool OverlapsProtectedPad(Vector3 center, Quaternion rotation, Vector2 halfSize)
+    {
+        foreach (GarageTerminal garage in FindObjectsByType<GarageTerminal>())
+            if (garage.OverlapsPad(center, rotation, halfSize)) return true;
+        foreach (ShuttlePort port in FindObjectsByType<ShuttlePort>())
+            if (OverlapsFootprint(port.transform, ShuttlePort.GroundFootprint, center, rotation, halfSize))
+                return true;
+        foreach (PlayerInventory inventory in FindObjectsByType<PlayerInventory>())
+            if (inventory.OverlapsDeliveryPads(center, rotation, halfSize)) return true;
+        return false;
+    }
+
+    internal static bool OverlapsFootprint(Transform padTransform, Rect pad, Vector3 center,
+        Quaternion rotation, Vector2 halfSize)
+    {
+        float minX = float.PositiveInfinity, minZ = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity, maxZ = float.NegativeInfinity;
+        for (int x = -1; x <= 1; x += 2)
+        for (int z = -1; z <= 1; z += 2)
+        {
+            Vector3 point = center + rotation * new Vector3(x * halfSize.x, 0f, z * halfSize.y);
+            if (padTransform != null) point = padTransform.InverseTransformPoint(point);
+            minX = Mathf.Min(minX, point.x);
+            maxX = Mathf.Max(maxX, point.x);
+            minZ = Mathf.Min(minZ, point.z);
+            maxZ = Mathf.Max(maxZ, point.z);
+        }
+        return minX < pad.xMax && maxX > pad.xMin && minZ < pad.yMax && maxZ > pad.yMin;
     }
 
     private static float HorizontalDistance(Vector3 first, Vector3 second)
@@ -765,8 +801,8 @@ public sealed class HousingStructure : MonoBehaviour
             for (int i = 0; i < floorTiles.Length; i++)
             {
                 if (!HasFloorTile(i)) continue;
-                AddBlock($"Foundation tile {i + 1}", GetTilePosition(i) - Vector3.up * 0.2f,
-                    new Vector3(floorTileSize.x, 0.4f, floorTileSize.z));
+                AddBlock($"Foundation tile {i + 1}", GetTilePosition(i) - Vector3.up * 0.17f,
+                    new Vector3(floorTileSize.x + 0.02f, 0.4f, floorTileSize.z + 0.02f));
             }
             BuildFloorPlanPartitions(floorTileSize);
         }

@@ -88,16 +88,12 @@ public sealed class StarportEnvironment : MonoBehaviour
         for (int row = 0; row < GarageTerminal.StarshipAssets.Length; row++)
         {
             string assetId = GarageTerminal.StarshipAssets[row];
-            if (!VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
-                || !asset.isStarship || asset.dimensions == null
-                || asset.dimensions.width <= 0 || asset.dimensions.height <= 0 || asset.dimensions.length <= 0)
+            if (!TryGetRowDimensions(assetId, out float width, out float length))
             {
                 Debug.LogError($"Cannot create landing pads for invalid starship '{assetId}'.", this);
                 return false;
             }
 
-            float width = asset.dimensions.width + PadSizeIncrease;
-            float length = asset.dimensions.length + PadSizeIncrease;
             float centerZ = row == 0 ? FirstRowStart + length * 0.5f : previousEnd + PadGap + length * 0.5f;
             previousEnd = centerZ + length * 0.5f;
             for (int column = 0; column < PadsPerShip; column++)
@@ -115,6 +111,42 @@ public sealed class StarportEnvironment : MonoBehaviour
             }
         }
         return true;
+    }
+
+    private static bool TryGetRowDimensions(string assetId, out float width, out float length)
+    {
+        width = length = 0f;
+        if (!VehicleAssetLoader.TryGetVehicleAsset(assetId, out VehicleAssetData.VehicleDefinition asset)
+            || !asset.isStarship || asset.dimensions == null
+            || asset.dimensions.width <= 0 || asset.dimensions.height <= 0 || asset.dimensions.length <= 0)
+            return false;
+        width = asset.dimensions.width + PadSizeIncrease;
+        length = asset.dimensions.length + PadSizeIncrease;
+        return true;
+    }
+
+    internal static bool OverlapsLandingPads(Transform starport, Vector3 center, Quaternion rotation, Vector2 halfSize)
+    {
+        float previousEnd = 0f;
+        for (int row = 0; row < GarageTerminal.StarshipAssets.Length; row++)
+        {
+            string assetId = GarageTerminal.StarshipAssets[row];
+            if (!TryGetRowDimensions(assetId, out float width, out float length))
+            {
+                Debug.LogError($"Cannot check landing pads for invalid starship '{assetId}'.");
+                return true;
+            }
+            float centerZ = row == 0 ? FirstRowStart + length * 0.5f : previousEnd + PadGap + length * 0.5f;
+            previousEnd = centerZ + length * 0.5f;
+            for (int column = 0; column < PadsPerShip; column++)
+            {
+                Rect pad = new Rect((column - 1) * (width + PadGap) - width * 0.5f,
+                    centerZ - length * 0.5f, width, length);
+                if (HousingStructure.OverlapsFootprint(starport, pad, center, rotation, halfSize))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private bool CreatePadTerminal(LandingPad pad, int index)
